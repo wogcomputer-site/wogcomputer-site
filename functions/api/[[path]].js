@@ -11,7 +11,7 @@ const json = (data, status = 200, headers = {}) =>
 
 const enc = new TextEncoder();
 const SESSION_HOURS = 8;
-const PBKDF2_ITERATIONS = 310000;
+const PBKDF2_ITERATIONS = 100000;
 const COOKIE_NAME = "wog_admin";
 
 function b64url(bytes) {
