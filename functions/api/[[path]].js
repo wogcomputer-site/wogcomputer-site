@@ -672,8 +672,8 @@ async function route(request, env) {
     if(!/^[A-Z0-9_-]{3,40}$/.test(folderPrefix))
       return json({error:"Prefixo de pasta do Cloudinary não configurado para este ambiente."},503);
     const body=await requireBody(request);
-    const requestedFolder=text(body?.folder,180);
-    if (!/^PRODUTOS\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(requestedFolder))
+    const requestedFolder = text(body?.folder,180).trim();
+    if (!/^PRODUTOS\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)?$/.test(requestedFolder))
       return json({error:"Pasta de upload inválida."},400);
     // Isola arquivos de homologação dos ativos de produção mesmo usando a mesma
     // conta Cloudinary: Preview usa HOMOLOGACAO/; Production pode usar PRODUCAO/.
