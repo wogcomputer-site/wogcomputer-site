@@ -443,28 +443,133 @@ async function route(request, env) {
     catch{return json({error:"Falha ao processar notificação."},500);}
   }
 
-  // Cotação Melhor Envio; preço retornado pelo servidor é recalculado no checkout.
+  // Cotação Melhor Envio; o servidor consulta novamente no checkout antes de criar o pedido.
   if (path === "store/shipping/quote" && method === "POST") {
-    const melhorEnvioUrl=getMelhorEnvioSandboxUrl(env);
-    if(!env.MELHORENVIO_TOKEN||!env.MELHORENVIO_FROM_POSTAL_CODE||!melhorEnvioUrl)
-      return json({error:"Frete de homologação não configurado. Informe token, CEP de origem e endpoint sandbox do Melhor Envio; ou escolha retirada na loja."},503);
-    const body=await requireBody(request), cep=text(body?.postalCode,9).replace(/\D/g,"");
-    if(cep.length!==8)return json({error:"CEP de destino inválido."},400);
-    const items=Array.isArray(body.items)?body.items.slice(0,30):[];
-    if(!items.length)return json({error:"Informe os produtos para cotação."},400);
-    const variantIds=items.map(x=>text(x.variantId,80));
-    if(variantIds.some(x=>!x)||new Set(variantIds).size!==variantIds.length)
-      return json({error:"Itens inválidos ou repetidos para cotação."},400);
-    const rows=await env.DB.prepare(`SELECT v.id,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm
-      FROM product_variants v WHERE v.id IN (${variantIds.map(()=>"?").join(",")})`).bind(...variantIds).all();
-    if((rows.results||[]).length!==new Set(variantIds).size)return json({error:"Produto inválido para cotação."},400);
-    if(rows.results.some(v=>!v.weight_grams||!v.package_width_cm||!v.package_height_cm||!v.package_length_cm))return json({error:"Há produtos sem peso e dimensões cadastrados. O administrador deve completar a ficha logística antes de calcular o frete."},409);
-    const products=items.map(it=>{const v=rows.results.find(x=>x.id===it.variantId);return {id:String(it.variantId),width:Number(v.package_width_cm),height:Number(v.package_height_cm),length:Number(v.package_length_cm),weight:Number(v.weight_grams)/1000,insurance_value:0,quantity:Math.max(1,Math.min(20,Number(it.quantity)||1))};});
-    const payload={from:{postal_code:env.MELHORENVIO_FROM_POSTAL_CODE},to:{postal_code:cep},products};
-    const response=await fetch(melhorEnvioUrl,{method:"POST",headers:{Authorization:`Bearer ${env.MELHORENVIO_TOKEN}`,"Content-Type":"application/json",Accept:"application/json","User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)"},body:JSON.stringify(payload)});
-    const result=await response.json().catch(()=>[]);
-    if(!response.ok)return json({error:"Não foi possível cotar o frete neste momento."},502);
-    return json({quotes:(Array.isArray(result)?result:[]).filter(x=>!x.error).map(x=>({id:x.id,name:x.name,company:x.company?.name||"",price:Number(x.custom_price??x.price),delivery_time:x.custom_delivery_time??x.delivery_time})).filter(x=>Number.isFinite(x.price)&&x.price>=0)});
+    const melhorEnvioUrl = getMelhorEnvioSandboxUrl(env);
+    const originCep = String(env.MELHORENVIO_FROM_POSTAL_CODE || "").replace(/\D/g, "");
+    if (!env.MELHORENVIO_TOKEN || originCep.length !== 8 || !melhorEnvioUrl) {
+      return json({
+        error: "Frete de homologação não configurado. Verifique o token, o CEP de origem com 8 dígitos e o endpoint sandbox do Melhor Envio; ou escolha retirada na loja."
+      }, 503);
+    }
+
+    const body = await requireBody(request);
+    if (!body) return json({ error: "Dados da cotação inválidos." }, 400);
+    const cep = text(body.postalCode, 9).replace(/\D/g, "");
+    if (cep.length !== 8) return json({ error: "CEP de destino inválido." }, 400);
+
+    const items = Array.isArray(body.items) ? body.items.slice(0, 30) : [];
+    if (!items.length) return json({ error: "Informe os produtos para cotação." }, 400);
+
+    const variantIds = items.map(item => text(item?.variantId, 80));
+    if (variantIds.some(id => !id) || new Set(variantIds).size !== variantIds.length) {
+      return json({ error: "Itens inválidos ou repetidos para cotação." }, 400);
+    }
+
+    const rows = await env.DB.prepare(`SELECT v.id,v.weight_grams,v.package_height_cm,
+        v.package_width_cm,v.package_length_cm,v.price_cents
+      FROM product_variants v
+      WHERE v.id IN (${variantIds.map(() => "?").join(",")})`)
+      .bind(...variantIds).all();
+    const variants = rows.results || [];
+    if (variants.length !== variantIds.length) {
+      return json({ error: "Um ou mais produtos não foram encontrados para cotação." }, 400);
+    }
+
+    const invalidLogistics = variants.some(v =>
+      !Number.isFinite(Number(v.weight_grams)) || Number(v.weight_grams) <= 0 ||
+      !Number.isFinite(Number(v.package_width_cm)) || Number(v.package_width_cm) <= 0 ||
+      !Number.isFinite(Number(v.package_height_cm)) || Number(v.package_height_cm) <= 0 ||
+      !Number.isFinite(Number(v.package_length_cm)) || Number(v.package_length_cm) <= 0 ||
+      !Number.isFinite(Number(v.price_cents)) || Number(v.price_cents) < 0
+    );
+    if (invalidLogistics) {
+      return json({
+        error: "Há produto com peso, dimensões ou preço inválido. Confira a ficha logística e informe as medidas da embalagem individual em centímetros e o peso em gramas."
+      }, 409);
+    }
+
+    const products = items.map(item => {
+      const variant = variants.find(v => v.id === item.variantId);
+      const quantity = Math.max(1, Math.min(20, Math.floor(Number(item.quantity) || 1)));
+      return {
+        id: String(variant.id),
+        width: Number(variant.package_width_cm),
+        height: Number(variant.package_height_cm),
+        length: Number(variant.package_length_cm),
+        weight: Number(variant.weight_grams) / 1000,
+        insurance_value: Number(variant.price_cents) / 100,
+        quantity
+      };
+    });
+
+    const payload = {
+      from: { postal_code: originCep },
+      to: { postal_code: cep },
+      products,
+      options: { receipt: false, own_hand: false }
+    };
+
+    let response, result;
+    try {
+      response = await fetch(melhorEnvioUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.MELHORENVIO_TOKEN}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": "WOG COMPUTER (comercial@wogcomputer.com.br)"
+        },
+        body: JSON.stringify(payload)
+      });
+      result = await response.json().catch(() => null);
+    } catch (error) {
+      console.error("[WOG V5] Falha de comunicação com Melhor Envio:", error?.message || error);
+      return json({ error: "Não foi possível conectar ao Melhor Envio. Tente novamente em instantes." }, 502);
+    }
+
+    if (!response.ok) {
+      console.error("[WOG V5] Melhor Envio recusou a cotação:", {
+        httpStatus: response.status,
+        response: result
+      });
+      const apiMessage = typeof result?.message === "string" ? text(result.message, 240) : "";
+      return json({
+        error: "O Melhor Envio recusou a cotação. Confira o CEP de origem, o CEP de destino e os dados logísticos dos produtos.",
+        details: apiMessage || `Resposta HTTP ${response.status}.`
+      }, 502);
+    }
+
+    const serviceResults = Array.isArray(result) ? result : [];
+    const quotes = serviceResults
+      .filter(service => !service?.error)
+      .map(service => ({
+        id: service.id,
+        name: service.name,
+        company: service.company?.name || "",
+        price: Number(service.custom_price ?? service.price),
+        delivery_time: service.custom_delivery_time ?? service.delivery_time
+      }))
+      .filter(quote => quote.id != null && Number.isFinite(quote.price) && quote.price >= 0);
+
+    if (!quotes.length) {
+      const failures = serviceResults
+        .filter(service => service?.error)
+        .slice(0, 5)
+        .map(service => ({
+          service: text(service.name || service.company?.name || "Transportadora", 80),
+          reason: typeof service.error === "string"
+            ? text(service.error, 240)
+            : text(JSON.stringify(service.error), 240)
+        }));
+      console.warn("[WOG V5] Nenhum serviço disponível no Melhor Envio:", failures);
+      return json({
+        error: "O Melhor Envio não encontrou transportadoras disponíveis para este envio. Confira as dimensões e o peso da embalagem, os CEPs e os serviços habilitados no Sandbox.",
+        details: failures
+      }, 422);
+    }
+
+    return json({ quotes });
   }
 
   // Checkout: preço e estoque sempre conferidos no D1; nenhum valor do navegador é confiado.
@@ -501,11 +606,14 @@ async function route(request, env) {
       if(!env.MELHORENVIO_TOKEN||!env.MELHORENVIO_FROM_POSTAL_CODE||!melhorEnvioUrl)
         return json({error:"Frete de homologação não configurado. Configure o endpoint sandbox do Melhor Envio ou escolha retirada."},503);
       const cep=text(body.shipping.postalCode,9).replace(/\D/g,"");
+      if(cep.length!==8)return json({error:"CEP de destino inválido para o frete."},400);
+      const originCep=String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\D/g,"");
+      if(originCep.length!==8)return json({error:"CEP de origem do Melhor Envio inválido. Confira a variável de homologação."},503);
       const quoteIds=normalized.map(x=>x.id);
-      const quoteRows=await env.DB.prepare(`SELECT id,weight_grams,package_height_cm,package_width_cm,package_length_cm FROM product_variants WHERE id IN (${quoteIds.map(()=>"?").join(",")})`).bind(...quoteIds).all();
+      const quoteRows=await env.DB.prepare(`SELECT id,weight_grams,package_height_cm,package_width_cm,package_length_cm,price_cents FROM product_variants WHERE id IN (${quoteIds.map(()=>"?").join(",")})`).bind(...quoteIds).all();
       if(quoteRows.results.some(v=>!v.weight_grams||!v.package_width_cm||!v.package_height_cm||!v.package_length_cm))return json({error:"Há produtos sem peso e dimensões cadastrados para envio."},409);
-      const quoteProducts=normalized.map(x=>{const v=quoteRows.results.find(y=>y.id===x.id);return {id:x.id,width:Number(v.package_width_cm),height:Number(v.package_height_cm),length:Number(v.package_length_cm),weight:Number(v.weight_grams)/1000,insurance_value:x.price_cents/100,quantity:x.quantity};});
-      const quoteResponse=await fetch(melhorEnvioUrl,{method:"POST",headers:{Authorization:`Bearer ${env.MELHORENVIO_TOKEN}`,"Content-Type":"application/json",Accept:"application/json","User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)"},body:JSON.stringify({from:{postal_code:env.MELHORENVIO_FROM_POSTAL_CODE},to:{postal_code:cep},products:quoteProducts})});
+      const quoteProducts=normalized.map(x=>{const v=quoteRows.results.find(y=>y.id===x.id);return {id:x.id,width:Number(v.package_width_cm),height:Number(v.package_height_cm),length:Number(v.package_length_cm),weight:Number(v.weight_grams)/1000,insurance_value:Number(v.price_cents)/100,quantity:x.quantity};});
+      const quoteResponse=await fetch(melhorEnvioUrl,{method:"POST",headers:{Authorization:`Bearer ${env.MELHORENVIO_TOKEN}`,"Content-Type":"application/json",Accept:"application/json","User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)"},body:JSON.stringify({from:{postal_code:originCep},to:{postal_code:cep},products:quoteProducts,options:{receipt:false,own_hand:false}})});
       const quoteData=await quoteResponse.json().catch(()=>[]);
       const selected=(Array.isArray(quoteData)?quoteData:[]).find(x=>String(x.id)===String(body.shipping.serviceId)&&!x.error);
       if(!selected||!Number.isFinite(Number(selected.price)))return json({error:"Opção de frete inválida ou expirada. Faça nova cotação."},409);
