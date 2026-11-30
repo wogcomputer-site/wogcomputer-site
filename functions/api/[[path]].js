@@ -781,7 +781,7 @@ async function route(request, env) {
     } catch(e) { return json({error:e.message?.includes("UNIQUE")?"SKU ou slug já cadastrado.":"Falha ao cadastrar produto."},400); }
   }
 
-  const productMatch = path.match(/^products\/([a-f0-9-]+)$/i);
+  const productMatch = path.match(/^products\/([A-Za-z0-9_-]+)$/);
   if (productMatch && method === "PUT") {
     if (!await requirePermission(env,user,"products","update")) return json({error:"Permissão insuficiente."},403);
     const id=productMatch[1], body=await requireBody(request);
