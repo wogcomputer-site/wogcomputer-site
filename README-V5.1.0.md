@@ -50,3 +50,13 @@ Preencher secrets diretamente no Cloudflare Preview. Nunca commitar valores reai
 - A reserva técnica de estoque ocorre somente na criação do pedido de checkout, para evitar duas finalizações concorrentes da última unidade.
 - A baixa definitiva ocorre somente após confirmação de pagamento; se outro cliente concluir primeiro, o checkout posterior recebe conflito de estoque e não prossegue.
 - Pedidos pendentes sem conclusão liberam a reserva técnica após 30 minutos. A rotina é acionada no checkout, no webhook e nas consultas públicas de catálogo/detalhe. Esse prazo não é o prazo de permanência do carrinho.
+
+
+## Atualização Melhor Envio e painel de produtos
+
+Consulte `IMPLEMENTACAO-MELHOR-ENVIO-V5.1.0.md` para a preparação OAuth2 Sandbox, Secrets, callback, migration 0005 e limites da homologação. A cotação existente foi preservada; compra e ciclo de etiquetas permanecem sujeitos aos testes e dados fiscais/logísticos descritos no runbook.
+
+
+## Relatório da atualização incremental de 02/12/2026
+
+Consulte `RELATORIO-ENTREGA-INCREMENTAL-V5.1.0-2026-12-02.md` para arquivos alterados, testes locais e pendências de homologação. Nenhuma implantação remota foi realizada por esta entrega.

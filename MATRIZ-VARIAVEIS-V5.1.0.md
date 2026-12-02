@@ -17,9 +17,16 @@ Esta matriz foi extraída das referências `env.NOME` encontradas em `functions/
 | `CLOUDINARY_FOLDER_PREFIX` | Texto | `HOMOLOGACAO` | Definido para separar uploads de teste |
 | `MP_ACCESS_TOKEN` | Secret | Access Token de TESTE da aplicação WOG | Gerado no Mercado Pago; inserir sem compartilhar |
 | `MP_WEBHOOK_SECRET` | Secret | Assinatura gerada ao salvar Webhook de TESTE | Pendente da configuração do Webhook |
-| `MELHORENVIO_TOKEN` | Secret | Token de homologação autorizado | Pendente |
+| `MELHORENVIO_CLIENT_ID` | Secret | Client ID do aplicativo Melhor Envio Sandbox | Pendente do cadastro do aplicativo |
+| `MELHORENVIO_CLIENT_SECRET` | Secret | Client Secret do aplicativo Melhor Envio Sandbox | Pendente do cadastro; nunca compartilhar |
+| `MELHORENVIO_REDIRECT_URI` | Secret/texto | Callback exato do domínio Preview + `/api/melhor-envio/oauth/callback` | Pendente de obter o domínio Preview |
+| `MELHORENVIO_TOKEN_ENCRYPTION_KEY` | Secret | Chave aleatória de 32 bytes em Base64 (`openssl rand -base64 32`) | Gerar e cadastrar somente no Cloudflare |
+| `MELHORENVIO_BASE_URL` | Texto | `https://sandbox.melhorenvio.com.br` | Obrigatório para OAuth Sandbox |
+| `MELHORENVIO_TOKEN` | Secret | Token legado Sandbox, somente fallback temporário | Opcional durante migração para OAuth |
 | `MELHORENVIO_FROM_POSTAL_CODE` | Texto | CEP real de origem, 8 dígitos | Pendente de confirmação |
 | `MELHORENVIO_API_URL` | Texto | `https://sandbox.melhorenvio.com.br/api/v2/me/shipment/calculate` | Obrigatório para cotação no Preview |
+
+O OAuth grava os tokens criptografados por AES-GCM em `integration_credentials`; a chave de criptografia permanece somente em Secret. A migration `0005_melhor_envio_oauth_shipments.sql` deve ser aplicada antes de conectar o aplicativo.
 
 `DB` é um binding D1 e não entra nesta lista de Secrets. O `wrangler.toml` do pacote aponta para o banco V5 de homologação; conferir no painel Cloudflare que o Preview continua associado ao banco `wogcomputer-v5-homologacao`.
 

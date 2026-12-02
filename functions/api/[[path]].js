@@ -339,11 +339,107 @@ function getMelhorEnvioSandboxUrl(env){
   }catch{return null;}
 }
 
+
+// Melhor Envio OAuth2 — tokens criptografados no D1 (AES-GCM).
+// Credenciais do aplicativo e chave de criptografia permanecem em Secrets do Cloudflare.
+function meBase(env) {
+  const configured=String(env.MELHORENVIO_BASE_URL||"https://sandbox.melhorenvio.com.br").trim();
+  try { const u=new URL(configured); if(u.protocol!=="https:"||u.hostname!=="sandbox.melhorenvio.com.br") return null; return u.origin; } catch { return null; }
+}
+function meCallbackUrl(request) { return `${new URL(request.url).origin}/api/melhor-envio/oauth/callback`; }
+function bytesFromB64(value) { const s=String(value||"").replace(/-/g,"+").replace(/_/g,"/"); return Uint8Array.from(atob(s+"=".repeat((4-s.length%4)%4)),c=>c.charCodeAt(0)); }
+function b64FromBytes(value) { return btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,""); }
+async function meCryptoKey(env) {
+  const raw=String(env.MELHORENVIO_TOKEN_ENCRYPTION_KEY||"");
+  let bytes;
+  try { bytes=bytesFromB64(raw); } catch {}
+  if(!bytes||bytes.length!==32) throw new Error("MELHORENVIO_TOKEN_ENCRYPTION_KEY deve conter 32 bytes em Base64URL.");
+  return crypto.subtle.importKey("raw",bytes,{name:"AES-GCM"},false,["encrypt","decrypt"]);
+}
+async function meEncrypt(env,value) {
+  const iv=crypto.getRandomValues(new Uint8Array(12)), key=await meCryptoKey(env);
+  const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,enc.encode(String(value)));
+  return `${b64FromBytes(iv)}.${b64FromBytes(cipher)}`;
+}
+async function meDecrypt(env,value) {
+  const [ivText,dataText]=String(value||"").split(".");
+  if(!ivText||!dataText) throw new Error("Token Melhor Envio criptografado inválido.");
+  const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytesFromB64(ivText)},await meCryptoKey(env),bytesFromB64(dataText));
+  return new TextDecoder().decode(plain);
+}
+async function meTokenRow(env) {
+  return env.DB.prepare("SELECT access_token_enc,refresh_token_enc,expires_at FROM integration_credentials WHERE provider='melhor_envio' AND environment='sandbox'").first();
+}
+async function meStoreTokens(env,data) {
+  if(!data?.access_token||!data?.refresh_token) throw new Error("Resposta OAuth do Melhor Envio não contém os tokens esperados.");
+  const access=await meEncrypt(env,data.access_token), refresh=await meEncrypt(env,data.refresh_token);
+  const expires=new Date(Date.now()+Math.max(60,Number(data.expires_in)||2592000)*1000).toISOString();
+  await env.DB.prepare(`INSERT INTO integration_credentials(provider,environment,access_token_enc,refresh_token_enc,expires_at,updated_at)
+    VALUES('melhor_envio','sandbox',?,?,?,CURRENT_TIMESTAMP)
+    ON CONFLICT(provider,environment) DO UPDATE SET access_token_enc=excluded.access_token_enc,
+    refresh_token_enc=excluded.refresh_token_enc,expires_at=excluded.expires_at,updated_at=CURRENT_TIMESTAMP`)
+    .bind(access,refresh,expires).run();
+}
+async function meOAuthTokenRequest(env,payload) {
+  const base=meBase(env);
+  if(!base||!env.MELHORENVIO_CLIENT_ID||!env.MELHORENVIO_CLIENT_SECRET||!env.MELHORENVIO_REDIRECT_URI)
+    throw new Error("Configure os Secrets OAuth do Melhor Envio Sandbox.");
+  const form=new URLSearchParams({...payload,client_id:String(env.MELHORENVIO_CLIENT_ID),client_secret:String(env.MELHORENVIO_CLIENT_SECRET),redirect_uri:String(env.MELHORENVIO_REDIRECT_URI)});
+  const response=await fetch(`${base}/oauth/token`,{method:"POST",headers:{"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded","User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)"},body:form.toString()});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok) { console.error("[WOG] OAuth Melhor Envio recusado:",response.status,data?.message||data?.error||""); throw new Error("O Melhor Envio não autorizou a conexão. Confira Client ID, Secret e callback cadastrado."); }
+  return data;
+}
+async function getMelhorEnvioAccessToken(env) {
+  // Compatibilidade temporária com o token Sandbox anterior; OAuth é preferencial.
+  const row=await meTokenRow(env).catch(()=>null);
+  if(!row) return env.MELHORENVIO_TOKEN||null;
+  const expiry=Date.parse(row.expires_at||"");
+  if(Number.isFinite(expiry)&&expiry>Date.now()+5*60*1000) return meDecrypt(env,row.access_token_enc);
+  const refresh=await meDecrypt(env,row.refresh_token_enc);
+  const data=await meOAuthTokenRequest(env,{grant_type:"refresh_token",refresh_token:refresh});
+  await meStoreTokens(env,data);
+  return data.access_token;
+}
+async function meApi(env,path,options={}) {
+  const base=meBase(env); if(!base) throw new Error("Ambiente Melhor Envio não está configurado para Sandbox.");
+  const token=await getMelhorEnvioAccessToken(env); if(!token) throw new Error("Melhor Envio ainda não está autorizado. Conecte o aplicativo no painel.");
+  const response=await fetch(`${base}/api/v2/me/${path}`,{...options,headers:{
+    "Authorization":`Bearer ${token}`,"Accept":"application/json","Content-Type":"application/json",
+    "User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)",...(options.headers||{})
+  }});
+  const data=await response.json().catch(()=>null);
+  if(response.status===401) throw new Error("Autorização Melhor Envio expirada ou revogada. Reconecte o aplicativo.");
+  if(!response.ok) { console.error("[WOG] Melhor Envio API:",path,response.status,data?.message||data); throw new Error(`Melhor Envio retornou HTTP ${response.status}. Confira os dados do envio e as permissões concedidas.`); }
+  return data;
+}
+
 async function route(request, env) {
   if (!env.DB) return json({ error: "Banco D1 não configurado." }, 503);
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/?/, "").replace(/^\/+|\/+$/g, "");
   const method = request.method.toUpperCase();
+
+  // Callback OAuth2 público: state de uso único, tokens criptografados no D1.
+  if(path==="melhor-envio/oauth/callback" && method==="GET"){
+    const code=url.searchParams.get("code"), state=url.searchParams.get("state"), oauthError=url.searchParams.get("error");
+    if(oauthError) return new Response("Autorização do Melhor Envio não concluída. Volte ao painel administrativo e tente novamente.",{status:400,headers:{"content-type":"text/plain; charset=utf-8"}});
+    if(!code||!state) return new Response("Retorno OAuth inválido.",{status:400});
+    try{
+      const stateHash=await sha256(state);
+      const stateRow=await env.DB.prepare("SELECT id,expires_at FROM oauth_states WHERE provider='melhor_envio' AND state_hash=? AND used_at IS NULL").bind(stateHash).first();
+      if(!stateRow||Date.parse(stateRow.expires_at)<=Date.now()) return new Response("Solicitação OAuth expirada. Inicie a conexão novamente pelo painel.",{status:400});
+      await env.DB.prepare("UPDATE oauth_states SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL").bind(stateRow.id).run();
+      const redirectUri=String(env.MELHORENVIO_REDIRECT_URI||"");
+      if(!redirectUri||redirectUri!==meCallbackUrl(request)) return new Response("Callback divergente. O endereço cadastrado no aplicativo deve ser idêntico ao callback do ambiente.",{status:400});
+      const tokens=await meOAuthTokenRequest(env,{grant_type:"authorization_code",code});
+      await meStoreTokens(env,tokens);
+      return Response.redirect(`${new URL(request.url).origin}/admin/?melhor_envio=connected`,303);
+    }catch(error){
+      console.error("[WOG] Callback OAuth Melhor Envio:",error?.message||error);
+      return new Response("Não foi possível concluir a autorização. Confira os Secrets e os logs do Cloudflare.",{status:502});
+    }
+  }
 
   // Webhooks são chamadas servidor-servidor e normalmente não enviam Origin.
   // Todas as demais mutações continuam protegidas por validação de mesma origem.
@@ -451,7 +547,12 @@ async function route(request, env) {
   if (path === "store/shipping/quote" && method === "POST") {
     const melhorEnvioUrl = getMelhorEnvioSandboxUrl(env);
     const originCep = String(env.MELHORENVIO_FROM_POSTAL_CODE || "").replace(/\D/g, "");
-    if (!env.MELHORENVIO_TOKEN || originCep.length !== 8 || !melhorEnvioUrl) {
+    let melhorEnvioToken = null;
+    try { melhorEnvioToken = await getMelhorEnvioAccessToken(env); } catch (error) {
+      console.error("[WOG] Falha ao obter token Melhor Envio:", error?.message || error);
+      return json({error:"Autorização do Melhor Envio indisponível. Conecte ou renove o aplicativo no painel."},503);
+    }
+    if (!melhorEnvioToken || originCep.length !== 8 || !melhorEnvioUrl) {
       return json({
         error: "Frete de homologação não configurado. Verifique o token, o CEP de origem com 8 dígitos e o endpoint sandbox do Melhor Envio; ou escolha retirada na loja."
       }, 503);
@@ -519,7 +620,7 @@ async function route(request, env) {
       response = await fetch(melhorEnvioUrl, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${env.MELHORENVIO_TOKEN}`,
+          Authorization: `Bearer ${melhorEnvioToken}`,
           "Content-Type": "application/json",
           Accept: "application/json",
           "User-Agent": "WOG COMPUTER (comercial@wogcomputer.com.br)"
@@ -607,8 +708,12 @@ async function route(request, env) {
     let shipping=0,shippingMethod="pickup",address=null;
     if(body.shipping?.method==="melhor_envio"){
       const melhorEnvioUrl=getMelhorEnvioSandboxUrl(env);
-      if(!env.MELHORENVIO_TOKEN||!env.MELHORENVIO_FROM_POSTAL_CODE||!melhorEnvioUrl)
-        return json({error:"Frete de homologação não configurado. Configure o endpoint sandbox do Melhor Envio ou escolha retirada."},503);
+      let melhorEnvioToken=null;
+      try { melhorEnvioToken=await getMelhorEnvioAccessToken(env); } catch {
+        return json({error:"Autorização do Melhor Envio indisponível. Reconecte o aplicativo Sandbox."},503);
+      }
+      if(!melhorEnvioToken||!env.MELHORENVIO_FROM_POSTAL_CODE||!melhorEnvioUrl)
+        return json({error:"Frete de homologação não configurado. Configure a autorização Sandbox e o CEP de origem ou escolha retirada."},503);
       const cep=text(body.shipping.postalCode,9).replace(/\D/g,"");
       if(cep.length!==8)return json({error:"CEP de destino inválido para o frete."},400);
       const originCep=String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\D/g,"");
@@ -617,7 +722,7 @@ async function route(request, env) {
       const quoteRows=await env.DB.prepare(`SELECT id,weight_grams,package_height_cm,package_width_cm,package_length_cm,price_cents FROM product_variants WHERE id IN (${quoteIds.map(()=>"?").join(",")})`).bind(...quoteIds).all();
       if(quoteRows.results.some(v=>!v.weight_grams||!v.package_width_cm||!v.package_height_cm||!v.package_length_cm))return json({error:"Há produtos sem peso e dimensões cadastrados para envio."},409);
       const quoteProducts=normalized.map(x=>{const v=quoteRows.results.find(y=>y.id===x.id);return {id:x.id,width:Number(v.package_width_cm),height:Number(v.package_height_cm),length:Number(v.package_length_cm),weight:Number(v.weight_grams)/1000,insurance_value:Number(v.price_cents)/100,quantity:x.quantity};});
-      const quoteResponse=await fetch(melhorEnvioUrl,{method:"POST",headers:{Authorization:`Bearer ${env.MELHORENVIO_TOKEN}`,"Content-Type":"application/json",Accept:"application/json","User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)"},body:JSON.stringify({from:{postal_code:originCep},to:{postal_code:cep},products:quoteProducts,options:{receipt:false,own_hand:false}})});
+      const quoteResponse=await fetch(melhorEnvioUrl,{method:"POST",headers:{Authorization:`Bearer ${melhorEnvioToken}`,"Content-Type":"application/json",Accept:"application/json","User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)"},body:JSON.stringify({from:{postal_code:originCep},to:{postal_code:cep},products:quoteProducts,options:{receipt:false,own_hand:false}})});
       const quoteData=await quoteResponse.json().catch(()=>[]);
       const selected=(Array.isArray(quoteData)?quoteData:[]).find(x=>String(x.id)===String(body.shipping.serviceId)&&!x.error);
       if(!selected||!Number.isFinite(Number(selected.price)))return json({error:"Opção de frete inválida ou expirada. Faça nova cotação."},409);
@@ -781,6 +886,31 @@ async function route(request, env) {
 
   const user = await currentAdmin(request, env);
   if (!user) return json({ error: "Acesso não autorizado." }, 401);
+
+  if(path==="admin/melhor-envio/status" && method==="GET"){
+    if(!await requirePermission(env,user,"shipments","view")) return json({error:"Permissão insuficiente."},403);
+    const row=await meTokenRow(env).catch(()=>null);
+    return json({connected:!!row,expiresAt:row?.expires_at||null,callbackUrl:meCallbackUrl(request),sandbox:true});
+  }
+  if(path==="admin/melhor-envio/connect" && method==="POST"){
+    if(!await requirePermission(env,user,"shipments","update")&&!await requirePermission(env,user,"settings","update"))
+      return json({error:"Permissão insuficiente."},403);
+    const base=meBase(env), callback=meCallbackUrl(request);
+    if(!base||!env.MELHORENVIO_CLIENT_ID||!env.MELHORENVIO_CLIENT_SECRET||!env.MELHORENVIO_TOKEN_ENCRYPTION_KEY)
+      return json({error:"Configure MELHORENVIO_CLIENT_ID, MELHORENVIO_CLIENT_SECRET e MELHORENVIO_TOKEN_ENCRYPTION_KEY nos Secrets do Cloudflare antes de conectar."},503);
+    if(String(env.MELHORENVIO_REDIRECT_URI||"")!==callback)
+      return json({error:"MELHORENVIO_REDIRECT_URI precisa ser exatamente igual ao callback deste ambiente.",callbackUrl:callback},409);
+    const state=b64url(crypto.getRandomValues(new Uint8Array(32))), stateHash=await sha256(state), stateId=randomId();
+    await env.DB.prepare("INSERT INTO oauth_states(id,provider,state_hash,expires_at) VALUES(?,'melhor_envio',?,datetime('now','+10 minutes'))").bind(stateId,stateHash).run();
+    const scopes=["cart-read","cart-write","shipping-calculate","shipping-checkout","shipping-generate","shipping-print","shipping-tracking","orders-read","purchases-read","users-read","ecommerce-shipping"];
+    const authorize=new URL(`${base}/oauth/authorize`);
+    authorize.searchParams.set("client_id",String(env.MELHORENVIO_CLIENT_ID));
+    authorize.searchParams.set("redirect_uri",callback);
+    authorize.searchParams.set("response_type","code");
+    authorize.searchParams.set("state",state);
+    authorize.searchParams.set("scope",scopes.join(" "));
+    return json({authorizeUrl:authorize.toString(),callbackUrl:callback});
+  }
 
   if (path === "admin/upload-signature" && method === "POST") {
     if (!await requirePermission(env,user,"products","update") &&
