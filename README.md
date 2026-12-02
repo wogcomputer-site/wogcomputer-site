@@ -1,117 +1,339 @@
-# WOG COMPUTER — Pacote de homologação V5.0.0
-## Base institucional V3.0.0 + loja em desenvolvimento
+# WOG COMPUTER — Plataforma V5.1.0
+## Pacote de homologação e evolução da plataforma
 
-**Site oficial:** https://wogcomputer.com.br/  
 **Empresa:** WOG COMPUTER — Comércio e Serviços de Informática  
-**Base funcional:** versão 2.3.5 fornecida pelo responsável pelo projeto  
-**Arquitetura:** HTML5, CSS3 e JavaScript estático  
-**Publicação:** GitHub / Cloudflare Pages, conforme configuração de hospedagem existente  
+**Site oficial:** https://wogcomputer.com.br/  
+**Versão do projeto:** V5.1.0  
+**Branch de desenvolvimento:** `wog-5.1.0-homologacao`  
+**Ambiente:** Homologação  
+**Arquitetura institucional:** HTML5, CSS3 e JavaScript  
+**Backend:** Cloudflare Pages Functions  
+**Banco de dados:** Cloudflare D1  
+**Hospedagem e publicação:** GitHub / Cloudflare Pages  
 
-## Base institucional preservada (V3.0.0)
+---
 
-A versão 3.0.0 parte do pacote 2.3.5 e preserva sua estrutura comercial e funcional. O escopo desta atualização é aplicar as imagens otimizadas entregues, remover um arquivo placeholder sem uso e melhorar a priorização de carregamento sem reconstruir a página nem trocar a arquitetura.
+## 1. APRESENTAÇÃO DO PROJETO
 
-## Funcionalidades preservadas
+A WOG COMPUTER V5.1.0 representa a evolução da plataforma institucional e comercial da WOG COMPUTER, com continuidade do desenvolvimento da loja virtual, painel administrativo, gerenciamento de produtos, controle de estoque e integrações externas.
 
-- Página institucional e nove soluções comerciais.
-- Navegação responsiva e menu móvel.
-- Formulário de orçamento que prepara a mensagem e abre o WhatsApp para revisão e envio pelo visitante.
-- Links de WhatsApp, Instagram, Facebook e LinkedIn.
-- Eventos GA4 implementados no projeto, incluindo cliques sociais, interesse em serviços, CTA de orçamento e `generate_lead`.
-- Metadados SEO, canonical, Open Graph, Twitter Cards e JSON-LD.
-- `robots.txt`, `sitemap.xml` e domínio customizado em `CNAME`.
+O projeto tem como objetivo consolidar uma plataforma própria de comércio eletrônico, inspirada em funcionalidades e experiências de marketplaces como Mercado Livre, Magazine Luiza e Amazon, mantendo a identidade visual e comercial da WOG COMPUTER.
 
-## Google Analytics 4 e Google Search Console
+Esta versão é desenvolvida em ambiente independente de homologação, permitindo implementar, corrigir, testar e validar os recursos antes de qualquer disponibilização em produção.
 
-O código de origem contém a instalação direta do GA4 com o ID `G-Y3W56JDHZ1`. Ela foi mantida sem adicionar um segundo snippet de Google Tag Manager, pois o pacote não contém a instalação do contêiner `GTM-5R5QJV8Z` mencionada em documentação anterior. Os eventos são enviados quando o código consegue acessar `gtag`; isso não comprova, por si só, a recepção na propriedade.
+A evolução deve preservar as funcionalidades já aprovadas, evitando alterações desnecessárias na estrutura institucional e nos recursos existentes.
 
-A configuração de propriedade, verificação DNS/HTML, sitemap enviado, indexação, eventos principais e dimensões personalizadas do GA4 são mantidos na conta externa do Google e não podem ser verificados nem alterados por este pacote. Validar após publicação no GA4 DebugView/Tempo real e no Search Console.
+## 2. CONTROLE DE VERSÕES
 
-## Imagens e organização de `assets/`
+| Versão | Descrição |
+|---|---|
+| V2.3.5 | Base funcional institucional fornecida pelo responsável pelo projeto. |
+| V3.0.0 | Modernização institucional, imagens otimizadas, SEO e melhorias de desempenho. |
+| V4.0.0 | Desenvolvimento inicial do catálogo, banco de dados e painel administrativo. |
+| V5.0.0 | Evolução da loja virtual, estrutura administrativa e preparação das integrações comerciais. |
+| V5.1.0 | Nova etapa de evolução, organização, modernização e homologação da plataforma. |
 
-Os seis arquivos do pacote de imagens substituíram os arquivos com o mesmo nome, preservando os caminhos usados pelo HTML. Os arquivos `instagram.webp`, `facebook.webp`, `linkedin.webp` e `favicon.svg` foram mantidos porque continuam referenciados. O arquivo `placeholder.txt` foi removido porque não possui referência no HTML, CSS ou JavaScript.
+**Regra de versionamento:** toda documentação, relatório, matriz de configuração e checklist referentes a esta etapa devem identificar corretamente a versão V5.1.0.
 
-| Arquivo | Dimensão | Tamanho final aproximado |
-|---|---:|---:|
-| `logo-wogcomputer.webp` | 640 × 640 | 67,6 KB |
-| `loja-wogcomputer.webp` | 720 × 720 | 71,3 KB |
-| `loja-interior.webp` | 720 × 720 | 74,6 KB |
-| `loja-moderna.webp` | 720 × 720 | 76,7 KB |
-| `bancada-assistencia.webp` | 1000 × 563 | 74,4 KB |
-| `og-wogcomputer.jpg` | 1200 × 630 | 185,7 KB |
+As referências às versões anteriores devem permanecer somente quando representarem histórico, documentação técnica ou funcionalidades herdadas.
 
-A logo WebP fornecida possui canal alfa (transparência). Os nomes dos arquivos foram preservados para não quebrar referências existentes.
+## 3. BASE INSTITUCIONAL
 
-## Melhorias de desempenho aplicadas
+A base institucional V3.0.0 deve permanecer preservada durante a evolução da plataforma.
 
-- Preload da imagem principal da seção hero.
-- `fetchpriority="high"` na imagem LCP, sem `loading="lazy"`.
-- `loading="lazy"` e `decoding="async"` nas imagens abaixo da primeira dobra.
-- Atributos explícitos de largura e altura nas imagens principais para ajudar a reservar espaço e reduzir mudanças de layout.
-- Remoção do `@import` do Google Fonts e uso de fontes do sistema para evitar dependência externa de fontes no caminho crítico de renderização.
-- Atualização do cache-busting de CSS e JavaScript para `3.0.0`.
-- `CNAME` incluído para `wogcomputer.com.br`, conforme a configuração de domínio exibida no repositório.
+### Funcionalidades institucionais
 
-A troca de fontes externas por fontes do sistema pode produzir pequenas diferenças tipográficas entre navegadores, mantendo hierarquia, pesos e identidade visual geral.
+- Página institucional da WOG COMPUTER.
+- Apresentação de nove soluções comerciais.
+- Navegação responsiva e menu para dispositivos móveis.
+- Formulário de orçamento integrado ao WhatsApp.
+- Links para WhatsApp, Instagram, Facebook e LinkedIn.
+- Integração com Google Analytics 4.
+- Eventos de acompanhamento de conversões e interações.
+- Metadados SEO.
+- Open Graph e Twitter Cards.
+- Dados estruturados JSON-LD.
+- Arquivos robots.txt e sitemap.xml.
+- Domínio personalizado wogcomputer.com.br.
 
-## O que não foi alterado
+### Regras de preservação
 
-- ID do GA4 e lógica dos eventos.
-- Campos e fluxo do formulário.
-- Número de WhatsApp, e-mail, endereço e conteúdo comercial.
-- Estrutura HTML das seções e regras responsivas existentes, exceto atributos de carregamento das imagens.
-- `robots.txt`, `sitemap.xml` e metadados SEO já existentes.
-- Integrações externas e credenciais, que não são armazenadas no ZIP.
+A evolução da loja não deve comprometer:
 
-## Limites e validações externas
+- Estrutura institucional existente.
+- Identidade visual da empresa.
+- Navegação e responsividade.
+- Conteúdo comercial.
+- Formulários e canais de atendimento.
+- Rastreamento e métricas existentes.
+- Configurações de SEO.
 
-A captura fornecida do PageSpeed mobile mostra: Desempenho 90, Acessibilidade 96, Práticas recomendadas 100 e SEO 100. A auditoria desktop exibida aponta ausência de `fetchpriority=high` na imagem LCP e uma cadeia crítica de até 2.027 ms. A pontuação desktop não está visível nas capturas recebidas.
+Qualquer alteração na estrutura institucional deve ter justificativa técnica e validação prévia.
 
-A auditoria também mostra o script `email-decode.min.js` injetado pelo Cloudflare (aprox. 844 ms na captura), o arquivo `script.js` (aprox. 779 ms), CSS (aprox. 578 ms), fontes Google e `/cdn-cgi/rum`. O pacote removeu a dependência das fontes Google e corrigiu a prioridade da imagem LCP. Os scripts injetados e RUM são controlados no painel Cloudflare e precisam de avaliação separada.
+## 4. LOJA VIRTUAL — ESTRUTURA COMERCIAL
 
-**Não há garantia de primeira página do Google.** SEO técnico ajuda rastreamento e compreensão, mas o posicionamento depende também de concorrência, conteúdo útil, autoridade, perfil local, reputação e tempo.
+A loja virtual é parte integrante do site institucional.
 
-## Publicação segura
+Sua arquitetura deve permitir a comercialização de produtos e equipamentos de informática, com gerenciamento centralizado pelo painel administrativo.
 
-1. Manter a branch/tag/ZIP da versão 2.3.5 como referência imutável.
-2. Publicar esta versão primeiro em branch de homologação ou preview do Cloudflare Pages.
-3. Testar desktop e celular, menu, nove soluções, seleção automática do formulário, WhatsApp, e-mail e redes sociais.
-4. Confirmar no GA4 DebugView/Tempo real os eventos de teste.
-5. Confirmar `https://wogcomputer.com.br/robots.txt` e `/sitemap.xml`.
-6. Executar novamente PageSpeed Insights em celular e computador e comparar os resultados.
-7. Só então promover o commit para produção.
+### 4.1. Catálogo de produtos
 
-Consulte `RELATORIO-TECNICO-WOG-COMPUTER-v3.0.0.md`, `RELATORIO-SEO-PERFORMANCE-v3.0.0.md` e `CHECKLIST-IMPLANTACAO-v3.0.0.md`.
+O catálogo deverá contemplar:
 
+- Cadastro de produtos.
+- Edição individual de produtos.
+- Exclusão controlada de produtos.
+- Organização por categorias.
+- Cadastro de imagens.
+- Nome e descrição comercial.
+- Preços de venda.
+- Controle de estoque.
+- Referências ilustrativas quando aplicável.
+- Disponibilidade automática conforme estoque.
+- Consulta de informações dos produtos.
+- Exibição de produtos na vitrine.
 
-## Loja V4.0.0 — catálogo demonstrativo
-Consulte `DOCUMENTACAO-CATALOGO-V4.0.0.md`, `_archive_v4/loja/catalogo-legado-v4.json`, `_archive_v4/database/schema-v4.0.0.sql` e `prototipos/painel-catalogo-referencia.html`. Todos os produtos são indisponíveis e os preços são fictícios para homologação.
+### 4.2. Catálogo inicial
 
-## Loja V4.0.0 — Etapa 3 (homologação)
+O projeto possui histórico de importação de 119 produtos.
 
-O painel administrativo inicial está em `/admin/`. A API usa Cloudflare Pages Functions em `/api/*`, banco Cloudflare D1 e upload de imagens assinado pelo backend para o Cloudinary. Consulte `CONFIGURACAO-ETAPA3-V4.0.0.md` antes de publicar a branch de homologação. Não publique em produção nem compartilhe `.dev.vars` ou credenciais.
+A preservação desse catálogo é requisito importante da evolução da plataforma.
 
+Regras:
 
-## V4.0.0 — Homologação
-Consulte `ENTREGA-HOMOLOGACAO-V4.0.0.md` para escopo, limitações, configuração e testes obrigatórios. Este pacote ainda não está apto a receber pedidos reais.
+- Preservar os nomes e preços originais do catálogo de referência.
+- Não excluir produtos sem autorização.
+- Não substituir informações comerciais sem aprovação.
+- Não inserir descrições demonstrativas genéricas.
+- Não apresentar preços ou estoques fictícios como ofertas reais.
+- Manter os produtos individualmente editáveis.
 
+### 4.3. Controle automático de estoque
 
-## Escopo V4.0.0
-Este repositório/pacote é uma homologação incremental. O site institucional preserva a base V3.0.0; a loja, o painel e a API estão em desenvolvimento e exigem configuração e testes antes de qualquer publicação.
+A disponibilidade comercial deve acompanhar a quantidade efetiva em estoque.
 
-- Painel administrativo em `/admin/` e API em `/api/`.
-- Banco D1 ainda depende de criação e preenchimento do `database_id` no `wrangler.toml`.
-- Segredos devem ser cadastrados exclusivamente no ambiente Cloudflare; nunca versionar `.dev.vars` nem compartilhar `CLOUDINARY_API_SECRET`.
-- O cadastro aceita no máximo 5 imagens por produto (JPG, PNG ou WebP, até 10 MB cada).
-- A vitrine ainda usa catálogo demonstrativo e não deve apresentar preços/estoques fictícios como oferta real.
-- Não há checkout, carrinho, cálculo real de frete, confirmação de pagamento, pedidos ou notificações comerciais operacionais.
+| Quantidade | Situação esperada |
+|---|---|
+| 0 | Indisponível |
+| 1 ou mais | Ativo / Disponível |
 
-**Não publicar em produção nem apontar o domínio principal para esta versão sem aprovação e homologação completa.**
+O sistema deve atualizar automaticamente a disponibilidade quando houver alteração do estoque.
 
+Não deve ser necessário alterar manualmente o status do produto para disponibilizá-lo após a atualização da quantidade.
 
-## REVISÃO DE SEGURANÇA — pacote de homologação
-- Limite máximo de 5 imagens por produto no frontend e no backend.
-- Login com bloqueio após 5 falhas em janela de 15 minutos, dependente da migração D1 `0002_admin_login_protection.sql`.
-- Requisições mutáveis exigem cabeçalho Origin do mesmo domínio; logout exige sessão autenticada.
-- Imagens aceitas apenas quando URL e public_id correspondem à conta Cloudinary configurada e à pasta de produtos.
-- Este pacote permanece exclusivo para homologação; configure D1 e secrets antes do deploy. Não contém checkout nem processamento de pagamentos.
+A implementação deve considerar a relação entre produtos e suas variantes, respeitando a estrutura efetiva do banco de dados.
+
+### 4.4. Carrinho de compras
+
+O carrinho deverá contemplar:
+
+- Inclusão de produtos disponíveis.
+- Alteração de quantidades.
+- Remoção de itens.
+- Atualização dos valores.
+- Validação de estoque.
+- Bloqueio de compra de produtos indisponíveis.
+- Persistência adequada dos itens.
+- Reserva temporária de estoque, quando implementada.
+
+Existe como requisito de evolução a possibilidade de reserva de carrinho por 24 ou 48 horas.
+
+A reserva deverá possuir controle de expiração e liberação automática de estoque, evitando retenções indevidas.
+
+## 5. PAINEL ADMINISTRATIVO
+
+O painel administrativo está localizado em:
+
+`/admin/`
+
+O acesso é restrito a usuários autorizados.
+
+### 5.1. Recursos administrativos
+
+A estrutura administrativa contempla:
+
+- Login administrativo.
+- Autenticação por sessão.
+- Cookie de sessão com configuração segura.
+- Limitação de tentativas de login.
+- Consulta de categorias.
+- Listagem de produtos.
+- Cadastro de produtos.
+- Gerenciamento de imagens.
+- Upload de imagens com assinatura gerada pelo backend.
+- Gerenciamento de estoque.
+- Controle de disponibilidade.
+- Área administrativa protegida.
+
+### 5.2. Gerenciamento de usuários
+
+A evolução administrativa deverá contemplar:
+
+- Cadastro de usuários administrativos.
+- Edição de usuários.
+- Ativação e desativação de contas.
+- Definição de permissões.
+- Controle de acesso por perfil.
+- Identificação do superadministrador.
+
+### 5.3. Superadministrador
+
+O projeto possui uma conta de superadministrador criada para gerenciamento administrativo.
+
+A conta deverá manter privilégios compatíveis com as responsabilidades de administração geral da plataforma.
+
+A gestão de usuários e permissões deve respeitar as regras de segurança e autenticação.
+
+Nenhuma credencial deverá ser registrada diretamente nos arquivos públicos do repositório.
+
+### 5.4. Regras de administração
+
+- Não permitir acesso administrativo sem autenticação.
+- Não permitir alteração de produtos por usuários sem autorização.
+- Validar os dados no frontend e no backend.
+- Registrar adequadamente operações comerciais relevantes.
+- Preservar a integridade dos dados.
+- Não permitir que a edição de estoque comprometa a disponibilidade de outros produtos.
+
+## 6. BACKEND E API
+
+A API está organizada em:
+
+`/functions/api/`
+
+A aplicação utiliza Cloudflare Pages Functions para processar as operações do backend.
+
+As funcionalidades devem respeitar a separação entre frontend, backend, banco de dados e serviços externos.
+
+### Responsabilidades da API
+
+- Autenticação administrativa.
+- Controle de sessões.
+- Consulta de produtos.
+- Cadastro e atualização de produtos.
+- Gerenciamento de categorias.
+- Controle de estoque.
+- Validação de disponibilidade.
+- Operações relacionadas ao carrinho.
+- Processamento de pedidos.
+- Comunicação com o gateway de pagamento.
+- Recepção e processamento de Webhooks.
+- Integração com serviços externos.
+
+Toda operação sensível deve ser validada no backend.
+
+## 7. BANCO DE DADOS — CLOUDFLARE D1
+
+O banco de dados utiliza Cloudflare D1.
+
+A estrutura deverá preservar a integridade e o relacionamento entre as tabelas.
+
+### Estruturas funcionais do projeto
+
+- Produtos.
+- Categorias.
+- Variantes de produtos.
+- Estoque.
+- Usuários administrativos.
+- Sessões.
+- Pedidos.
+- Itens dos pedidos.
+- Pagamentos.
+- Eventos de pagamento.
+
+### Regras de banco de dados
+
+- Utilizar migrations versionadas.
+- Não executar migrations duplicadas.
+- Não excluir histórico comercial sem autorização.
+- Validar relacionamentos e restrições.
+- Preservar a integridade referencial.
+- Separar homologação e produção.
+- Verificar o banco de destino antes de qualquer alteração.
+
+### Controle de migrations
+
+As migrations devem permanecer organizadas na estrutura definida para a V5.1.0.
+
+Antes de executar qualquer migration:
+
+1. Identificar o banco de dados de destino.
+2. Conferir o histórico de migrations.
+3. Verificar se a migration já foi aplicada.
+4. Analisar possíveis conflitos.
+5. Executar em homologação.
+6. Validar o resultado antes de prosseguir.
+
+**Não alterar o banco de produção durante os procedimentos de homologação.**
+
+## 8. INTEGRAÇÃO MERCADO PAGO
+
+A integração com Mercado Pago faz parte da evolução comercial da plataforma.
+
+O projeto utiliza uma aplicação específica de testes:
+
+**WOG COMPUTER - LOJA VIRTUAL V5**
+
+A integração deverá permitir o processamento de pagamentos relacionados aos pedidos realizados na loja.
+
+### 8.1. Recursos previstos
+
+- Integração com a API de pagamentos.
+- Criação de preferência ou operação de pagamento conforme o fluxo escolhido.
+- Checkout.
+- Identificação do pedido.
+- Associação entre pedido e pagamento.
+- Registro da forma de pagamento.
+- Consulta do status.
+- Tratamento de pagamentos aprovados.
+- Tratamento de pagamentos pendentes.
+- Tratamento de pagamentos recusados.
+- Registro de eventos de pagamento.
+
+### 8.2. Formas de pagamento previstas
+
+- PIX.
+- Cartão de crédito.
+- Cartão de débito, conforme disponibilidade e modalidade da integração.
+- Boleto bancário, conforme disponibilidade da modalidade contratada.
+
+A disponibilidade efetiva depende da configuração e dos recursos habilitados na conta Mercado Pago.
+
+### 8.3. Segurança
+
+- Utilizar credenciais próprias de homologação.
+- Manter Access Token exclusivamente em secrets.
+- Não expor credenciais no JavaScript público.
+- Não inserir tokens em arquivos versionados.
+- Validar as respostas no backend.
+- Não considerar o retorno visual do checkout como confirmação de pagamento.
+- Registrar os eventos recebidos e processados.
+
+### 8.4. Validação
+
+A integração somente deverá ser considerada homologada após testes completos de criação, processamento, atualização e confirmação dos pagamentos.
+
+## 9. WEBHOOKS — NOTIFICAÇÕES DE PAGAMENTO
+
+Os Webhooks são responsáveis por receber notificações enviadas pelo Mercado Pago sobre alterações no estado dos pagamentos.
+
+### Requisitos
+
+- Configuração da URL de notificação.
+- Recepção de notificações.
+- Validação da autenticidade.
+- Consulta do pagamento junto ao provedor.
+- Identificação do pedido correspondente.
+- Atualização do status do pagamento.
+- Registro dos eventos recebidos.
+- Tratamento de notificações repetidas.
+- Proteção contra processamento duplicado.
+- Tratamento de erros e tentativas de reprocessamento.
+
+### Regra fundamental
+
+A confirmação de pagamento não deve depender exclusivamente do redirecionamento do comprador após o checkout.
+
+O backend deverá confirmar o estado do pagamento por meio da comunicação autenticada com o Mercado Pago.
+
+Os
