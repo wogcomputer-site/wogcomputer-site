@@ -2,7 +2,7 @@
 
 ## Base e destino
 - Base: `wog-v5.0.0-homologacao`
-- Branch de trabalho: `wog-v5.1-homologacao`
+- Branch de trabalho: `wog-5.1.0-homologacao`
 - Ambiente: Cloudflare Pages Preview
 - D1: `wogcomputer-v5-homologacao` (preservar o banco existente)
 
