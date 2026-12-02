@@ -393,6 +393,8 @@ async function route(request, env) {
     return json({ categories: results });
   }
   if (path === "store/products" && method === "GET") {
+    // Libera reservas técnicas de checkouts abandonados antes de exibir disponibilidade.
+    await expirePendingReservations(env);
     const q = text(url.searchParams.get("q"), 120).toLocaleLowerCase("pt-BR");
     const category = text(url.searchParams.get("category"), 100);
     const subcategory = text(url.searchParams.get("subcategory"), 100);
@@ -419,6 +421,8 @@ async function route(request, env) {
   }
   const publicProductMatch = path.match(/^store\/products\/([a-z0-9-]+)$/i);
   if (publicProductMatch && method === "GET") {
+    // Mantém a disponibilidade do detalhe sincronizada com a expiração do checkout.
+    await expirePendingReservations(env);
     const { results = [] } = await env.DB.prepare(`
       SELECT p.id,p.name,p.slug,p.manufacturer,p.model,p.short_description,p.description,p.status,
         c.name AS category_name,c.slug AS category_slug,pc.name AS parent_category_name,
@@ -724,6 +728,14 @@ async function route(request, env) {
         body:JSON.stringify(orderPayload)
       });
       mpData=await mp.json().catch(()=>({}));
+      // Diagnóstico seguro: registra somente a modalidade solicitada e a
+      // configuração de meios de pagamento devolvida pelo Mercado Pago.
+      console.info("[WOG V5.1] Orders API checkout criado:",{
+        requestedMethod:method,
+        providerOrderId:mpData?.id||null,
+        orderStatus:mpData?.status||null,
+        paymentMethodConfig:mpData?.config?.payment_method||null
+      });
     } catch (error) {
       console.error("[WOG V5] Falha de comunicação com Mercado Pago Orders:",error?.stack||error);
       await env.DB.prepare("UPDATE product_variants SET reserved_quantity=MAX(0,reserved_quantity-(SELECT quantity FROM order_items WHERE order_id=? AND variant_id=product_variants.id)) WHERE id IN (SELECT variant_id FROM order_items WHERE order_id=?)").bind(orderId,orderId).run();

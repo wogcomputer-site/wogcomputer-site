@@ -1,4 +1,4 @@
-/* WOG COMPUTER V5.0.0 — Loja: linguagem visual inspirada no varejo digital Magalu.
+/* WOG COMPUTER V5.1.0 — Loja: linguagem visual inspirada no varejo digital Magalu.
    Escopo isolado: não altera a paleta nem os componentes institucionais. */
 :root{--wog-shop-blue:#0086ff;--wog-shop-blue-dark:#0066cc;--wog-shop-yellow:#ffe600;--wog-shop-ink:#252b33;--wog-shop-muted:#687481;--wog-shop-bg:#f5f7fa;--wog-shop-line:#e5e9ef;--wog-shop-white:#fff;--wog-shop-radius:12px}
 .shop-v5{background:var(--wog-shop-bg);color:var(--wog-shop-ink);font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif}

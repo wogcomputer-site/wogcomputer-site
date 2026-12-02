@@ -2,8 +2,9 @@ name = "wogcomputer-v5-homologacao"
 pages_build_output_dir = "."
 compatibility_date = "2026-11-26"
 
-# Criar um NOVO banco D1 exclusivo para homologacao e substituir somente este ID.
-# Nunca apontar esta configuracao para o banco/ambiente de producao.
+# V5.1.0: manter o banco D1 de homologacao ja existente.
+# Nao criar, apagar, renomear ou substituir este banco nesta atualizacao.
+# Nao apontar esta configuracao para o banco/ambiente de producao.
 [[d1_databases]]
 binding = "DB"
 database_name = "wogcomputer-v5-homologacao"

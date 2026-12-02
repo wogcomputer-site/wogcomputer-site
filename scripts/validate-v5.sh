@@ -40,6 +40,21 @@ assert db.execute('select status from products where id=?',(variant[1],)).fetcho
 db.execute('update product_variants set stock_quantity=0,reserved_quantity=0 where id=?',(variant[0],))
 assert db.execute('select status from products where id=?',(variant[1],)).fetchone()[0] == 'indisponivel'
 print('Stock availability trigger: OK')
+
+# Verify checkout reservation does not deduct physical stock.
+variant=db.execute('select id,product_id from product_variants limit 1').fetchone()
+db.execute('update product_variants set stock_quantity=5,reserved_quantity=0 where id=?',(variant[0],))
+db.execute("insert into customers(id,name,email,phone) values('audit-customer','Cliente Auditoria','audit@example.invalid','00000000000')")
+db.execute("insert into orders(id,customer_id,order_number,status,subtotal_cents,shipping_cents,total_cents,payment_status) values('audit-order','audit-customer','WOG-AUDIT-001','pending_payment',1000,0,1000,'pending')")
+db.execute("insert into order_items(id,order_id,variant_id,product_name_snapshot,sku_snapshot,quantity,unit_price_cents,total_cents) values('audit-item','audit-order',?,'Produto Auditoria','AUDIT-SKU',2,500,1000)",(variant[0],))
+db.execute('update product_variants set reserved_quantity=reserved_quantity+2 where id=?',(variant[0],))
+stock,reserved=db.execute('select stock_quantity,reserved_quantity from product_variants where id=?',(variant[0],)).fetchone()
+assert (stock,reserved)==(5,2), (stock,reserved)
+# Simulate confirmed payment: only now is physical stock deducted.
+db.execute('update product_variants set stock_quantity=stock_quantity-2,reserved_quantity=MAX(0,reserved_quantity-2) where id=?',(variant[0],))
+stock,reserved=db.execute('select stock_quantity,reserved_quantity from product_variants where id=?',(variant[0],)).fetchone()
+assert (stock,reserved)==(3,0), (stock,reserved)
+print('Checkout reservation vs. paid stock deduction: OK')
 PYCODE
 
 # A integração selecionada é Checkout Pro via Orders API, não Preferences API.
