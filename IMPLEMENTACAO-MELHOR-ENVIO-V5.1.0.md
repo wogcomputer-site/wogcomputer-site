@@ -96,3 +96,12 @@ A compra usa `POST /api/v2/me/shipment/checkout` e exige saldo suficiente na car
 
 ## Webhook automático
 Cadastrar no painel do aplicativo Sandbox o endereço público `https://<DOMINIO-PREVIEW-DA-BRANCH>/api/melhor-envio/webhook`. O endpoint valida `X-ME-Signature` usando HMAC-SHA256 com o `MELHORENVIO_CLIENT_SECRET`, mapeia os eventos `order.*` para o status local e atualiza o pedido. O Melhor Envio informa que somente etiquetas geradas pelo mesmo aplicativo recebem os eventos desse webhook.
+
+
+## Fechamento incremental do pacote — 03/12/2026
+- A API de criação de etiqueta valida o serviço contra `orders.shipping_service_id`, salvo no checkout.
+- A geração só pode ser iniciada quando o estado local for `purchased`; não repetir a solicitação enquanto estiver `generating` ou `generated`.
+- O painel habilita o botão Gerar somente no estado `purchased`.
+- O atalho Produtos da Central de operações direciona para a página de Produtos e para a lista visível.
+- A coluna Ação (lápis) fica antes dos dados do produto; Status permanece na última coluna.
+- Consulte `RELATORIO-FECHAMENTO-MELHOR-ENVIO-V5.1.0.md` para o resultado das validações locais e a sequência final de homologação.

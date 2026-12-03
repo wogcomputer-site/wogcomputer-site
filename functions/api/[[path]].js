@@ -1025,6 +1025,7 @@ async function route(request, env) {
     const order=await env.DB.prepare(`SELECT o.id,o.order_number,o.payment_status,o.shipping_method,o.shipping_address_json,o.shipping_service_id,o.subtotal_cents,c.name,c.email,c.phone
       FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=?`).bind(orderId).first();
     if(!order||order.payment_status!=='paid'||order.shipping_method!=='melhor_envio') return json({error:"Somente pedidos pagos com frete Melhor Envio podem gerar etiqueta."},409);
+    if(!Number.isInteger(Number(order.shipping_service_id))||Number(order.shipping_service_id)!==serviceId) return json({error:"O serviço informado não corresponde ao serviço de frete salvo na compra. Atualize o pedido e utilize o serviço originalmente cotado."},409);
     const address=JSON.parse(order.shipping_address_json||'{}');
     if(!address.street||!address.number||!address.district||!address.city||!address.state||String(address.postalCode||address.postal_code||'').replace(/\D/g,'').length!==8)
       return json({error:"O endereço do destinatário está incompleto. Confira rua, número, bairro, cidade, UF e CEP."},409);
@@ -1073,7 +1074,7 @@ async function route(request, env) {
         const state=String(result?.purchase?.orders?.[0]?.status||result?.orders?.[0]?.status||result?.status||'purchased');
         await env.DB.prepare("UPDATE shipments SET status='purchased',provider_order_status=?,label_purchased_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(state,shipmentId).run();
       } else if(action==='generate') {
-        if(!['purchased','generating','generated'].includes(shipment.status)) return json({error:'Compre a etiqueta antes de solicitar a geração.'},409);
+        if(shipment.status!=='purchased') return json({error:shipment.status==='generating'||shipment.status==='generated'?'A geração já foi solicitada. Aguarde a atualização do Melhor Envio antes de tentar novamente.':'Compre a etiqueta antes de solicitar a geração.'},409);
         result=await meApi(env,'shipment/generate',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id]})});
         await env.DB.prepare("UPDATE shipments SET status='generating',provider_order_status='generating',label_generated_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(shipmentId).run();
       } else if(action==='print') {

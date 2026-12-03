@@ -87,3 +87,13 @@ grep -q 'melhor-envio/webhook' 'functions/api/[[path]].js'
 grep -q 'x-me-signature' 'functions/api/[[path]].js'
 grep -q '0006_shipping_label_workflow.sql' 'README-V5.1.0.md'
 echo 'Cloudinary isolation, Melhor Envio OAuth, label lifecycle and admin UI: references OK'
+
+# Melhor Envio: garantir que o fluxo de etiqueta use o serviço cotado no pedido,
+# não repita a geração enquanto a solicitação anterior estiver em processamento,
+# e que a navegação administrativa abra a lista visível de produtos.
+grep -q 'Number(order.shipping_service_id)!==serviceId' 'functions/api/[[path]].js'
+grep -q "shipment.status!=='purchased'" 'functions/api/[[path]].js'
+grep -q "showModule('products');const list=document.getElementById('productRows')" 'admin/index.html'
+grep -q '<th scope="col" class="action-column">Ação</th><th>Produto</th>' 'admin/index.html'
+grep -q '<td class="action-column"><button type="button" class="product-edit-icon"' 'admin/index.html'
+echo 'Melhor Envio service binding, generation guard and product navigation/order: OK'
