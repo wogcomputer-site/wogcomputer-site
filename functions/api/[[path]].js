@@ -186,6 +186,11 @@ async function hmacHex(secret, message){
   const sig=await crypto.subtle.sign("HMAC",key,enc.encode(message));
   return [...new Uint8Array(sig)].map(b=>b.toString(16).padStart(2,"0")).join("");
 }
+async function hmacBase64(secret, message){
+  const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const sig=await crypto.subtle.sign("HMAC",key,enc.encode(message));
+  return btoa(String.fromCharCode(...new Uint8Array(sig)));
+}
 async function verifyMpWebhook(request, env, dataId){
   const secret=env.MP_WEBHOOK_SECRET, signature=request.headers.get("x-signature")||"", requestId=request.headers.get("x-request-id")||"";
   if(!secret||!dataId||!requestId)return false;
@@ -441,10 +446,42 @@ async function route(request, env) {
     }
   }
 
+  // Webhook público Melhor Envio: valida assinatura HMAC-SHA256 do corpo bruto.
+  if(path==="melhor-envio/webhook" && method==="POST"){
+    const secret=String(env.MELHORENVIO_CLIENT_SECRET||"");
+    if(!secret) return json({error:"Webhook Melhor Envio não configurado."},503);
+    const raw=await request.text();
+    const signature=String(request.headers.get("x-me-signature")||"").trim();
+    const expected=await hmacBase64(secret,raw);
+    const expectedHex=await hmacHex(secret,raw);
+    if(!signature || (!timingSafeEqual(signature,expected) && !timingSafeEqual(signature.toLowerCase(),expectedHex)))
+      return json({error:"Assinatura do webhook inválida."},401);
+    let event; try{event=JSON.parse(raw)}catch{return json({error:"Payload do webhook inválido."},400)}
+    const providerId=text(event?.data?.id,120), eventName=text(event?.event,80), providerStatus=text(event?.data?.status||eventName.split(".").pop(),60).toLowerCase();
+    if(!providerId||!eventName.startsWith("order.")) return json({error:"Evento de etiqueta inválido."},400);
+    const shipment=await env.DB.prepare("SELECT id,order_id,provider_order_status,tracking_code FROM shipments WHERE provider_order_id=? LIMIT 1").bind(providerId).first();
+    if(!shipment) return json({ok:true,ignored:true,message:"Etiqueta ainda não vinculada à base local."});
+    const map={created:"created",pending:"in_cart",released:"purchased",generated:"generated",received:"received",posted:"posted",delivered:"delivered",cancelled:"cancelled",undelivered:"undelivered",paused:"paused",suspended:"suspended"};
+    const localStatus=map[providerStatus]||providerStatus;
+    const tracking=String(event?.data?.tracking||"");
+    const trackingUrl=String(event?.data?.tracking_url||"");
+    await env.DB.prepare(`UPDATE shipments SET provider_order_status=?,status=?,tracking_code=COALESCE(NULLIF(?,''),tracking_code),tracking_url=COALESCE(NULLIF(?,''),tracking_url),
+      shipped_at=CASE WHEN ?='posted' THEN COALESCE(shipped_at,?) ELSE shipped_at END,
+      delivered_at=CASE WHEN ?='delivered' THEN COALESCE(delivered_at,?) ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+      .bind(providerStatus,localStatus,tracking,trackingUrl,providerStatus,event?.data?.posted_at||new Date().toISOString(),providerStatus,event?.data?.delivered_at||new Date().toISOString(),shipment.id).run();
+    const eventId=await sha256(raw);
+    await env.DB.prepare("INSERT OR IGNORE INTO tracking_events(id,shipment_id,status,description,occurred_at) VALUES(?,?,?,?,?)")
+      .bind(eventId,shipment.id,localStatus,eventName,event?.data?.created_at||new Date().toISOString()).run();
+    await env.DB.prepare("UPDATE orders SET shipping_status=?,status=CASE WHEN ?='delivered' THEN 'delivered' WHEN ?='posted' AND payment_status='paid' THEN 'shipped' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(localStatus,providerStatus,providerStatus,shipment.order_id).run();
+    return json({ok:true});
+  }
+
   // Webhooks são chamadas servidor-servidor e normalmente não enviam Origin.
   // Todas as demais mutações continuam protegidas por validação de mesma origem.
   const isMercadoPagoWebhook = path === "payments/mercadopago/webhook" && method === "POST";
-  if (["POST","PUT","PATCH","DELETE"].includes(method) && !isMercadoPagoWebhook && !sameOrigin(request))
+  const isMelhorEnvioWebhook = path === "melhor-envio/webhook" && method === "POST";
+  if (["POST","PUT","PATCH","DELETE"].includes(method) && !isMercadoPagoWebhook && !isMelhorEnvioWebhook && !sameOrigin(request))
     return json({ error: "Origem da solicitação não autorizada." }, 403);
 
   if (path === "admin/status" && method === "GET") {
@@ -726,7 +763,7 @@ async function route(request, env) {
       const quoteData=await quoteResponse.json().catch(()=>[]);
       const selected=(Array.isArray(quoteData)?quoteData:[]).find(x=>String(x.id)===String(body.shipping.serviceId)&&!x.error);
       if(!selected||!Number.isFinite(Number(selected.price)))return json({error:"Opção de frete inválida ou expirada. Faça nova cotação."},409);
-      shipping=Math.round(Number(selected.custom_price??selected.price)*100);shippingMethod="melhor_envio";address=body.shipping.address||null;
+      shipping=Math.round(Number(selected.custom_price??selected.price)*100);shippingMethod="melhor_envio";address={...(body.shipping.address||{}),postalCode:cep};
     } else if(body.shipping?.method==="pickup"){shippingMethod="retirada";} else return json({error:"Selecione frete ou retirada na loja."},400);
     if(shippingMethod==="melhor_envio"&&(!address||!text(address.street,180)||!text(address.number,30)||!text(address.district,100)||!text(address.city,100)||!text(address.state,2)))return json({error:"Endereço de entrega incompleto."},400);
     const orderId=randomId(),orderNumber=`WOG-${new Date().toISOString().slice(2,10).replace(/-/g,"")}-${crypto.randomUUID().slice(0,6).toUpperCase()}`;
@@ -734,8 +771,8 @@ async function route(request, env) {
     const customerId=randomId(),paymentId=randomId();
     const statements=[
       env.DB.prepare("INSERT INTO customers(id,name,email,phone) VALUES(?,?,?,?)").bind(customerId,name,email,phone),
-      env.DB.prepare(`INSERT INTO orders(id,customer_id,order_number,status,subtotal_cents,shipping_cents,total_cents,payment_status,shipping_method,shipping_address_json)
-        VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}))
+      env.DB.prepare(`INSERT INTO orders(id,customer_id,order_number,status,subtotal_cents,shipping_cents,total_cents,payment_status,shipping_method,shipping_address_json,shipping_service_id)
+        VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}),shippingMethod==='melhor_envio'?Number(body.shipping.serviceId):null)
     ];
     for(const v of normalized){
       statements.push(env.DB.prepare("UPDATE product_variants SET reserved_quantity=reserved_quantity+? WHERE id=? AND (stock_quantity-reserved_quantity)>=?").bind(v.quantity,v.id,v.quantity));
@@ -963,8 +1000,110 @@ async function route(request, env) {
   }
   if (path === "admin/shipments" && method === "GET") {
     if (!await requirePermission(env,user,"shipments","view")) return json({error:"Permissão insuficiente."},403);
-    const {results=[]}=await env.DB.prepare(`SELECT s.id,s.order_id,s.carrier,s.tracking_code,s.status,s.shipping_label_url,s.shipped_at,s.delivered_at,o.order_number,c.name AS customer_name FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.created_at DESC LIMIT 500`).all();
+    const {results=[]}=await env.DB.prepare(`SELECT s.id,s.order_id,s.carrier,s.tracking_code,s.status,s.shipping_label_url,s.tracking_url,s.provider_order_id,s.provider_order_status,s.service_id,s.label_purchased_at,s.label_generated_at,s.label_printed_at,s.shipped_at,s.delivered_at,o.order_number,c.name AS customer_name FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.created_at DESC LIMIT 500`).all();
     return json({shipments:results});
+  }
+
+  if (path === "admin/shipping/eligible-orders" && method === "GET") {
+    if (!await requirePermission(env,user,"shipments","view")) return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare(`SELECT o.id,o.order_number,o.shipping_service_id,o.shipping_address_json,o.total_cents,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone
+      FROM orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN shipments s ON s.order_id=o.id
+      WHERE o.payment_status='paid' AND o.shipping_method='melhor_envio' AND (s.id IS NULL OR s.status='creation_error')
+      ORDER BY o.created_at ASC LIMIT 100`).all();
+    return json({orders:results.map(x=>({...x,shipping_address:JSON.parse(x.shipping_address_json||'{}')}))});
+  }
+
+  if (path === "admin/shipments/create-label" && method === "POST") {
+    if (!await requirePermission(env,user,"shipments","update")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request); if(!body) return json({error:"Dados inválidos."},400);
+    const orderId=text(body.orderId,80), serviceId=Number(body.serviceId), document=String(body.recipientDocument||'').replace(/\D/g,''), invoiceKey=String(body.invoiceKey||'').replace(/\D/g,'');
+    const height=Number(body.heightCm),width=Number(body.widthCm),length=Number(body.lengthCm),weight=Number(body.weightKg);
+    if(!orderId||!Number.isInteger(serviceId)||serviceId<=0) return json({error:"Selecione o pedido e informe o código do serviço cotado."},400);
+    if(![11,14].includes(document.length)) return json({error:"Informe CPF (11 dígitos) ou CNPJ (14 dígitos) do destinatário."},400);
+    if(invoiceKey.length!==44) return json({error:"Para venda comercial, informe a chave de acesso da NF-e com 44 dígitos."},400);
+    if(![height,width,length,weight].every(v=>Number.isFinite(v)&&v>0)) return json({error:"Informe altura, largura, comprimento (cm) e peso (kg) válidos do pacote."},400);
+    const order=await env.DB.prepare(`SELECT o.id,o.order_number,o.payment_status,o.shipping_method,o.shipping_address_json,o.shipping_service_id,o.subtotal_cents,c.name,c.email,c.phone
+      FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=?`).bind(orderId).first();
+    if(!order||order.payment_status!=='paid'||order.shipping_method!=='melhor_envio') return json({error:"Somente pedidos pagos com frete Melhor Envio podem gerar etiqueta."},409);
+    const address=JSON.parse(order.shipping_address_json||'{}');
+    if(!address.street||!address.number||!address.district||!address.city||!address.state||String(address.postalCode||address.postal_code||'').replace(/\D/g,'').length!==8)
+      return json({error:"O endereço do destinatário está incompleto. Confira rua, número, bairro, cidade, UF e CEP."},409);
+    const requiredFrom=['MELHORENVIO_FROM_NAME','MELHORENVIO_FROM_EMAIL','MELHORENVIO_FROM_PHONE','MELHORENVIO_FROM_CNPJ','MELHORENVIO_FROM_STATE_REGISTER','MELHORENVIO_FROM_ADDRESS','MELHORENVIO_FROM_NUMBER','MELHORENVIO_FROM_DISTRICT','MELHORENVIO_FROM_CITY','MELHORENVIO_FROM_POSTAL_CODE','MELHORENVIO_FROM_STATE_ABBR'];
+    const missing=requiredFrom.filter(k=>!String(env[k]||'').trim());
+    if(missing.length) return json({error:"Complete os dados do remetente nos Secrets/Variables do Preview.",missing},503);
+    if(String(env.MELHORENVIO_FROM_CNPJ).replace(/\D/g,'').length!==14||String(env.MELHORENVIO_FROM_POSTAL_CODE).replace(/\D/g,'').length!==8)
+      return json({error:"CNPJ ou CEP de origem do remetente inválido na configuração do Preview."},503);
+    const existing=await env.DB.prepare("SELECT id,provider_order_id,status FROM shipments WHERE order_id=? LIMIT 1").bind(orderId).first();
+    if(existing?.provider_order_id) return json({error:"Este pedido já possui etiqueta vinculada.",shipmentId:existing.id,providerOrderId:existing.provider_order_id},409);
+    if(existing && existing.status!=='creation_error') return json({error:"Já existe uma solicitação de etiqueta em andamento para este pedido. Atualize a lista antes de tentar novamente."},409);
+    const items=await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.unit_price_cents FROM order_items oi WHERE oi.order_id=?`).bind(orderId).all();
+    if(!items.results?.length) return json({error:"Pedido sem itens para declaração de conteúdo."},409);
+    const shipmentId=existing?.id||randomId();
+    try { if(existing) await env.DB.prepare("UPDATE shipments SET carrier='Melhor Envio',status='creating',service_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='creation_error'").bind(serviceId,shipmentId).run(); else await env.DB.prepare("INSERT INTO shipments(id,order_id,carrier,status,service_id,updated_at) VALUES(?,?,?,'creating',?,CURRENT_TIMESTAMP)").bind(shipmentId,orderId,'Melhor Envio',serviceId).run(); }
+    catch { return json({error:"Não foi possível reservar a criação da etiqueta. Atualize a lista de envios."},409); }
+    const from={name:text(env.MELHORENVIO_FROM_NAME,160),email:text(env.MELHORENVIO_FROM_EMAIL,190),phone:String(env.MELHORENVIO_FROM_PHONE).replace(/\D/g,''),company_document:String(env.MELHORENVIO_FROM_CNPJ).replace(/\D/g,''),state_register:text(env.MELHORENVIO_FROM_STATE_REGISTER,40),address:text(env.MELHORENVIO_FROM_ADDRESS,180),number:text(env.MELHORENVIO_FROM_NUMBER,30),district:text(env.MELHORENVIO_FROM_DISTRICT,100),city:text(env.MELHORENVIO_FROM_CITY,100),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE).replace(/\D/g,''),state_abbr:text(env.MELHORENVIO_FROM_STATE_ABBR,2).toUpperCase()};
+    const to={name:text(address.recipient||order.name,160),email:text(order.email,190),phone:String(order.phone||'').replace(/\D/g,''),address:text(address.street,180),number:text(address.number,30),complement:text(address.complement,120),district:text(address.district,100),city:text(address.city,100),postal_code:String(address.postalCode||address.postal_code||'').replace(/\D/g,''),country_id:'BR',state_abbr:text(address.state,2).toUpperCase(),...(document.length===11?{document}:{company_document:document})};
+    const products=items.results.map(x=>({name:text(x.product_name_snapshot,180),quantity:String(x.quantity),unitary_value:(Number(x.unit_price_cents)/100).toFixed(2)}));
+    const payload={service:serviceId,from,to,products,volumes:[{height,width,length,weight}],options:{platform:'WOG COMPUTER',reminder:`Pedido ${order.order_number}`,insurance_value:Number(order.subtotal_cents)/100,receipt:false,own_hand:false,reverse:false,invoice:{key:invoiceKey},tags:[{tag:order.order_number,url:`${new URL(request.url).origin}/admin/`}]}};
+    try {
+      const result=await meApi(env,'cart',{method:'POST',body:JSON.stringify(payload)});
+      const providerId=String(result?.id||result?.data?.id||result?.order?.id||'');
+      if(!providerId) throw new Error('O Melhor Envio não retornou o identificador da etiqueta.');
+      await env.DB.prepare("UPDATE shipments SET provider_order_id=?,provider_order_status=?,status='in_cart',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(providerId,text(result?.status||'pending',60),shipmentId).run();
+      await audit(env,user.id,'shipment.label.cart','shipment',shipmentId,{orderNumber:order.order_number,providerOrderId:providerId},request);
+      return json({ok:true,shipmentId,providerOrderId:providerId,message:'Etiqueta inserida no carrinho do Melhor Envio. Prossiga para comprar com o saldo da carteira Sandbox.'},201);
+    } catch(error) {
+      await env.DB.prepare("UPDATE shipments SET status='creation_error',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(shipmentId).run();
+      console.error('[WOG] Falha ao inserir etiqueta no carrinho:',error?.message||error);
+      return json({error:error?.message||'Não foi possível inserir o envio no carrinho do Melhor Envio.'},502);
+    }
+  }
+
+  const shipmentAction=path.match(/^admin\/shipments\/([a-f0-9-]+)\/(checkout|generate|print|tracking)$/i);
+  if(shipmentAction && method==='POST') {
+    if(!await requirePermission(env,user,'shipments','update')) return json({error:'Permissão insuficiente.'},403);
+    const [,shipmentId,action]=shipmentAction;
+    const shipment=await env.DB.prepare("SELECT id,order_id,provider_order_id,status,provider_order_status,tracking_code FROM shipments WHERE id=?").bind(shipmentId).first();
+    if(!shipment?.provider_order_id) return json({error:'Etiqueta não encontrada ou ainda não inserida no carrinho.'},404);
+    try {
+      let result;
+      if(action==='checkout') {
+        if(!['in_cart','checkout_error'].includes(shipment.status)) return json({error:'A etiqueta não está aguardando compra.'},409);
+        result=await meApi(env,'shipment/checkout',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id]})});
+        const state=String(result?.purchase?.orders?.[0]?.status||result?.orders?.[0]?.status||result?.status||'purchased');
+        await env.DB.prepare("UPDATE shipments SET status='purchased',provider_order_status=?,label_purchased_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(state,shipmentId).run();
+      } else if(action==='generate') {
+        if(!['purchased','generating','generated'].includes(shipment.status)) return json({error:'Compre a etiqueta antes de solicitar a geração.'},409);
+        result=await meApi(env,'shipment/generate',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id]})});
+        await env.DB.prepare("UPDATE shipments SET status='generating',provider_order_status='generating',label_generated_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(shipmentId).run();
+      } else if(action==='print') {
+        if(!['generating','generated','printed','posted','delivered'].includes(shipment.status)) return json({error:'A etiqueta precisa estar gerada antes da impressão. Aguarde o processamento e tente novamente.'},409);
+        result=await meApi(env,'shipment/print',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id],mode:'private'})});
+        const labelUrl=String(result?.url||result?.data?.url||result?.[0]?.url||'');
+        if(!labelUrl||!/^https:\/\//i.test(labelUrl)) throw new Error('O Melhor Envio ainda não disponibilizou o link privado da etiqueta. Aguarde alguns instantes e tente novamente.');
+        await env.DB.prepare("UPDATE shipments SET shipping_label_url=?,status='printed',label_printed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(labelUrl,shipmentId).run();
+      } else {
+        result=await meApi(env,'shipment/tracking',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id]})});
+        const detail=result?.[shipment.provider_order_id]||result?.data?.[shipment.provider_order_id]||result?.orders?.[0]||result?.[0]||result||{};
+        const tracking=String(detail?.tracking||detail?.tracking_code||detail?.codigo_rastreio||'');
+        const providerStatus=String(detail?.status||detail?.shipment_status||'');
+        const normalized=providerStatus.toLowerCase();
+        const status=normalized.includes('delivered')||normalized.includes('entregue')?'delivered':normalized.includes('posted')||normalized.includes('postado')||normalized.includes('shipped')?'posted':normalized.includes('released')?'released':normalized.includes('undelivered')?'undelivered':normalized.includes('suspended')?'suspended':normalized.includes('pending')?'pending':shipment.status;
+        const trackingUrl=String(detail?.tracking_url||detail?.url||'');
+        await env.DB.prepare("UPDATE shipments SET tracking_code=COALESCE(NULLIF(? ,''),tracking_code),tracking_url=COALESCE(NULLIF(? ,''),tracking_url),provider_order_status=?,status=?,shipped_at=CASE WHEN ?='posted' AND shipped_at IS NULL THEN CURRENT_TIMESTAMP ELSE shipped_at END,delivered_at=CASE WHEN ?='delivered' AND delivered_at IS NULL THEN CURRENT_TIMESTAMP ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(tracking,trackingUrl,providerStatus,status,status,status,shipmentId).run();
+        await env.DB.prepare("UPDATE orders SET shipping_status=?,status=CASE WHEN ?='delivered' THEN 'delivered' WHEN ?='posted' AND payment_status='paid' THEN 'shipped' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(status,status,status,shipment.order_id).run();
+        if((tracking&&tracking!==shipment.tracking_code)||(providerStatus&&providerStatus!==shipment.provider_order_status)) await env.DB.prepare("INSERT INTO tracking_events(id,shipment_id,status,description,occurred_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP)")
+          .bind(randomId(),shipmentId,status,text(providerStatus||'Atualização de rastreamento',240)).run();
+      }
+      await audit(env,user.id,`shipment.${action}`,'shipment',shipmentId,{providerOrderId:shipment.provider_order_id},request);
+      return json({ok:true,result,message:action==='checkout'?'Compra da etiqueta solicitada.':action==='generate'?'Geração solicitada; aguarde o processamento antes de imprimir.':action==='print'?'Etiqueta pronta para impressão.':'Rastreamento atualizado.'});
+    } catch(error) {
+      if(action==='checkout') await env.DB.prepare("UPDATE shipments SET status='checkout_error',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(shipmentId).run();
+      console.error(`[WOG] Melhor Envio ${action}:`,error?.message||error);
+      return json({error:error?.message||'Falha na operação do Melhor Envio.'},502);
+    }
   }
   if (path === "admin/inventory" && method === "GET") {
     if (!await requirePermission(env,user,"inventory","view")) return json({error:"Permissão insuficiente."},403);

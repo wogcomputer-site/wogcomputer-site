@@ -86,3 +86,13 @@ A migration `0005_melhor_envio_oauth_shipments.sql`:
 - `state` OAuth é armazenado como hash e aceito uma única vez por dez minutos.
 - `meBase()` bloqueia qualquer host diferente do Sandbox.
 - Não apontar o D1 nem Secrets desta branch para produção.
+
+
+## Fluxo de etiquetas e rastreamento — complemento V5.1.0
+O painel administrativo agora permite selecionar pedidos pagos com frete Melhor Envio e executar as operações em etapas: inserir no carrinho, comprar com o saldo Sandbox, gerar, imprimir e consultar rastreamento. As rotas administrativas são protegidas pela permissão `shipments:update`; o checkout de frete é sempre uma ação explícita do administrador.
+
+A compra usa `POST /api/v2/me/shipment/checkout` e exige saldo suficiente na carteira Melhor Envio. A geração é assíncrona; aguarde o processamento antes de imprimir. O link de impressão é privado. A consulta de rastreamento retorna macrostatus, não o histórico detalhado de movimentações da transportadora. Consulte `MELHOR-ENVIO-ETIQUETAS-V5.1.0.md` para variáveis do remetente, dados exigidos por pedido e sequência de homologação.
+
+
+## Webhook automático
+Cadastrar no painel do aplicativo Sandbox o endereço público `https://<DOMINIO-PREVIEW-DA-BRANCH>/api/melhor-envio/webhook`. O endpoint valida `X-ME-Signature` usando HMAC-SHA256 com o `MELHORENVIO_CLIENT_SECRET`, mapeia os eventos `order.*` para o status local e atualiza o pedido. O Melhor Envio informa que somente etiquetas geradas pelo mesmo aplicativo recebem os eventos desse webhook.

@@ -1,6 +1,6 @@
 # Matriz de variáveis — WOG COMPUTER V5.1.0
 
-**Branch:** `wog-v5.1-homologacao`  
+**Branch:** `wog-5.1.0-homologacao`  
 **Ambiente:** Cloudflare Pages Preview  
 **D1 preservado:** `wogcomputer-v5-homologacao`
 
@@ -25,8 +25,18 @@ Esta matriz foi extraída das referências `env.NOME` encontradas em `functions/
 | `MELHORENVIO_TOKEN` | Secret | Token legado Sandbox, somente fallback temporário | Opcional durante migração para OAuth |
 | `MELHORENVIO_FROM_POSTAL_CODE` | Texto | CEP real de origem, 8 dígitos | Pendente de confirmação |
 | `MELHORENVIO_API_URL` | Texto | `https://sandbox.melhorenvio.com.br/api/v2/me/shipment/calculate` | Obrigatório para cotação no Preview |
+| `MELHORENVIO_FROM_NAME` | Texto | Nome empresarial do remetente | Obrigatório para etiquetas |
+| `MELHORENVIO_FROM_EMAIL` | Texto | E-mail de contato do remetente | Obrigatório para etiquetas |
+| `MELHORENVIO_FROM_PHONE` | Texto/Secret | Telefone do remetente com DDD | Obrigatório para etiquetas |
+| `MELHORENVIO_FROM_CNPJ` | Secret | CNPJ do remetente (14 dígitos) | Obrigatório para etiquetas comerciais |
+| `MELHORENVIO_FROM_STATE_REGISTER` | Texto/Secret | Inscrição Estadual ou `ISENTO`, conforme enquadramento fiscal | Obrigatório para etiquetas comerciais |
+| `MELHORENVIO_FROM_ADDRESS` | Texto | Logradouro do remetente | Obrigatório para etiquetas |
+| `MELHORENVIO_FROM_NUMBER` | Texto | Número do endereço | Obrigatório para etiquetas |
+| `MELHORENVIO_FROM_DISTRICT` | Texto | Bairro do remetente | Obrigatório para etiquetas |
+| `MELHORENVIO_FROM_CITY` | Texto | Município do remetente | Obrigatório para etiquetas |
+| `MELHORENVIO_FROM_STATE_ABBR` | Texto | UF com 2 letras | Obrigatório para etiquetas |
 
-O OAuth grava os tokens criptografados por AES-GCM em `integration_credentials`; a chave de criptografia permanece somente em Secret. A migration `0005_melhor_envio_oauth_shipments.sql` deve ser aplicada antes de conectar o aplicativo.
+O OAuth grava os tokens criptografados por AES-GCM em `integration_credentials`; a chave de criptografia permanece somente em Secret. A migration `0005_melhor_envio_oauth_shipments.sql` deve ser aplicada antes de conectar o aplicativo. A migration `0006_shipping_label_workflow.sql` adiciona o serviço de frete ao pedido e protege contra etiquetas duplicadas; aplicá-la antes de usar o módulo de etiquetas.
 
 `DB` é um binding D1 e não entra nesta lista de Secrets. O `wrangler.toml` do pacote aponta para o banco V5 de homologação; conferir no painel Cloudflare que o Preview continua associado ao banco `wogcomputer-v5-homologacao`.
 

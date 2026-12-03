@@ -60,3 +60,7 @@ Consulte `IMPLEMENTACAO-MELHOR-ENVIO-V5.1.0.md` para a preparação OAuth2 Sandb
 ## Relatório da atualização incremental de 02/12/2026
 
 Consulte `RELATORIO-ENTREGA-INCREMENTAL-V5.1.0-2026-12-02.md` para arquivos alterados, testes locais e pendências de homologação. Nenhuma implantação remota foi realizada por esta entrega.
+
+
+## Melhor Envio — etiquetas e rastreamento
+Consulte `MELHOR-ENVIO-ETIQUETAS-V5.1.0.md`. Aplicar a migration `0006_shipping_label_workflow.sql` somente no D1 de homologação.
