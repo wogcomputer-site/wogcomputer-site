@@ -1000,17 +1000,76 @@ async function route(request, env) {
   }
   if (path === "admin/shipments" && method === "GET") {
     if (!await requirePermission(env,user,"shipments","view")) return json({error:"Permissão insuficiente."},403);
+    const shipmentColumns=await env.DB.prepare("PRAGMA table_info(shipments)").all();
+    const required=["tracking_url","provider_order_id","provider_order_status","service_id","label_purchased_at","label_generated_at","label_printed_at","updated_at"];
+    const present=new Set((shipmentColumns.results||[]).map(x=>x.name));
+    const missing=required.filter(name=>!present.has(name));
+    if(missing.length)return json({error:"A estrutura de etiquetas do D1 está incompleta. Aplique a migration 0005_melhor_envio_oauth_shipments.sql antes de abrir Envios.",missing, migration:"0005_melhor_envio_oauth_shipments.sql"},503);
     const {results=[]}=await env.DB.prepare(`SELECT s.id,s.order_id,s.carrier,s.tracking_code,s.status,s.shipping_label_url,s.tracking_url,s.provider_order_id,s.provider_order_status,s.service_id,s.label_purchased_at,s.label_generated_at,s.label_printed_at,s.shipped_at,s.delivered_at,o.order_number,c.name AS customer_name FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.created_at DESC LIMIT 500`).all();
     return json({shipments:results});
   }
 
   if (path === "admin/shipping/eligible-orders" && method === "GET") {
     if (!await requirePermission(env,user,"shipments","view")) return json({error:"Permissão insuficiente."},403);
-    const {results=[]}=await env.DB.prepare(`SELECT o.id,o.order_number,o.shipping_service_id,o.shipping_address_json,o.total_cents,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone
+    const orderColumns=await env.DB.prepare("PRAGMA table_info(orders)").all();
+    const orderColumnNames=new Set((orderColumns.results||[]).map(x=>x.name));
+    if(!orderColumnNames.has("shipping_service_id"))
+      return json({error:"A migration 0006_shipping_label_workflow.sql ainda não foi aplicada no D1 de homologação.",missing:["orders.shipping_service_id"],migration:"0006_shipping_label_workflow.sql"},503);
+    const {results=[]}=await env.DB.prepare(`SELECT DISTINCT o.id,o.order_number,o.shipping_service_id,o.shipping_address_json,o.shipping_cents,o.total_cents,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone
       FROM orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN shipments s ON s.order_id=o.id
       WHERE o.payment_status='paid' AND o.shipping_method='melhor_envio' AND (s.id IS NULL OR s.status='creation_error')
       ORDER BY o.created_at ASC LIMIT 100`).all();
-    return json({orders:results.map(x=>({...x,shipping_address:JSON.parse(x.shipping_address_json||'{}')}))});
+    return json({orders:results.map(x=>({...x,shipping_address:JSON.parse(x.shipping_address_json||'{}'),service_recovery_required:x.shipping_service_id==null}))});
+  }
+
+  // Recupera o serviço de uma compra antiga feita antes da migration 0006.
+  // Só grava automaticamente quando uma nova cotação retorna exatamente um serviço
+  // cujo preço coincide com o frete já pago. Nunca altera valor, pagamento ou pedido.
+  if (path === "admin/shipping/reconcile-service" && method === "POST") {
+    if (!await requirePermission(env,user,"shipments","update")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), orderId=text(body?.orderId,80);
+    if(!orderId) return json({error:"Informe o pedido que precisa recuperar o serviço de frete."},400);
+    const order=await env.DB.prepare(`SELECT id,order_number,payment_status,shipping_method,shipping_cents,shipping_address_json,shipping_service_id
+      FROM orders WHERE id=?`).bind(orderId).first();
+    if(!order||order.payment_status!=="paid"||order.shipping_method!=="melhor_envio")
+      return json({error:"A recuperação só pode ser feita em pedido pago com frete Melhor Envio."},409);
+    if(order.shipping_service_id!=null)
+      return json({ok:true,alreadySet:true,serviceId:Number(order.shipping_service_id),message:"O serviço original já está registrado no pedido."});
+    const address=JSON.parse(order.shipping_address_json||"{}");
+    const destination=String(address.postalCode||address.postal_code||"").replace(/\D/g,"");
+    const origin=String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\D/g,"");
+    const quoteUrl=getMelhorEnvioSandboxUrl(env);
+    let token=null;
+    try{token=await getMelhorEnvioAccessToken(env)}catch(error){console.error("[WOG] Recuperação de serviço: token Melhor Envio:",error?.message||error)}
+    if(!token||origin.length!==8||destination.length!==8||!quoteUrl)
+      return json({error:"Não foi possível recalcular o frete. Confira OAuth Sandbox e os CEPs de origem/destino."},503);
+    const {results:items=[]}=await env.DB.prepare(`SELECT oi.variant_id,oi.quantity,oi.unit_price_cents,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm
+      FROM order_items oi LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE oi.order_id=?`).bind(orderId).all();
+    if(!items.length||items.some(x=>!x.variant_id||![x.weight_grams,x.package_height_cm,x.package_width_cm,x.package_length_cm].every(v=>Number.isFinite(Number(v))&&Number(v)>0)))
+      return json({error:"O pedido não possui dados logísticos completos para recuperar a cotação original. Nenhum dado foi alterado."},409);
+    const products=items.map(x=>({id:String(x.variant_id),width:Number(x.package_width_cm),height:Number(x.package_height_cm),length:Number(x.package_length_cm),weight:Number(x.weight_grams)/1000,insurance_value:Number(x.unit_price_cents)/100,quantity:Number(x.quantity)}));
+    let response,data;
+    try{
+      response=await fetch(quoteUrl,{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json",Accept:"application/json","User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)"},body:JSON.stringify({from:{postal_code:origin},to:{postal_code:destination},products,options:{receipt:false,own_hand:false}})});
+      data=await response.json().catch(()=>null);
+    }catch(error){console.error("[WOG] Recuperação de serviço: falha na cotação:",error?.message||error);return json({error:"Não foi possível consultar a cotação no Melhor Envio Sandbox. Nenhum dado foi alterado."},502)}
+    if(!response.ok||!Array.isArray(data))
+      return json({error:"O Melhor Envio não retornou uma cotação válida para comparar com o frete já pago. Nenhum dado foi alterado."},502);
+    const candidates=data.filter(x=>!x?.error&&Number.isInteger(Number(x.id))&&Number(x.id)>0&&Number.isFinite(Number(x.custom_price??x.price)))
+      .map(x=>({id:Number(x.id),name:text(x.name,120),company:text(x.company?.name,120),price_cents:Math.round(Number(x.custom_price??x.price)*100)}));
+    const exact=candidates.filter(x=>x.price_cents===Number(order.shipping_cents));
+    if(exact.length!==1)
+      return json({ok:false,matched:false,paid_shipping_cents:Number(order.shipping_cents),exact_matches:exact,available_quotes:candidates,
+        error:exact.length?"Mais de um serviço tem o mesmo preço pago. Para evitar escolher a transportadora errada, nenhum serviço foi gravado.":"Nenhuma cotação atual corresponde exatamente ao frete pago. Para evitar alterar a compra, nenhum serviço foi gravado."},409);
+    const serviceId=exact[0].id;
+    const update=await env.DB.prepare("UPDATE orders SET shipping_service_id=? WHERE id=? AND payment_status='paid' AND shipping_service_id IS NULL").bind(serviceId,orderId).run();
+    if(!update.meta?.changes){
+      const current=await env.DB.prepare("SELECT shipping_service_id FROM orders WHERE id=?").bind(orderId).first();
+      if(current?.shipping_service_id!=null)return json({ok:true,alreadySet:true,serviceId:Number(current.shipping_service_id)});
+      return json({error:"Não foi possível gravar o serviço recuperado. Nenhum outro dado do pedido foi alterado."},409);
+    }
+    await audit(env,user.id,"shipment.service.recovered","order",orderId,{orderNumber:order.order_number,serviceId,matchedPaidShippingCents:Number(order.shipping_cents)},request);
+    return json({ok:true,matched:true,serviceId,service:exact[0],message:"Serviço recuperado por correspondência única com o valor de frete já pago. O pedido e o pagamento permaneceram inalterados."});
   }
 
   if (path === "admin/shipments/create-label" && method === "POST") {

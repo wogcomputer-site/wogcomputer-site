@@ -105,3 +105,7 @@ Cadastrar no painel do aplicativo Sandbox o endereço público `https://<DOMINIO
 - O atalho Produtos da Central de operações direciona para a página de Produtos e para a lista visível.
 - A coluna Ação (lápis) fica antes dos dados do produto; Status permanece na última coluna.
 - Consulte `RELATORIO-FECHAMENTO-MELHOR-ENVIO-V5.1.0.md` para o resultado das validações locais e a sequência final de homologação.
+
+
+## Recuperação segura do pedido aprovado anterior à migration 0006
+O módulo Envios agora diagnostica a ausência das colunas de `shipments` da migration 0005 e de `orders.shipping_service_id` da migration 0006, em vez de deixar o painel falhar com erro genérico. Para pedidos aprovados criados antes da migration 0006, existe a ação `admin/shipping/reconcile-service`: ela recalcula a tarifa no Sandbox e só grava o serviço quando encontra uma única correspondência exata, em centavos, com o frete que já foi pago. Nenhum valor, status, pagamento ou estoque é alterado; se a correspondência não for única, a recuperação é interrompida sem escrita.

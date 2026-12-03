@@ -64,3 +64,7 @@ Consulte `RELATORIO-ENTREGA-INCREMENTAL-V5.1.0-2026-12-02.md` para arquivos alte
 
 ## Melhor Envio — etiquetas e rastreamento
 Consulte `MELHOR-ENVIO-ETIQUETAS-V5.1.0.md`. Aplicar a migration `0006_shipping_label_workflow.sql` somente no D1 de homologação.
+
+
+### Pedido aprovado anterior à migration de etiquetas
+O painel Envios possui recuperação controlada do serviço de frete para pedidos antigos com `shipping_service_id` nulo. A gravação ocorre somente quando uma única cotação Sandbox coincide exatamente com o valor de frete já pago; em qualquer ambiguidade, nada é alterado. Consulte `MELHOR-ENVIO-ETIQUETAS-V5.1.0.md`.

@@ -33,3 +33,19 @@ Executar `database/migrations-v5/0006_shipping_label_workflow.sql` exclusivament
 
 ## Limites do ambiente
 O código permanece travado no host `sandbox.melhorenvio.com.br`. A homologação real depende de OAuth autorizado, Secrets/Variables configurados, pedido pago de teste, dados fiscais válidos e saldo de teste suficiente. Este pacote não afirma que uma etiqueta foi efetivamente comprada/gerada sem executar essas operações no Sandbox.
+
+
+## Recuperação de pedido aprovado anterior à migration 0006
+
+Pedidos pagos criados antes da inclusão de `orders.shipping_service_id` podem apresentar esse campo como `NULL`, mesmo que o checkout tenha calculado e cobrado o frete. Isso não autoriza escolher manualmente uma transportadora ou serviço sem evidência.
+
+O painel oferece a ação **Recuperar serviço da compra aprovada**. O backend recalcula a cotação Sandbox com os itens, dimensões, peso, CEPs e valores registrados no pedido. A recuperação automática só grava `shipping_service_id` quando existe exatamente uma opção cuja tarifa coincide, em centavos, com `orders.shipping_cents`. Se não houver correspondência única, a operação não altera o pedido e devolve as opções para análise.
+
+A recuperação:
+- exige pedido com pagamento aprovado e `shipping_method='melhor_envio'`;
+- exige autorização OAuth Sandbox e dados logísticos dos itens;
+- não altera valor do frete, total, status, pagamento, estoque ou itens;
+- grava somente `orders.shipping_service_id` e um registro de auditoria;
+- não inventa nem escolhe serviço quando a tarifa atual diverge ou há mais de uma correspondência.
+
+A ação é compatível com o pedido de homologação antigo que ficou sem o serviço gravado. Para novas compras, o checkout V5.1.0 já persiste o identificador do serviço selecionado.

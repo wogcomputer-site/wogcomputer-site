@@ -69,3 +69,32 @@ O Sandbox é exclusivamente de simulação. Etiquetas geradas nele não servem p
 7. Confirmar a atualização automática pelo webhook.
 
 **Não reaplicar migrations já executadas, não trocar o D1 e não alterar Production.** As verificações realizadas no D1 de homologação já confirmaram a presença de `shipping_service_id` e do índice de proteção contra etiquetas ativas duplicadas.
+
+
+## Atualização técnica — auditoria do pacote ZIP e recuperação do pedido aprovado (03/12/2026)
+
+### Divergência identificada
+A captura do D1 do pedido `WOG-261202-93606A` mostra pagamento aprovado e frete Melhor Envio registrado, mas `orders.shipping_service_id` está `NULL`. O checkout atual já persiste esse campo; a divergência é compatível com pedido criado antes da inclusão/aplicação da migration 0006. Como o identificador do serviço não foi preservado no registro antigo, não se deve inventá-lo nem escolher um serviço arbitrariamente.
+
+### Correções incorporadas ao pacote
+- Diagnóstico explícito no endpoint `admin/shipments` para ausência das colunas adicionadas pela migration 0005.
+- Diagnóstico explícito no endpoint `admin/shipping/eligible-orders` para ausência de `orders.shipping_service_id` da migration 0006.
+- A tela Envios agora mostra o erro específico de conexão/estrutura em vez de ocultar falhas de consulta.
+- Criada a recuperação controlada de serviço para pedidos pagos antigos: recotação no Melhor Envio Sandbox com os itens, CEPs e dimensões/peso disponíveis; gravação somente se uma única opção coincidir exatamente com `orders.shipping_cents`.
+- Em caso de nenhuma correspondência ou múltiplas correspondências, a operação não grava nada e informa o motivo.
+- A recuperação altera exclusivamente `orders.shipping_service_id` e gera auditoria; não modifica pagamento, valor, status, estoque ou itens.
+- O botão de recuperação foi incluído no painel Envios e só é habilitado para pedido sem serviço registrado.
+
+### Validação executada nesta atualização
+`bash scripts/validate-v5.sh` terminou com código de saída 0:
+- sintaxe do Worker e dos scripts JavaScript inline: aprovada;
+- seis migrations e seeds em SQLite isolado: aprovados;
+- 119 produtos, 119 variantes, 172 categorias e integridade referencial: aprovados;
+- regra de reserva/baixa de estoque: aprovada;
+- referências estáticas Mercado Pago Orders API e Webhook: aprovadas;
+- Melhor Envio OAuth, workflow de etiquetas, diagnóstico de migrations e recuperação de pedido antigo: aprovados.
+
+O ambiente Python exibiu avisos de inicialização de um componente auxiliar de planilhas; eles não afetaram o script, que concluiu com código zero. A validação é local/estática e não substitui a execução de chamadas autenticadas no Cloudflare Preview.
+
+### Limite que permanece externo ao ZIP
+A recuperação do serviço depende de OAuth e cotação acessíveis no Sandbox. Se a tarifa atual não coincidir de forma única com os R$ 11,85 já registrados no pedido, o backend interrompe a recuperação sem alterar o pedido. A compra, geração e impressão de etiqueta ainda exigem os dados fiscais/logísticos reais e saldo Sandbox.
