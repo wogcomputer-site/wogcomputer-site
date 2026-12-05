@@ -952,16 +952,23 @@ async function route(request, env) {
 
   if (path === "admin/dashboard" && method === "GET") {
     if(!await requirePermission(env,user,"dashboard","view"))return json({error:"Permissão insuficiente."},403);
+    const periodRaw=String(url.searchParams.get("period")||"30d");
+    const periods={today:{modifier:"0 days",format:"%Y-%m-%d"}, "7d":{modifier:"-6 days",format:"%Y-%m-%d"}, "30d":{modifier:"-29 days",format:"%Y-%m-%d"}, "90d":{modifier:"-89 days",format:"%Y-%m"}, "6m":{modifier:"-5 months",format:"%Y-%m"}, all:{modifier:null,format:"%Y-%m"}};
+    const period=Object.prototype.hasOwnProperty.call(periods,periodRaw)?periodRaw:"30d";
+    const config=periods[period];
+    const dateFilter=config.modifier? "created_at >= datetime('now','"+config.modifier+"')":"1=1";
+    const trendFilter=period==="all"?"created_at >= date('now','start of month','-11 months')":dateFilter;
+    const groupExpr="strftime('"+config.format+"',created_at)";
     const [orders,paid,pending,awaitingShipping,inTransit,stock,monthly]=await Promise.all([
-      env.DB.prepare("SELECT COUNT(*) AS total FROM orders").first(),
-      env.DB.prepare("SELECT COUNT(*) AS total,COALESCE(SUM(total_cents),0) AS revenue,COALESCE(AVG(total_cents),0) AS average_ticket FROM orders WHERE payment_status='paid'").first(),
-      env.DB.prepare("SELECT COUNT(*) AS total FROM orders WHERE payment_status IN ('pending','in_process')").first(),
-      env.DB.prepare("SELECT COUNT(*) AS total FROM orders WHERE payment_status='paid' AND COALESCE(shipping_status,'pending') IN ('pending','ready','awaiting_shipment')").first(),
-      env.DB.prepare("SELECT COUNT(*) AS total FROM shipments WHERE status IN ('posted','received','in_transit','out_for_delivery') OR provider_order_status IN ('posted','received','in_transit','out_for_delivery')").first(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM orders WHERE "+dateFilter).first(),
+      env.DB.prepare("SELECT COUNT(*) AS total,COALESCE(SUM(total_cents),0) AS revenue,COALESCE(AVG(total_cents),0) AS average_ticket FROM orders WHERE payment_status='paid' AND "+dateFilter).first(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM orders WHERE payment_status IN ('pending','in_process') AND "+dateFilter).first(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM orders WHERE payment_status='paid' AND COALESCE(shipping_status,'pending') IN ('pending','ready','awaiting_shipment') AND "+dateFilter).first(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM shipments s JOIN orders o ON o.id=s.order_id WHERE (s.status IN ('posted','received','in_transit','out_for_delivery') OR s.provider_order_status IN ('posted','received','in_transit','out_for_delivery')) AND o."+dateFilter).first(),
       env.DB.prepare("SELECT COUNT(*) AS total FROM product_variants WHERE MAX(0,stock_quantity-reserved_quantity)<=minimum_stock").first(),
-      env.DB.prepare("SELECT strftime('%Y-%m',created_at) AS month,COUNT(*) AS orders,COALESCE(SUM(total_cents),0) AS revenue FROM orders WHERE payment_status='paid' AND created_at>=date('now','start of month','-5 months') GROUP BY strftime('%Y-%m',created_at) ORDER BY month").all()
+      env.DB.prepare("SELECT "+groupExpr+" AS month,COUNT(*) AS orders,COALESCE(SUM(total_cents),0) AS revenue FROM orders WHERE payment_status='paid' AND "+trendFilter+" GROUP BY "+groupExpr+" ORDER BY month").all()
     ]);
-    return json({stats:{orders:Number(orders?.total||0),paid_orders:Number(paid?.total||0),revenue_cents:Number(paid?.revenue||0),average_ticket_cents:Math.round(Number(paid?.average_ticket||0)),pending_payment:Number(pending?.total||0),awaiting_shipping:Number(awaitingShipping?.total||0),in_transit:Number(inTransit?.total||0),low_stock:Number(stock?.total||0)},monthly:monthly.results||[]});
+    return json({period,stats:{orders:Number(orders?.total||0),paid_orders:Number(paid?.total||0),revenue_cents:Number(paid?.revenue||0),average_ticket_cents:Math.round(Number(paid?.average_ticket||0)),pending_payment:Number(pending?.total||0),awaiting_shipping:Number(awaitingShipping?.total||0),in_transit:Number(inTransit?.total||0),low_stock:Number(stock?.total||0)},monthly:monthly.results||[]});
   }
 
   if (path === "admin/upload-signature" && method === "POST") {
