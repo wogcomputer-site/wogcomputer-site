@@ -990,9 +990,61 @@ async function route(request, env) {
   // Visões operacionais do painel: pedidos, clientes, pagamentos, envios e estoque.
   if (path === "admin/orders" && method === "GET") {
     if (!await requirePermission(env,user,"orders","view")) return json({error:"Permissão insuficiente."},403);
-    const {results=[]}=await env.DB.prepare(`SELECT o.id,o.order_number,o.status,o.payment_status,o.shipping_status,o.subtotal_cents,o.shipping_cents,o.total_cents,o.shipping_method,o.created_at,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone FROM orders o LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.created_at DESC LIMIT 500`).all();
-    return json({orders:results});
+    const q=String(url.searchParams.get("q")||"").trim().slice(0,120), like="%"+q+"%";
+    const result=await env.DB.prepare("SELECT o.id,o.order_number,o.status,o.payment_status,o.shipping_status,o.subtotal_cents,o.shipping_cents,o.total_cents,o.shipping_method,o.created_at,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE (?='' OR o.order_number LIKE ? OR c.name LIKE ? OR c.email LIKE ? OR o.status LIKE ? OR o.payment_status LIKE ? OR CAST(o.total_cents AS TEXT) LIKE ?) ORDER BY o.created_at DESC LIMIT 500").bind(q,like,like,like,like,like,like).all();
+    return json({orders:result.results||[]});
   }
+
+  if (path === "admin/record-detail" && method === "GET") {
+    const type=String(url.searchParams.get("type")||"").toLowerCase(), id=text(url.searchParams.get("id"),100);
+    const permission={order:"orders",customer:"customers",payment:"payments",shipment:"shipments",inventory:"inventory"}[type];
+    if(!permission||!id)return json({error:"Tipo ou identificador inválido."},400);
+    if(!await requirePermission(env,user,permission,"view"))return json({error:"Permissão insuficiente."},403);
+    if(type==="order"){
+      const order=await env.DB.prepare("SELECT o.*,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.id=? LIMIT 1").bind(id).first();
+      if(!order)return json({error:"Pedido não encontrado."},404);
+      const [items,payments,shipments,addresses]=await Promise.all([
+        env.DB.prepare("SELECT oi.*,v.sku,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm,(SELECT image_url FROM product_images pi WHERE pi.product_id=v.product_id ORDER BY sort_order LIMIT 1) AS image_url FROM order_items oi LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE oi.order_id=? ORDER BY oi.rowid").bind(id).all(),
+        env.DB.prepare("SELECT * FROM payments WHERE order_id=? ORDER BY created_at DESC").bind(id).all(),
+        env.DB.prepare("SELECT * FROM shipments WHERE order_id=? ORDER BY rowid DESC").bind(id).all(),
+        order.customer_id?env.DB.prepare("SELECT * FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC").bind(order.customer_id).all():Promise.resolve({results:[]})
+      ]);
+      const paymentEvents=[],trackingEvents=[];
+      for(const p of payments.results||[]){const ev=await env.DB.prepare("SELECT * FROM payment_events WHERE payment_id=? ORDER BY created_at DESC").bind(p.id).all();paymentEvents.push(...(ev.results||[]));}
+      for(const s of shipments.results||[]){const ev=await env.DB.prepare("SELECT * FROM tracking_events WHERE shipment_id=? ORDER BY occurred_at DESC").bind(s.id).all();trackingEvents.push(...(ev.results||[]));}
+      let shippingAddress={};try{shippingAddress=JSON.parse(order.shipping_address_json||"{}")}catch{}
+      return json({type,order:{...order,shipping_address:shippingAddress},items:items.results||[],payments:payments.results||[],payment_events:paymentEvents,shipments:shipments.results||[],tracking_events:trackingEvents,customer_addresses:addresses.results||[],shipping_origin:{postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\\D/g,"")}});
+    }
+    if(type==="customer"){
+      const customer=await env.DB.prepare("SELECT id,name,email,phone,status,created_at,updated_at FROM customers WHERE id=?").bind(id).first();
+      if(!customer)return json({error:"Cliente não encontrado."},404);
+      const [orders,addresses]=await Promise.all([
+        env.DB.prepare("SELECT id,order_number,status,payment_status,shipping_status,subtotal_cents,shipping_cents,total_cents,created_at FROM orders WHERE customer_id=? ORDER BY created_at DESC LIMIT 200").bind(id).all(),
+        env.DB.prepare("SELECT * FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC").bind(id).all()
+      ]);
+      return json({type,customer,orders:orders.results||[],addresses:addresses.results||[]});
+    }
+    if(type==="payment"){
+      const payment=await env.DB.prepare("SELECT p.*,o.order_number,o.customer_id,c.name AS customer_name,c.email AS customer_email FROM payments p JOIN orders o ON o.id=p.order_id LEFT JOIN customers c ON c.id=o.customer_id WHERE p.id=?").bind(id).first();
+      if(!payment)return json({error:"Pagamento não encontrado."},404);
+      const events=await env.DB.prepare("SELECT * FROM payment_events WHERE payment_id=? ORDER BY created_at DESC").bind(id).all();
+      return json({type,payment,events:events.results||[]});
+    }
+    if(type==="shipment"){
+      const shipment=await env.DB.prepare("SELECT s.*,o.order_number,o.customer_id,o.shipping_address_json,o.shipping_cents,o.shipping_method,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN customers c ON c.id=o.customer_id WHERE s.id=?").bind(id).first();
+      if(!shipment)return json({error:"Envio não encontrado."},404);
+      let address={};try{address=JSON.parse(shipment.shipping_address_json||"{}")}catch{}
+      const events=await env.DB.prepare("SELECT * FROM tracking_events WHERE shipment_id=? ORDER BY occurred_at DESC").bind(id).all();
+      return json({type,shipment:{...shipment,shipping_address:address},events:events.results||[],shipping_origin:{postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\\D/g,"")}});
+    }
+    if(type==="inventory"){
+      const inventory=await env.DB.prepare("SELECT p.id AS product_id,p.name,p.manufacturer,p.model,v.id AS variant_id,v.sku,v.price_cents,v.cost_price_cents,v.stock_quantity,v.reserved_quantity,MAX(0,v.stock_quantity-v.reserved_quantity) AS available_quantity,v.minimum_stock,v.maximum_stock,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.id=?").bind(id).first();
+      if(!inventory)return json({error:"Item de estoque não encontrado."},404);
+      const movements=await env.DB.prepare("SELECT * FROM inventory_movements WHERE variant_id=? ORDER BY created_at DESC LIMIT 200").bind(id).all();
+      return json({type,inventory,movements:movements.results||[]});
+    }
+  }
+
   const orderMatch=path.match(/^admin\/orders\/([a-f0-9-]+)$/i);
   if (orderMatch && method === "PATCH") {
     if (!await requirePermission(env,user,"orders","update")) return json({error:"Permissão insuficiente."},403);
@@ -1005,13 +1057,15 @@ async function route(request, env) {
   }
   if (path === "admin/customers" && method === "GET") {
     if (!await requirePermission(env,user,"customers","view")) return json({error:"Permissão insuficiente."},403);
-    const {results=[]}=await env.DB.prepare(`SELECT c.id,c.name,c.email,c.phone,c.created_at,COUNT(o.id) AS orders_count,COALESCE(SUM(CASE WHEN o.payment_status='paid' THEN o.total_cents ELSE 0 END),0) AS paid_total_cents FROM customers c LEFT JOIN orders o ON o.customer_id=c.id GROUP BY c.id ORDER BY c.created_at DESC LIMIT 500`).all();
-    return json({customers:results});
+    const q=String(url.searchParams.get("q")||"").trim().slice(0,120), like="%"+q+"%";
+    const result=await env.DB.prepare("SELECT c.id,c.name,c.email,c.phone,c.status,c.created_at,COUNT(o.id) AS orders_count,COALESCE(SUM(CASE WHEN o.payment_status='paid' THEN o.total_cents ELSE 0 END),0) AS paid_total_cents FROM customers c LEFT JOIN orders o ON o.customer_id=c.id WHERE (?='' OR c.name LIKE ? OR c.email LIKE ? OR c.phone LIKE ?) GROUP BY c.id ORDER BY c.created_at DESC LIMIT 500").bind(q,like,like,like).all();
+    return json({customers:result.results||[]});
   }
   if (path === "admin/payments" && method === "GET") {
     if (!await requirePermission(env,user,"payments","view")) return json({error:"Permissão insuficiente."},403);
-    const {results=[]}=await env.DB.prepare(`SELECT p.id,p.provider,p.provider_payment_id,p.method,p.status,p.amount_cents,p.created_at,o.order_number FROM payments p JOIN orders o ON o.id=p.order_id ORDER BY p.created_at DESC LIMIT 500`).all();
-    return json({payments:results});
+    const q=String(url.searchParams.get("q")||"").trim().slice(0,120), like="%"+q+"%";
+    const result=await env.DB.prepare("SELECT p.id,p.order_id,p.provider,p.provider_payment_id,p.method,p.status,p.amount_cents,p.created_at,o.order_number,c.name AS customer_name,c.email AS customer_email FROM payments p JOIN orders o ON o.id=p.order_id LEFT JOIN customers c ON c.id=o.customer_id WHERE (?='' OR o.order_number LIKE ? OR p.provider_payment_id LIKE ? OR p.provider LIKE ? OR p.method LIKE ? OR p.status LIKE ? OR c.name LIKE ? OR c.email LIKE ?) ORDER BY p.created_at DESC LIMIT 500").bind(q,like,like,like,like,like,like,like).all();
+    return json({payments:result.results||[]});
   }
   if (path === "admin/shipments" && method === "GET") {
     if (!await requirePermission(env,user,"shipments","view")) return json({error:"Permissão insuficiente."},403);
@@ -1020,8 +1074,9 @@ async function route(request, env) {
     const present=new Set((shipmentColumns.results||[]).map(x=>x.name));
     const missing=required.filter(name=>!present.has(name));
     if(missing.length)return json({error:"A estrutura de etiquetas do D1 está incompleta. Aplique a migration 0005_melhor_envio_oauth_shipments.sql antes de abrir Envios.",missing, migration:"0005_melhor_envio_oauth_shipments.sql"},503);
-    const {results=[]}=await env.DB.prepare(`SELECT s.id,s.order_id,s.carrier,s.tracking_code,s.status,s.shipping_label_url,s.tracking_url,s.provider_order_id,s.provider_order_status,s.service_id,s.label_purchased_at,s.label_generated_at,s.label_printed_at,s.shipped_at,s.delivered_at,o.order_number,c.name AS customer_name FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN customers c ON c.id=o.customer_id ORDER BY o.created_at DESC LIMIT 500`).all();
-    return json({shipments:results});
+    const q=String(url.searchParams.get("q")||"").trim().slice(0,120), like="%"+q+"%";
+    const result=await env.DB.prepare("SELECT s.id,s.order_id,s.carrier,s.tracking_code,s.status,s.shipping_label_url,s.tracking_url,s.provider_order_id,s.provider_order_status,s.service_id,s.label_purchased_at,s.label_generated_at,s.label_printed_at,s.shipped_at,s.delivered_at,o.order_number,c.name AS customer_name,c.email AS customer_email FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN customers c ON c.id=o.customer_id WHERE (?='' OR o.order_number LIKE ? OR c.name LIKE ? OR c.email LIKE ? OR s.carrier LIKE ? OR s.tracking_code LIKE ? OR s.status LIKE ? OR s.provider_order_status LIKE ?) ORDER BY o.created_at DESC LIMIT 500").bind(q,like,like,like,like,like,like,like).all();
+    return json({shipments:result.results||[]});
   }
 
   if (path === "admin/shipping/eligible-orders" && method === "GET") {
@@ -1182,8 +1237,9 @@ async function route(request, env) {
   }
   if (path === "admin/inventory" && method === "GET") {
     if (!await requirePermission(env,user,"inventory","view")) return json({error:"Permissão insuficiente."},403);
-    const {results=[]}=await env.DB.prepare(`SELECT p.id AS product_id,p.name,v.id AS variant_id,v.sku,v.stock_quantity,v.reserved_quantity,MAX(0,v.stock_quantity-v.reserved_quantity) AS available_quantity,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm FROM products p JOIN product_variants v ON v.product_id=p.id ORDER BY p.name LIMIT 1000`).all();
-    return json({inventory:results});
+    const q=String(url.searchParams.get("q")||"").trim().slice(0,120), like="%"+q+"%";
+    const result=await env.DB.prepare("SELECT p.id AS product_id,p.name,v.id AS variant_id,v.sku,v.stock_quantity,v.reserved_quantity,MAX(0,v.stock_quantity-v.reserved_quantity) AS available_quantity,v.minimum_stock,v.maximum_stock,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm FROM products p JOIN product_variants v ON v.product_id=p.id WHERE (?='' OR p.name LIKE ? OR v.sku LIKE ? OR p.manufacturer LIKE ? OR p.model LIKE ?) ORDER BY p.name LIMIT 1000").bind(q,like,like,like,like).all();
+    return json({inventory:result.results||[]});
   }
 
   // Categorias: consulta para formulários e navegação administrativa.
