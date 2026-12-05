@@ -1,0 +1,75 @@
+# WOG COMPUTER V5.1.0 — Evolução da Central de Gestão
+
+**Branch:** `wog-5.1.0-homologacao`  
+**Escopo:** pesquisa operacional, fichas detalhadas e visão gerencial  
+**Ambiente:** Cloudflare Pages Preview / D1 de homologação existente
+
+## Objetivo
+
+Ampliar a Central de Operações para que o painel permita localizar registros, aplicar filtros, abrir fichas completas e acompanhar indicadores gerenciais com dados reais do banco.
+
+## Implementações
+
+### 1. Visão gerencial
+- Faturamento aprovado acumulado, considerando somente pedidos com `payment_status='paid'`.
+- Quantidade total de pedidos.
+- Ticket médio calculado sobre pedidos pagos.
+- Pagamentos pendentes/em processamento.
+- Pedidos pagos aguardando expedição.
+- Envios em trânsito conforme status local ou do provedor.
+- Itens de estoque no mínimo ou abaixo do mínimo cadastrado.
+- Tabela mensal de pedidos pagos e faturamento dos últimos seis meses.
+
+### 2. Pesquisa operacional no servidor
+A busca é executada no D1 antes do limite de resultados e aceita texto parcial:
+- Pedidos: número, cliente, e-mail, status e valor.
+- Clientes: nome, e-mail e telefone.
+- Pagamentos: pedido, identificador do provedor, gateway, método, status e dados do cliente.
+- Envios: pedido, destinatário, e-mail, transportadora, rastreamento e status.
+- Estoque: produto, SKU, fabricante e modelo.
+
+A interface oferece envio da pesquisa e filtro de status sobre os resultados carregados. O catálogo de produtos e categorias mantém pesquisa local sobre a listagem integral retornada pelas APIs existentes.
+
+### 3. Fichas detalhadas
+- Pedido: dados comerciais, cliente, itens, endereço de destino salvo na compra, pagamento, eventos de pagamento, envio, etiqueta e histórico de rastreamento.
+- Cliente: cadastro, endereços e histórico de pedidos.
+- Pagamento: dados da transação e eventos registrados.
+- Envio: dados da transportadora, endereço de destino e eventos de rastreamento.
+- Estoque: posição física, reservada, disponível, dimensões e movimentações registradas.
+
+As fichas são abertas em painel lateral interno, sem navegar para fora do módulo.
+
+### 4. Segurança e integridade
+- O endpoint de detalhes valida a permissão de visualização do módulo correspondente.
+- Os identificadores são consultados por parâmetros vinculados.
+- Nenhuma operação de escrita ou alteração de estoque é realizada pelas novas consultas.
+- A origem logística mostra o CEP configurado no ambiente. O endereço completo do remetente depende do cadastro logístico do Melhor Envio e não é inventado.
+- Valores de pagamento e vendas são apresentados a partir dos estados persistidos; pedidos não pagos não compõem faturamento aprovado.
+
+## Banco de dados e migrações
+
+Não foi criada nem aplicada migração nesta entrega. As consultas utilizam as tabelas existentes. Não houve comando de escrita no D1 remoto, troca de binding, exclusão de registros ou reaplicação de seeds.
+
+## Arquivos alterados
+
+- `admin/index.html`
+- `functions/api/[[path]].js`
+- `README-V5.1.0.md`
+
+## Validação pendente no Preview
+
+A gravação no GitHub foi concluída na branch de homologação. A validação de execução deve ocorrer após o deploy do Cloudflare Pages Preview:
+
+1. Executar `bash scripts/validate-v5.sh` em cópia local atualizada da branch.
+2. Entrar no painel e confirmar os indicadores da visão geral.
+3. Pesquisar pedido, cliente, pagamento, rastreamento, SKU e produto.
+4. Abrir fichas de pedido, cliente, pagamento, envio e estoque.
+5. Conferir endereço de destino, CEP de origem configurado, eventos, etiqueta e rastreamento.
+6. Confirmar que as permissões impedem acesso indevido a cada módulo.
+7. Conferir os logs do Worker e erros do navegador.
+
+Os dados das fichas dependem do que foi efetivamente salvo no D1. Campos históricos ausentes em pedidos antigos continuarão identificados como não disponíveis; a tela não deve preencher esses campos por inferência.
+
+## Próxima etapa
+
+Após homologar a Central de Gestão, retomar o teste ponta a ponta do Melhor Envio Sandbox: cotação/serviço salvo, pedido pago, compra da etiqueta, geração, impressão e rastreamento. Não promover para Production antes da aprovação explícita.

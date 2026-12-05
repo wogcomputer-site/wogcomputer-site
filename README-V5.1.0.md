@@ -68,3 +68,15 @@ Consulte `MELHOR-ENVIO-ETIQUETAS-V5.1.0.md`. Aplicar a migration `0006_shipping_
 
 ### Pedido aprovado anterior à migration de etiquetas
 O painel Envios possui recuperação controlada do serviço de frete para pedidos antigos com `shipping_service_id` nulo. A gravação ocorre somente quando uma única cotação Sandbox coincide exatamente com o valor de frete já pago; em qualquer ambiguidade, nada é alterado. Consulte `MELHOR-ENVIO-ETIQUETAS-V5.1.0.md`.
+
+
+## Evolução da Central de Gestão — pesquisa e fichas detalhadas
+
+A atualização de pesquisa, filtros, fichas detalhadas e indicadores gerenciais está documentada em `RELATORIO-EVOLUCAO-GESTAO-V5.1.0.md`.
+
+- Visão gerencial com vendas pagas, ticket médio, pedidos pendentes, expedição, transporte e estoque crítico.
+- Pesquisa operacional executada no D1 para pedidos, clientes, pagamentos, envios e estoque.
+- Fichas completas com dados associados e históricos disponíveis.
+- Pesquisa nas listas de produtos e categorias.
+- Nenhuma migration ou alteração no banco remoto nesta etapa.
+- Homologação obrigatória no Cloudflare Pages Preview antes de Production.
