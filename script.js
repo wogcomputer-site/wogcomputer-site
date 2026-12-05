@@ -571,3 +571,73 @@ console.info(
   "GA4:",
   WOG_CONFIG.measurementId
 );
+
+
+// ======================================================
+// 13. NAVEGAÇÃO INSTITUCIONAL EM VIEWS (SPA)
+// Mantém os conteúdos existentes e exibe uma área por vez.
+// ======================================================
+(() => {
+  const main = document.querySelector("main");
+  if (!main) return;
+  const allSections = Array.from(main.querySelectorAll(":scope > section"));
+  const views = {
+    inicio: ["hero"],
+    solucoes: ["solutions", "process"],
+    empresa: ["intro"],
+    estrutura: ["gallery"],
+    equipamentos: ["equipment"],
+    contato: ["contact", "map-section"]
+  };
+  const sectionFor = section => {
+    if (section.id === "inicio") return "hero";
+    if (section.id === "solucoes") return "solutions";
+    if (section.id === "empresa") return "intro";
+    if (section.id === "estrutura") return "gallery";
+    if (section.id === "equipamentos") return "equipment";
+    if (section.id === "contato") return "contact";
+    if (section.classList.contains("process")) return "process";
+    if (section.classList.contains("map-section")) return "map-section";
+    return section.id || section.className;
+  };
+  const showView = (requested, updateHistory = false) => {
+    const view = views[requested] ? requested : "inicio";
+    const visible = new Set(views[view]);
+    allSections.forEach(section => {
+      section.hidden = !visible.has(sectionFor(section));
+    });
+    document.querySelectorAll(".nav a[href^='#']").forEach(link => {
+      const active = link.getAttribute("href") === "#" + view;
+      if (active) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+    if (updateHistory && location.hash !== "#" + view) {
+      history.pushState({ wogView: view }, "", "#" + view);
+    }
+    window.scrollTo({ top: 0, behavior: "auto" });
+    const section = allSections.find(item => visible.has(sectionFor(item)));
+    if (section) {
+      const name = getSectionName(section);
+      trackGA4("section_view", { section_id: view, section_name: name, navigation_mode: "spa" });
+    }
+    const nav = document.querySelector(".nav");
+    const toggle = document.querySelector(".menu-toggle");
+    if (nav) nav.classList.remove("open");
+    if (toggle) {
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.setAttribute("aria-label", "Abrir menu");
+    }
+  };
+  document.addEventListener("click", event => {
+    const link = event.target.closest("a[href^='#']");
+    if (!link) return;
+    const id = link.getAttribute("href").slice(1);
+    if (!views[id]) return;
+    event.preventDefault();
+    showView(id, true);
+    trackGA4("navigation_click", { navigation_item: getLinkText(link), destination_section: id, navigation_mode: "spa" });
+  });
+  window.addEventListener("hashchange", () => showView(location.hash.slice(1), false));
+  window.addEventListener("popstate", () => showView(location.hash.slice(1), false));
+  showView(location.hash.slice(1) || "inicio", false);
+})();
