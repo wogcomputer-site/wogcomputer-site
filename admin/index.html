@@ -68,7 +68,8 @@ function buildAdminShell(){
  if(ops){const h=ops.querySelector('h2');if(h)h.textContent='Central de operações';orders.append(ops)}
  if(users)userPage.append(users);if(payments)settings.append(payments);
  main.append(home,products,categories,orders,userPage,settings);shell.append(side,main);
- const categorySearch=$('categorySearch');if(categorySearch)categorySearch.addEventListener('input',renderCategoryList);
+ // Pesquisa instantânea delegada: continua ativa mesmo quando a SPA move ou recria os módulos.
+ document.addEventListener('input',event=>{const target=event.target;if(target?.matches('#categorySearch'))renderCategoryList();if(target?.matches('#productSearch'))renderProductRows()});
  const footer=document.createElement('footer');footer.className='admin-footer';footer.innerHTML='<a href="#adminTop" aria-label="Voltar ao topo da página"><span class="top-arrow" aria-hidden="true">↑</span> Voltar ao topo</a>';const backTop=footer.querySelector('a');backTop.addEventListener('click',event=>{event.preventDefault();window.scrollTo({top:0,left:0,behavior:'smooth'});document.documentElement.scrollTop=0;document.body.scrollTop=0;$('app').scrollIntoView({block:'start',behavior:'smooth'});});app.append(shell,footer);
  const firstOpsTab=$('opsNav')?.querySelector('[data-view="orders"]');if(firstOpsTab){firstOpsTab.classList.add('active');firstOpsTab.setAttribute('aria-pressed','true')}const logout=$('logout');if(logout){logout.textContent='Sair';logout.setAttribute('aria-label','Encerrar sessão administrativa')}
  side.querySelectorAll('[data-module]').forEach(b=>b.addEventListener('click',()=>showModule(b.dataset.module)));
@@ -86,7 +87,7 @@ async function loadCategories(){const d=await api('categories');categories=d.cat
 $('category').onchange=()=>{$('subcategory').innerHTML='<option value="">Selecione</option>'+categories.filter(c=>c.parent_id===$('category').value).map(c=>`<option value="${c.id}">${c.name}</option>`).join('')};
 function renderProductRows(){const q=String($('productSearch')?.value||'').trim().toLocaleLowerCase('pt-BR');const rows=(window.__wogProducts||[]).filter(p=>!q||[p.name,p.sku,p.manufacturer,p.model,p.category,p.short_description,p.description].some(v=>String(v||'').toLocaleLowerCase('pt-BR').includes(q)));$('productSearchCount').textContent=rows.length+' de '+(window.__wogProducts||[]).length+' produtos';$('productRows').innerHTML=rows.length?rows.map(p=>`<tr><td class="action-column"><button type="button" class="product-edit-icon" data-edit="${esc(p.id)}" aria-label="Editar produto ${esc(p.name)}" title="Editar produto">✎</button></td><td>${esc(p.name)}</td><td>${esc(p.sku||'')}</td><td>${esc(p.category||'')}</td><td>${money(p.price_cents)}</td><td>${p.stock_quantity??0}</td><td class="status">${esc(p.status)}</td></tr>`).join(''):'<tr><td colspan="7">Nenhum produto encontrado.</td></tr>'}
 async function loadProducts(){const d=await api('products');window.__wogProducts=d.products||[];updateDashboard();renderProductRows()}
-$('refresh').onclick=()=>loadProducts().catch(e=>message($('formMsg'),e.message,'error'));const productSearch=$('productSearch');if(productSearch)productSearch.addEventListener('input',renderProductRows);
+$('refresh').onclick=()=>loadProducts().catch(e=>message($('formMsg'),e.message,'error'));
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function money(c){return (Number(c||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}
 
 async function openRecordDetail(type,id){
