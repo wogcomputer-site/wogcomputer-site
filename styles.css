@@ -192,3 +192,9 @@ header.site-header nav.nav .social-links-header > a > img {
     max-height: 24px !important;
   }
 }
+
+/* WOG V5.1.0 — navegação institucional por telas independentes */
+main > section[hidden]{display:none!important}
+.site-header .nav a[aria-current="page"]{color:var(--blue);font-weight:800;position:relative}
+.site-header .nav a[aria-current="page"]:after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:2px;background:var(--blue);border-radius:2px}
+@media(max-width:680px){.site-header .nav a[aria-current="page"]:after{display:none}}
