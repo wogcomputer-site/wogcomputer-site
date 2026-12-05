@@ -111,3 +111,15 @@ Após homologar a Central de Gestão, retomar o teste ponta a ponta do Melhor En
 - A API já contém rotas GET para clientes, pagamentos, envios e estoque. O funcionamento real depende das permissões da conta e da compatibilidade do D1 existente com as colunas consultadas.
 - Envios verifica as colunas da migration 0005 e devolve erro explícito se estiverem ausentes. A migration 0006 acrescenta `orders.shipping_service_id`; nenhuma das duas deve ser reaplicada sem conferir o histórico real do D1.
 - Pagamentos, Clientes, Estoque e Produtos ainda precisam de teste funcional no Preview, incluindo busca, filtro, ficha detalhada e estados vazios/erro. Não declarar a homologação dessas abas concluída apenas pela existência das rotas.
+
+
+## Correção adicional — pesquisa instantânea no módulo Categorias (05/12/2026)
+
+- A pesquisa do módulo lateral Categorias foi padronizada para filtrar imediatamente enquanto o usuário digita, sem botão de confirmação.
+- O tratamento passou a usar delegação do evento `input` no documento, mantendo a pesquisa funcional mesmo com a movimentação dos painéis pela navegação SPA.
+- A pesquisa instantânea de Produtos foi preservada e passou a compartilhar o mesmo tratamento delegado, evitando listeners duplicados.
+- Os módulos operacionais continuam usando consulta automática com debounce de 300 ms, conforme correção anterior.
+- Alteração restrita ao frontend `admin/index.html`; nenhum endpoint, migration ou dado do D1 foi alterado.
+
+### Validação pendente
+Publicar a branch no Cloudflare Pages Preview e confirmar no navegador: digitar parte do nome/slug em Categorias, verificar redução imediata das linhas e contador, limpar o campo e confirmar retorno de todos os registros; repetir em Produtos e nas pesquisas da Central de Operações.
