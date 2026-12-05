@@ -949,6 +949,21 @@ async function route(request, env) {
     return json({authorizeUrl:authorize.toString(),callbackUrl:callback});
   }
 
+
+  if (path === "admin/dashboard" && method === "GET") {
+    if(!await requirePermission(env,user,"dashboard","view"))return json({error:"Permissão insuficiente."},403);
+    const [orders,paid,pending,awaitingShipping,inTransit,stock,monthly]=await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) AS total FROM orders").first(),
+      env.DB.prepare("SELECT COUNT(*) AS total,COALESCE(SUM(total_cents),0) AS revenue,COALESCE(AVG(total_cents),0) AS average_ticket FROM orders WHERE payment_status='paid'").first(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM orders WHERE payment_status IN ('pending','in_process')").first(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM orders WHERE payment_status='paid' AND COALESCE(shipping_status,'pending') IN ('pending','ready','awaiting_shipment')").first(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM shipments WHERE status IN ('posted','received','in_transit','out_for_delivery') OR provider_order_status IN ('posted','received','in_transit','out_for_delivery')").first(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM product_variants WHERE MAX(0,stock_quantity-reserved_quantity)<=minimum_stock").first(),
+      env.DB.prepare("SELECT strftime('%Y-%m',created_at) AS month,COUNT(*) AS orders,COALESCE(SUM(total_cents),0) AS revenue FROM orders WHERE payment_status='paid' AND created_at>=date('now','start of month','-5 months') GROUP BY strftime('%Y-%m',created_at) ORDER BY month").all()
+    ]);
+    return json({stats:{orders:Number(orders?.total||0),paid_orders:Number(paid?.total||0),revenue_cents:Number(paid?.revenue||0),average_ticket_cents:Math.round(Number(paid?.average_ticket||0)),pending_payment:Number(pending?.total||0),awaiting_shipping:Number(awaitingShipping?.total||0),in_transit:Number(inTransit?.total||0),low_stock:Number(stock?.total||0)},monthly:monthly.results||[]});
+  }
+
   if (path === "admin/upload-signature" && method === "POST") {
     if (!await requirePermission(env,user,"products","update") &&
         !await requirePermission(env,user,"products","create"))
