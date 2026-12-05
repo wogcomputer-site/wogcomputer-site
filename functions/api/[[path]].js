@@ -1118,7 +1118,19 @@ async function route(request, env) {
       console.error("[WOG] Recuperação de serviço: endereço do pedido inválido:",error?.message||error);
       return json({error:"O endereço de entrega salvo neste pedido não está em formato válido. Nenhum dado foi alterado."},409);
     }
-    const destination=String(address.postalCode||address.postal_code||address.zipCode||address.zip_code||address.cep||"").replace(/\D/g,"");
+    const addressCepCandidates=[
+      address.postalCode,address.postal_code,address.zipCode,address.zip_code,address.cep,address.zip,address.zipcode,
+      address.address?.postalCode,address.address?.postal_code,address.address?.zipCode,address.address?.zip_code,address.address?.cep,
+      address.destination?.postalCode,address.destination?.postal_code,address.destination?.zipCode,address.destination?.zip_code,address.destination?.cep,
+      address.shipping?.postalCode,address.shipping?.postal_code,address.shipping?.zipCode,address.shipping?.zip_code,address.shipping?.cep
+    ];
+    const savedDestination=addressCepCandidates.map(value=>String(value||"").replace(/\D/g,"")).find(value=>value.length===8)||"";
+    const manualDestination=String(body?.destinationPostalCode||"").replace(/\D/g,"");
+    if(manualDestination&&manualDestination.length!==8)
+      return json({error:"CEP informado para recuperação inválido. Digite os 8 dígitos do CEP confirmado no pedido."},400);
+    const destination=manualDestination||savedDestination;
+    const destinationWasManuallyProvided=!!manualDestination;
+    const addressNeedsCanonicalCep=String(address.postalCode||"").replace(/\D/g,"").length!==8;
     const origin=String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\D/g,"");
     const configuredQuoteUrl=String(env.MELHORENVIO_API_URL||"").trim();
     const quoteUrl=getMelhorEnvioSandboxUrl(env);
@@ -1170,13 +1182,19 @@ async function route(request, env) {
       return json({ok:false,matched:false,paid_shipping_cents:Number(order.shipping_cents),exact_matches:exact,available_quotes:candidates,
         error:exact.length?"Mais de um serviço tem o mesmo preço pago. Para evitar escolher a transportadora errada, nenhum serviço foi gravado.":"Nenhuma cotação atual corresponde exatamente ao frete pago. Para evitar alterar a compra, nenhum serviço foi gravado."},409);
     const serviceId=exact[0].id;
-    const update=await env.DB.prepare("UPDATE orders SET shipping_service_id=? WHERE id=? AND payment_status='paid' AND shipping_service_id IS NULL").bind(serviceId,orderId).run();
+    // Canonicaliza o CEP no JSON do pedido para que a etapa posterior de etiqueta
+    // utilize o mesmo destino confirmado nesta recuperação administrativa.
+    const addressToPersist=(destinationWasManuallyProvided||addressNeedsCanonicalCep)
+      ? JSON.stringify({...address,postalCode:destination})
+      : null;
+    const update=await env.DB.prepare("UPDATE orders SET shipping_service_id=?,shipping_address_json=COALESCE(?,shipping_address_json) WHERE id=? AND payment_status='paid' AND shipping_service_id IS NULL")
+      .bind(serviceId,addressToPersist,orderId).run();
     if(!update.meta?.changes){
       const current=await env.DB.prepare("SELECT shipping_service_id FROM orders WHERE id=?").bind(orderId).first();
       if(current?.shipping_service_id!=null)return json({ok:true,alreadySet:true,serviceId:Number(current.shipping_service_id)});
       return json({error:"Não foi possível gravar o serviço recuperado. Nenhum outro dado do pedido foi alterado."},409);
     }
-    await audit(env,user.id,"shipment.service.recovered","order",orderId,{orderNumber:order.order_number,serviceId,matchedPaidShippingCents:Number(order.shipping_cents)},request);
+    await audit(env,user.id,"shipment.service.recovered","order",orderId,{orderNumber:order.order_number,serviceId,matchedPaidShippingCents:Number(order.shipping_cents),destinationCepSource:destinationWasManuallyProvided?"admin_confirmed":addressNeedsCanonicalCep?"normalized_from_saved_address":"saved_address"},request);
     return json({ok:true,matched:true,serviceId,service:exact[0],message:"Serviço recuperado por correspondência única com o valor de frete já pago. O pedido e o pagamento permaneceram inalterados."});
   }
 
