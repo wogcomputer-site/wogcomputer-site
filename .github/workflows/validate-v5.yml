@@ -1,0 +1,30 @@
+name: Validacao WOG COMPUTER V5.1.0
+
+on:
+  push:
+    branches:
+      - wog-5.1.0-homologacao
+  pull_request:
+    branches:
+      - wog-5.1.0-homologacao
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    name: Validacao estatica e banco isolado
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar codigo
+        uses: actions/checkout@v4
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Executar validacoes V5
+        run: bash scripts/validate-v5.sh
