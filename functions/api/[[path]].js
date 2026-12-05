@@ -768,12 +768,24 @@ async function route(request, env) {
     if(shippingMethod==="melhor_envio"&&(!address||!text(address.street,180)||!text(address.number,30)||!text(address.district,100)||!text(address.city,100)||!text(address.state,2)))return json({error:"Endereço de entrega incompleto."},400);
     const orderId=randomId(),orderNumber=`WOG-${new Date().toISOString().slice(2,10).replace(/-/g,"")}-${crypto.randomUUID().slice(0,6).toUpperCase()}`;
     const total=subtotal+shipping;
-    const customerId=randomId(),paymentId=randomId();
+    // CRM V5.2.0: reutiliza a ficha pelo e-mail normalizado para evitar duplicar o comprador.
+    const existingCustomer=await env.DB.prepare("SELECT id FROM customers WHERE email=? COLLATE NOCASE ORDER BY created_at ASC LIMIT 1").bind(email).first();
+    const customerId=existingCustomer?.id||randomId(),paymentId=randomId();
+    const customerStatement=existingCustomer
+      ? env.DB.prepare("UPDATE customers SET name=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,phone,customerId)
+      : env.DB.prepare("INSERT INTO customers(id,name,email,phone) VALUES(?,?,?,?)").bind(customerId,name,email,phone);
     const statements=[
-      env.DB.prepare("INSERT INTO customers(id,name,email,phone) VALUES(?,?,?,?)").bind(customerId,name,email,phone),
+      customerStatement,
       env.DB.prepare(`INSERT INTO orders(id,customer_id,order_number,status,subtotal_cents,shipping_cents,total_cents,payment_status,shipping_method,shipping_address_json,shipping_service_id)
         VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}),shippingMethod==='melhor_envio'?Number(body.shipping.serviceId):null)
     ];
+    if(shippingMethod==='melhor_envio'&&address){
+      const postalCode=text(address.postalCode||address.postal_code,9).replace(/\\D/g,"");
+      statements.push(env.DB.prepare(`INSERT INTO customer_addresses(id,customer_id,recipient,postal_code,street,number,complement,district,city,state,is_default)
+        SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=?) THEN 0 ELSE 1 END
+        WHERE NOT EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=? AND postal_code=? AND street=? AND number=?)`)
+        .bind(randomId(),customerId,name,postalCode,text(address.street,180),text(address.number,30),text(address.complement,120),text(address.district,100),text(address.city,100),text(address.state,2),customerId,customerId,postalCode,text(address.street,180),text(address.number,30)));
+    }
     for(const v of normalized){
       statements.push(env.DB.prepare("UPDATE product_variants SET reserved_quantity=reserved_quantity+? WHERE id=? AND (stock_quantity-reserved_quantity)>=?").bind(v.quantity,v.id,v.quantity));
       statements.push(env.DB.prepare("INSERT INTO order_items(id,order_id,variant_id,product_name_snapshot,sku_snapshot,quantity,unit_price_cents,total_cents) VALUES(?,?,?,?,?,?,?,?)")
