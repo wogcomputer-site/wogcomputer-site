@@ -957,6 +957,7 @@ async function route(request, env) {
     const period=Object.prototype.hasOwnProperty.call(periods,periodRaw)?periodRaw:"30d";
     const config=periods[period];
     const dateFilter=config.modifier? "created_at >= datetime('now','"+config.modifier+"')":"1=1";
+    const orderDateFilter=config.modifier? "o.created_at >= datetime('now','"+config.modifier+"')":"1=1";
     const trendFilter=period==="all"?"created_at >= date('now','start of month','-11 months')":dateFilter;
     const groupExpr="strftime('"+config.format+"',created_at)";
     const [orders,paid,pending,awaitingShipping,inTransit,stock,monthly]=await Promise.all([
@@ -964,7 +965,7 @@ async function route(request, env) {
       env.DB.prepare("SELECT COUNT(*) AS total,COALESCE(SUM(total_cents),0) AS revenue,COALESCE(AVG(total_cents),0) AS average_ticket FROM orders WHERE payment_status='paid' AND "+dateFilter).first(),
       env.DB.prepare("SELECT COUNT(*) AS total FROM orders WHERE payment_status IN ('pending','in_process') AND "+dateFilter).first(),
       env.DB.prepare("SELECT COUNT(*) AS total FROM orders WHERE payment_status='paid' AND COALESCE(shipping_status,'pending') IN ('pending','ready','awaiting_shipment') AND "+dateFilter).first(),
-      env.DB.prepare("SELECT COUNT(*) AS total FROM shipments s JOIN orders o ON o.id=s.order_id WHERE (s.status IN ('posted','received','in_transit','out_for_delivery') OR s.provider_order_status IN ('posted','received','in_transit','out_for_delivery')) AND o."+dateFilter).first(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM shipments s JOIN orders o ON o.id=s.order_id WHERE (s.status IN ('posted','received','in_transit','out_for_delivery') OR s.provider_order_status IN ('posted','received','in_transit','out_for_delivery')) AND "+orderDateFilter).first(),
       env.DB.prepare("SELECT COUNT(*) AS total FROM product_variants WHERE MAX(0,stock_quantity-reserved_quantity)<=minimum_stock").first(),
       env.DB.prepare("SELECT "+groupExpr+" AS month,COUNT(*) AS orders,COALESCE(SUM(total_cents),0) AS revenue FROM orders WHERE payment_status='paid' AND "+trendFilter+" GROUP BY "+groupExpr+" ORDER BY month").all()
     ]);
