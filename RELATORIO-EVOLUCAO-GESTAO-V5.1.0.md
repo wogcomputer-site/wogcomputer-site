@@ -73,3 +73,26 @@ Os dados das fichas dependem do que foi efetivamente salvo no D1. Campos histór
 ## Próxima etapa
 
 Após homologar a Central de Gestão, retomar o teste ponta a ponta do Melhor Envio Sandbox: cotação/serviço salvo, pedido pago, compra da etiqueta, geração, impressão e rastreamento. Não promover para Production antes da aprovação explícita.
+
+
+## Incremento corretivo — Central de Operações e dashboard gerencial
+
+- A navegação das abas operacionais passou a usar delegação de eventos, evitando perda de eventos quando o painel é reorganizado na estrutura SPA.
+- Ao entrar em **Pedidos e operações**, o módulo Pedidos é carregado automaticamente; os demais botões abrem seu respectivo módulo e atualizam o conteúdo.
+- A área de resultados apresenta estado de carregamento e mensagem de erro no próprio painel, em vez de permanecer vazia quando uma API recusa a solicitação.
+- O atalho **Produtos** mantém a navegação para o cadastro/listagem existente.
+- O dashboard ganhou cartões com identidade cromática por indicador, indicador adicional de pedidos pagos e gráfico de faturamento.
+- Os indicadores aceitam os períodos Hoje, últimos 7, 30 e 90 dias, últimos 6 meses e todo o período. O servidor valida os períodos permitidos e calcula os totais diretamente no D1.
+- O gráfico usa agregação diária nos períodos curtos e mensal nos períodos maiores; o histórico exibido para a opção de todo o período permanece limitado aos últimos 12 meses para manter a leitura do gráfico.
+- O estoque crítico continua sendo uma posição atual do inventário, não uma série histórica.
+
+### Arquivos alterados no incremento
+- `admin/index.html`
+- `functions/api/[[path]].js`
+
+### Integridade e validação
+- Nenhuma migration foi criada ou aplicada.
+- Nenhum binding, ID ou registro do D1 foi alterado.
+- A branch `main`, a Production, o checkout, o Mercado Pago, o Cloudinary e o Melhor Envio permanecem fora do escopo desta alteração.
+- A sintaxe do backend e os scripts JavaScript inline do painel, loja e checkout foram verificados após a alteração.
+- A validação funcional final depende do Preview: testar cada aba, filtros, fichas, permissões e os valores retornados pelo D1. O deploy e a homologação remota não são declarados como concluídos por este relatório.
