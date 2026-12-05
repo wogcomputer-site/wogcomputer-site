@@ -96,3 +96,18 @@ Após homologar a Central de Gestão, retomar o teste ponta a ponta do Melhor En
 - A branch `main`, a Production, o checkout, o Mercado Pago, o Cloudinary e o Melhor Envio permanecem fora do escopo desta alteração.
 - A sintaxe do backend e os scripts JavaScript inline do painel, loja e checkout foram verificados após a alteração.
 - A validação funcional final depende do Preview: testar cada aba, filtros, fichas, permissões e os valores retornados pelo D1. O deploy e a homologação remota não são declarados como concluídos por este relatório.
+
+
+## Incremento corretivo — pesquisa em tempo real (05/12/2026)
+
+- A pesquisa dos módulos operacionais passa a consultar o D1 automaticamente durante a digitação, com debounce de 300 ms; o botão Pesquisar/Enter permanece disponível para consulta imediata.
+- A busca mantém o filtro de status selecionado ao atualizar os resultados e evita que respostas antigas de requisições concorrentes sobrescrevam a pesquisa mais recente.
+- A pesquisa de categorias é vinculada depois da montagem da estrutura SPA. Antes, o campo era criado dinamicamente, mas o listener era registrado antes de o elemento existir, impedindo a filtragem ao digitar.
+- A pesquisa local de produtos permanece preservada e o listener recebe verificação de existência do campo.
+- Não houve alteração de endpoints, esquema, migrations ou dados do D1 neste incremento.
+
+### Limites e próximos testes obrigatórios
+- A correção foi gravada na branch `wog-5.1.0-homologacao`; precisa ser publicada pelo Cloudflare Pages Preview e testada no navegador autenticado.
+- A API já contém rotas GET para clientes, pagamentos, envios e estoque. O funcionamento real depende das permissões da conta e da compatibilidade do D1 existente com as colunas consultadas.
+- Envios verifica as colunas da migration 0005 e devolve erro explícito se estiverem ausentes. A migration 0006 acrescenta `orders.shipping_service_id`; nenhuma das duas deve ser reaplicada sem conferir o histórico real do D1.
+- Pagamentos, Clientes, Estoque e Produtos ainda precisam de teste funcional no Preview, incluindo busca, filtro, ficha detalhada e estados vazios/erro. Não declarar a homologação dessas abas concluída apenas pela existência das rotas.
