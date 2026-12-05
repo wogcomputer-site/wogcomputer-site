@@ -99,7 +99,7 @@ async function openRecordDetail(type,id){
   const title={order:'Ficha completa do pedido',customer:'Ficha do cliente',payment:'Detalhamento do pagamento',shipment:'Ficha logística do envio',inventory:'Ficha de estoque'}[type]||'Detalhes';
   document.getElementById('recordDetailTitle').textContent=title;
   const escv=v=>esc(v===null||v===undefined||v===''?'—':typeof v==='object'?JSON.stringify(v):v);
-  const fields=obj=>'<div class="detail-grid">'+Object.entries(obj||{}).map(([k,v])=>'<div class="detail-field"><small>'+esc(k.replace(/_/g,' '))+'</small><strong>'+escv(k.endsWith('_cents')?money(v):v)+'</strong></div>').join('')+'</div>';
+  const detailLabels={postalCode:'CEP',postal_code:'CEP',street:'Logradouro',number:'Número',complement:'Complemento',district:'Bairro',city:'Cidade',state:'UF',recipient:'Destinatário',name:'Nome',email:'E-mail',phone:'Telefone',cnpj:'CNPJ',state_registration:'Inscrição estadual',shipping_method:'Forma de envio'};const fields=obj=>'<div class="detail-grid">'+Object.entries(obj||{}).map(([k,v])=>'<div class="detail-field"><small>'+esc(detailLabels[k]||k.replace(/_/g,' '))+'</small><strong>'+escv(k.endsWith('_cents')?money(v):v)+'</strong></div>').join('')+'</div>';
   const table=(rows,cols)=>!rows?.length?'<p class="muted">Nenhum registro associado.</p>':'<div class="table-wrap"><table><thead><tr>'+cols.map(c=>'<th>'+esc(c[1])+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+cols.map(c=>'<td>'+escv(c[0].endsWith('_cents')?money(r[c[0]]):r[c[0]])+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   let html='';
   if(type==='order'){
