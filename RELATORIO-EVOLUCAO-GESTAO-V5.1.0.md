@@ -123,3 +123,16 @@ Após homologar a Central de Gestão, retomar o teste ponta a ponta do Melhor En
 
 ### Validação pendente
 Publicar a branch no Cloudflare Pages Preview e confirmar no navegador: digitar parte do nome/slug em Categorias, verificar redução imediata das linhas e contador, limpar o campo e confirmar retorno de todos os registros; repetir em Produtos e nas pesquisas da Central de Operações.
+
+
+## Correção de foco e digitação — Central de Operações (05/12/2026)
+
+- A consulta automática dos módulos operacionais agora aguarda 600 ms após a última tecla, permitindo concluir a digitação antes de iniciar a busca.
+- A atualização dos resultados preserva o valor digitado, o foco do campo e a posição da seleção/cursor.
+- O painel não substitui o formulário de pesquisa pelo estado de carregamento durante a requisição; o contador informa quando a consulta está em andamento.
+- Respostas antigas são descartadas quando uma nova digitação ou consulta já ocorreu, inclusive no módulo Envios, evitando que resultados atrasados sobrescrevam a pesquisa atual.
+- O envio manual pelo Enter continua disponível. O filtro de status e as fichas detalhadas foram preservados.
+- Alteração restrita ao frontend administrativo. Nenhum endpoint, migration, binding, configuração do Cloudflare ou dado do D1 foi alterado.
+
+### Validação pendente no Preview
+Publicar a branch no Cloudflare Pages Preview e testar digitação contínua, pausa entre palavras, edição no meio do texto, apagar/limpar a pesquisa, Enter, troca entre abas e respostas concorrentes nos módulos Pedidos, Clientes, Pagamentos, Envios e Estoque. A correção foi gravada no GitHub; não declarar a homologação visual/funcional concluída antes desses testes.
