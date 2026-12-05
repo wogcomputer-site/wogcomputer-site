@@ -1113,14 +1113,36 @@ async function route(request, env) {
       return json({error:"A recuperação só pode ser feita em pedido pago com frete Melhor Envio."},409);
     if(order.shipping_service_id!=null)
       return json({ok:true,alreadySet:true,serviceId:Number(order.shipping_service_id),message:"O serviço original já está registrado no pedido."});
-    const address=JSON.parse(order.shipping_address_json||"{}");
-    const destination=String(address.postalCode||address.postal_code||"").replace(/\D/g,"");
+    let address={};
+    try{address=JSON.parse(order.shipping_address_json||"{}")}catch(error){
+      console.error("[WOG] Recuperação de serviço: endereço do pedido inválido:",error?.message||error);
+      return json({error:"O endereço de entrega salvo neste pedido não está em formato válido. Nenhum dado foi alterado."},409);
+    }
+    const destination=String(address.postalCode||address.postal_code||address.zipCode||address.zip_code||address.cep||"").replace(/\D/g,"");
     const origin=String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\D/g,"");
+    const configuredQuoteUrl=String(env.MELHORENVIO_API_URL||"").trim();
     const quoteUrl=getMelhorEnvioSandboxUrl(env);
-    let token=null;
-    try{token=await getMelhorEnvioAccessToken(env)}catch(error){console.error("[WOG] Recuperação de serviço: token Melhor Envio:",error?.message||error)}
-    if(!token||origin.length!==8||destination.length!==8||!quoteUrl)
-      return json({error:"Não foi possível recalcular o frete. Confira OAuth Sandbox e os CEPs de origem/destino."},503);
+    let token=null,tokenFailure=false;
+    try{token=await getMelhorEnvioAccessToken(env)}catch(error){
+      tokenFailure=true;
+      console.error("[WOG] Recuperação de serviço: token Melhor Envio:",error?.message||error);
+    }
+    const missing=[];
+    if(!token)missing.push("OAuth Melhor Envio: access token indisponível ou não foi possível renovar/descriptografar a credencial");
+    if(origin.length!==8)missing.push("MELHORENVIO_FROM_POSTAL_CODE: CEP de origem ausente ou inválido (precisa ter 8 dígitos)");
+    if(destination.length!==8)missing.push("CEP de destino: não foi localizado um CEP válido de 8 dígitos no endereço salvo do pedido");
+    if(!quoteUrl)missing.push(configuredQuoteUrl?"MELHORENVIO_API_URL: endereço configurado não corresponde ao endpoint oficial do Sandbox":"MELHORENVIO_API_URL: variável ausente no ambiente Preview");
+    if(missing.length){
+      console.error("[WOG] Recuperação de serviço: pré-requisitos ausentes",{
+        tokenAvailable:!!token,tokenFailure,originDigits:origin.length,destinationDigits:destination.length,
+        quoteUrlConfigured:!!configuredQuoteUrl,quoteUrlValid:!!quoteUrl
+      });
+      return json({
+        error:"A recuperação foi interrompida antes de consultar o Melhor Envio. Nenhum dado do pedido ou pagamento foi alterado.",
+        missing,
+        diagnostic:{tokenAvailable:!!token,originCepValid:origin.length===8,destinationCepValid:destination.length===8,sandboxEndpointValid:!!quoteUrl}
+      },503);
+    }
     const {results:items=[]}=await env.DB.prepare(`SELECT oi.variant_id,oi.quantity,oi.unit_price_cents,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm
       FROM order_items oi LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE oi.order_id=?`).bind(orderId).all();
     if(!items.length||items.some(x=>!x.variant_id||![x.weight_grams,x.package_height_cm,x.package_width_cm,x.package_length_cm].every(v=>Number.isFinite(Number(v))&&Number(v)>0)))
@@ -1130,9 +1152,17 @@ async function route(request, env) {
     try{
       response=await fetch(quoteUrl,{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json",Accept:"application/json","User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)"},body:JSON.stringify({from:{postal_code:origin},to:{postal_code:destination},products,options:{receipt:false,own_hand:false}})});
       data=await response.json().catch(()=>null);
-    }catch(error){console.error("[WOG] Recuperação de serviço: falha na cotação:",error?.message||error);return json({error:"Não foi possível consultar a cotação no Melhor Envio Sandbox. Nenhum dado foi alterado."},502)}
-    if(!response.ok||!Array.isArray(data))
-      return json({error:"O Melhor Envio não retornou uma cotação válida para comparar com o frete já pago. Nenhum dado foi alterado."},502);
+    }catch(error){console.error("[WOG] Recuperação de serviço: falha na cotação:",error?.message||error);return json({error:"Falha de comunicação ao consultar o Melhor Envio Sandbox. Nenhum dado do pedido foi alterado. Tente novamente e consulte os logs do Worker se persistir."},502)}
+    if(!response.ok||!Array.isArray(data)){
+      const providerMessage=text(data?.message||data?.error_description||data?.error||"",220);
+      console.error("[WOG] Recuperação de serviço: resposta inválida da cotação",{
+        httpStatus:response.status,bodyType:Array.isArray(data)?"array":data===null?"null":typeof data,
+        providerMessage:providerMessage||null
+      });
+      return json({
+        error:"O Melhor Envio Sandbox não retornou uma lista de cotações válida (HTTP "+response.status+"). "+(providerMessage||"Confira a autorização OAuth e os dados logísticos do pedido.")+" Nenhum dado do pedido foi alterado."
+      },502);
+    }
     const candidates=data.filter(x=>!x?.error&&Number.isInteger(Number(x.id))&&Number(x.id)>0&&Number.isFinite(Number(x.custom_price??x.price)))
       .map(x=>({id:Number(x.id),name:text(x.name,120),company:text(x.company?.name,120),price_cents:Math.round(Number(x.custom_price??x.price)*100)}));
     const exact=candidates.filter(x=>x.price_cents===Number(order.shipping_cents));
