@@ -198,3 +198,34 @@ main > section[hidden]{display:none!important}
 .site-header .nav a[aria-current="page"]{color:var(--blue);font-weight:800;position:relative}
 .site-header .nav a[aria-current="page"]:after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:2px;background:var(--blue);border-radius:2px}
 @media(max-width:680px){.site-header .nav a[aria-current="page"]:after{display:none}}
+
+
+/* WOG V5.1.0 — correção CTA orçamento: texto sempre legível */
+.site-header .nav .nav-cta,
+.site-header .nav .nav-cta:hover,
+.site-header .nav .nav-cta:focus-visible,
+.site-header .nav .nav-cta[aria-current="page"] {
+  color: #fff !important;
+  opacity: 1;
+}
+.site-header .nav .nav-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  white-space: nowrap;
+  transition: background-color .2s ease, box-shadow .2s ease, transform .2s ease;
+}
+.site-header .nav .nav-cta:hover,
+.site-header .nav .nav-cta:focus-visible {
+  background: #0875c1;
+  box-shadow: 0 5px 14px rgba(8, 117, 193, .22);
+  transform: translateY(-2px);
+}
+.site-header .nav .nav-cta:focus-visible {
+  outline: 2px solid #70c8ff;
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .site-header .nav .nav-cta { transition: none; }
+}
