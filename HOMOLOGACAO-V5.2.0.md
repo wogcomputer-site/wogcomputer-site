@@ -1,41 +1,43 @@
 # Checklist de homologação — WOG COMPUTER V5.2.0
 
 ## 0. Segurança do ambiente
-- [ ] Confirmar branch `wog-5.2.0-homologacao`.
-- [ ] Confirmar Cloudflare Pages Preview e URL do deploy.
-- [ ] Confirmar binding D1 `wogcomputer-v5-homologacao` e ID `363c0948-8132-4b75-922c-ae8cd9980610`.
-- [ ] Confirmar que Production e `main` não receberam alterações.
-- [ ] Conferir histórico remoto de migrations antes de aplicar qualquer arquivo.
-- [ ] Conferir MIGRATIONS-D1-V5.2.0.md; aplicar somente a migration 0008 após confirmar o Preview, a branch e o resultado de CI.
-- [ ] Confirmar Secrets apenas no Preview.
+- [x] Branch de trabalho `wog-5.2.0-homologacao` confirmada no Git.
+- [x] Binding D1 aponta para `wogcomputer-v5-homologacao`, ID `363c0948-8132-4b75-922c-ae8cd9980610`.
+- [ ] Confirmar que o Preview publicado corresponde ao commit mais recente da branch.
+- [ ] Confirmar que Production, `main` e o domínio institucional de produção permanecem inalterados.
+- [x] Histórico remoto reconciliado antes da aplicação.
+- [x] Migration `0008_business_management_v5_2.sql` aplicada no D1 de homologação em 06/12/2026; 45 comandos executados em 16,18s.
+- [x] Consulta posterior do Wrangler confirmou `No migrations to apply!`.
+- [ ] Confirmar Secrets exclusivamente no ambiente Preview; nunca registrar valores no Git.
 
 ## 1. Interface e permissões
 - [ ] Todos os módulos, grupos, ações, estados e mensagens em Português Brasil.
-- [ ] Novas permissões V5.2.0 atribuídas somente ao Superadministrador.
-- [ ] Chaves internas de permissões preservadas.
-- [ ] Superadministrador mantém acesso integral.
-- [ ] Perfis existentes não perdem permissões.
+- [x] Novas permissões V5.2.0 concedidas somente ao Superadministrador pela migration.
+- [ ] Superadministrador mantém acesso integral no painel real.
+- [ ] Perfis existentes mantêm suas permissões.
 - [ ] Usuário sem permissão não acessa API diretamente.
-- [ ] Auditoria registra ator, data, ação e entidade.
+- [ ] Auditoria registra ator, data, ação e entidade nas operações críticas.
 
 ## 2. Clientes / CRM
-- [ ] Compra com e-mail já existente atualiza a ficha, sem duplicar cliente.
+- [ ] Compra com e-mail existente atualiza a ficha sem duplicar cliente.
 - [ ] Compra nova cria ficha de cliente.
 - [ ] Endereço de entrega contém CEP, logradouro, número, bairro, cidade e UF.
 - [ ] Checkout de entrega não permite avançar sem endereço completo.
 - [ ] Retirada na loja não exige endereço de entrega.
 - [ ] Ficha do pedido apresenta CEP de destino, não apenas CEP de origem do remetente.
 - [ ] Histórico de compras e pagamentos permanece consistente.
+- [ ] Completar ficha detalhada, contatos, notas e acompanhamento comercial.
 
-## 3. Portal público de parceiros
-- [ ] Página "Seja um parceiro WOG" disponível no institucional.
+## 3. Portal público de parceiros e documentos
+- [ ] Página pública "Seja um parceiro WOG" disponível no institucional.
 - [ ] Categorias: transportadora, motoboy, taxista, motorista particular, fornecedor e prestador.
-- [ ] Cadastro público exige consentimentos versionados e informa finalidade/retensão.
+- [ ] Cadastro público exige consentimentos versionados e informa finalidade/retenção.
 - [ ] Honeypot, limitação de requisições e validação no servidor.
 - [ ] Upload limitado por tipo/tamanho, verificação de conteúdo e armazenamento privado.
 - [ ] Nenhum documento fica acessível por URL pública permanente.
-- [ ] Candidatura inicia como pendente.
-- [ ] Protocolo de candidatura e consulta segura de status.
+- [ ] Candidatura inicia como pendente e possui protocolo/consulta segura.
+- [ ] Aprovação/reprovação exige usuário responsável e motivo.
+- [ ] Revisão jurídica dos termos e contratos concluída.
 
 ## 4. Validação profissional
 - [ ] Taxista: credencial/permissão, titularidade e vínculo de condutor auxiliar conferidos conforme regra municipal aplicável.
@@ -43,8 +45,6 @@
 - [ ] Motorista particular: requisitos da modalidade e legislação local conferidos.
 - [ ] Transportadora: CNPJ, representante, regularidade e documentos contratuais conferidos.
 - [ ] Documentos vencidos geram bloqueio operacional conforme regra.
-- [ ] Aprovação/reprovação exige usuário responsável e motivo.
-- [ ] Revisão jurídica dos termos e contratos concluída.
 
 ## 5. Estoque e compras
 - [ ] Movimentação de entrada, saída, devolução, perda e ajuste registra motivo e auditoria.
@@ -52,6 +52,7 @@
 - [ ] Ordem de compra somente pode ser enviada após criada.
 - [ ] Recebimento parcial/total atualiza estoque e histórico sem exceder quantidade pedida.
 - [ ] Fornecedor inativo não pode receber nova ordem.
+- [ ] Testar fluxo real de compra/recebimento no painel.
 
 ## 6. Frete e entregas
 - [ ] Cotação automática usa origem/destino, modalidade, peso, dimensões e regra vigente.
@@ -61,6 +62,7 @@
 - [ ] Pedido pago não tem frete alterado silenciosamente.
 - [ ] Prestador selecionado está aprovado, ativo, dentro da região e com veículo válido.
 - [ ] Ordem de entrega, coleta, rastreio e comprovante registrados.
+- [ ] Fluxo Melhor Envio: cotação, compra, geração, impressão e rastreamento de etiqueta.
 
 ## 7. Documentos de transporte
 - [ ] Distinguir NF-e, CT-e, MDF-e, ordem interna, recibo e comprovante.
@@ -75,9 +77,9 @@
 - [ ] Margem considera custo do produto, taxas, frete e despesas registradas.
 - [ ] Relatórios conferidos com pedidos e extratos de teste.
 
-## 9. Regressão V5.1.0
+## 9. Regressão V5.1.0 e jornada de compra
 - [ ] Login, sessões, perfis e bloqueio de usuários.
-- [ ] Catálogo, categorias, produtos, estoque e carrinho.
+- [ ] Catálogo, categorias, produtos, estoque, carrinho e checkout.
 - [ ] Reserva técnica somente no checkout; baixa somente após pagamento.
 - [ ] Mercado Pago Sandbox e webhooks.
 - [ ] Melhor Envio Sandbox: OAuth, cotação, etiqueta, impressão e rastreamento.
@@ -85,4 +87,4 @@
 - [ ] Site institucional e loja sem regressões.
 
 ## Critério de liberação
-A homologação integrada só pode ser declarada aberta após migration aplicada no D1 correto, deploy Preview verificado, testes críticos aprovados e pendências de segurança/documentos resolvidas. Não promover para Production nesta etapa.
+A migration 0008 está aplicada no D1 de homologação, mas a homologação integrada permanece aberta. Só declarar a V5.2.0 pronta após validar Preview do commit atual, testar as jornadas críticas, conferir permissões/auditoria e concluir as pendências de segurança e documentos. Não promover para Production nesta etapa.
