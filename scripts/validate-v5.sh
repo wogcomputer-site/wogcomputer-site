@@ -18,8 +18,16 @@ from pathlib import Path
 root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
-files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
-for file in files: db.executescript(file.read_text(encoding='utf-8'))
+files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0007_business_management_v5_2.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
+for file in files:
+    # A migration 0007 atualiza os Superadministradores já existentes no D1.
+    # Simula esse estado real antes de aplicar a nova migration no banco isolado.
+    if file.name == '0007_business_management_v5_2.sql':
+        db.execute(
+            "INSERT INTO roles(id,name,description,is_system) VALUES(?,?,?,1)",
+            ('audit-superadmin','Superadministrador','Perfil de teste da homologação')
+        )
+    db.executescript(file.read_text(encoding='utf-8'))
 assert db.execute('select count(*) from products').fetchone()[0] == 119
 assert db.execute('select count(*) from product_variants').fetchone()[0] == 119
 assert db.execute('select count(*) from categories where parent_id is null').fetchone()[0] == 27
@@ -44,6 +52,11 @@ assert db.execute("select count(*) from sqlite_master where type='table' and nam
 shipment_cols={r[1] for r in db.execute('pragma table_info(shipments)')}
 assert {'provider_order_id','provider_order_status','service_id','tracking_url','label_purchased_at','label_generated_at','label_printed_at','updated_at'} <= shipment_cols
 assert 'shipping_service_id' in {r[1] for r in db.execute('pragma table_info(orders)')}
+assert db.execute("select count(*) from sqlite_master where type='table' and name in ('suppliers','partners','partner_applications','partner_documents','partner_credentials','partner_vehicles','carriers','freight_rate_tables','freight_quotes','delivery_assignments','dispatch_documents','financial_accounts','financial_transactions')").fetchone()[0] == 13
+assert db.execute("select minimum_price_cents from freight_rate_tables where id='v520-vitoria-taxi'").fetchone()[0] == 2000
+assert db.execute("select count(*) from permissions where module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
+assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id join permissions p on p.id=rp.permission_id where r.is_system=1 and p.module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
+print('V5.2.0 business management schema + Vitória minimum freight + Superadmin permissions: OK')
 print('Melhor Envio OAuth schema + shipment metadata + label workflow: OK')
 
 # Verify checkout reservation does not deduct physical stock.
@@ -96,6 +109,12 @@ grep -q "shipment.status!=='purchased'" 'functions/api/[[path]].js'
 grep -q "showModule('products');const list=document.getElementById('productRows')" 'admin/index.html'
 grep -q '<th scope="col" class="action-column">Ação</th><th>Produto</th>' 'admin/index.html'
 grep -q '<td class="action-column"><button type="button" class="product-edit-icon"' 'admin/index.html'
+grep -q 'SELECT id FROM customers WHERE email' 'functions/api/[[path]].js'
+grep -q 'INSERT INTO customer_addresses' 'functions/api/[[path]].js'
+grep -q "postalCode:'CEP'" 'admin/index.html'
+grep -q "moduleLabels={audit:'Auditoria'" 'admin/index.html'
+grep -q 'v520-vitoria-taxi' 'database/migrations-v5/0007_business_management_v5_2.sql'
+echo 'CRM deduplication, saved delivery address, pt-BR permission labels and local freight baseline: references OK'
 echo 'Melhor Envio service binding, generation guard and product navigation/order: OK'
 
 grep -q 'admin/shipping/reconcile-service' 'functions/api/[[path]].js'
