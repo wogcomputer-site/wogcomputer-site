@@ -71,4 +71,4 @@ Os campos de CPF/CNPJ, credenciais e placas usam hashes/máscaras nesta estrutur
 - GitHub Actions no commit `d60cbf8339ea9a39709680fadff988558ffa021f`: concluído com sucesso (`Validacao WOG COMPUTER V5.2.0`, run 100).
 - A validação automatizada cobre sintaxe JavaScript, scripts inline, schema/seeds em SQLite isolado, integridade referencial, catálogo/variantes, estoque, permissões e verificações estáticas de integrações.
 - A validação SQLite não substitui testes reais de D1, Cloudflare Pages, Mercado Pago ou Melhor Envio.
-- Conferir o deploy Preview atual e executar o checklist `HOMOLOGACAO-V5.2.0.md` antes de considerar a versão pronta.
+- Preview da branch confirmado como publicado com sucesso no commit `ccbdfe01eb190df209a3201d76ad31a719d0d562`: https://wog-5-2-0-homologacao.wogcomputer-site.pages.dev. Executar o checklist `HOMOLOGACAO-V5.2.0.md` no ambiente publicado antes de considerar a versão pronta.
