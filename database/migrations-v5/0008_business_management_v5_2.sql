@@ -292,3 +292,54 @@ VALUES
 ('v520-vitoria-taxi','Táxi local — Vitória/ES','Vitória','ES','taxi',2000,0,2000,1),
 ('v520-vitoria-motoboy','Motoboy local — Vitória/ES','Vitória','ES','motoboy',2000,0,2000,1),
 ('v520-vitoria-driver','Motorista particular — Vitória/ES','Vitória','ES','private_driver',2000,0,2000,1);
+
+
+-- V5.2.0 — compras, relacionamento fornecedor-produto e trilha de estoque.
+CREATE TABLE IF NOT EXISTS supplier_products (
+  id TEXT PRIMARY KEY,
+  supplier_id TEXT NOT NULL REFERENCES suppliers(id),
+  product_id TEXT NOT NULL REFERENCES products(id),
+  variant_id TEXT REFERENCES product_variants(id),
+  supplier_sku TEXT,
+  unit_cost_cents INTEGER NOT NULL DEFAULT 0 CHECK(unit_cost_cents >= 0),
+  lead_time_days INTEGER NOT NULL DEFAULT 0 CHECK(lead_time_days >= 0),
+  is_preferred INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','inactive')),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_supplier_products_unique
+  ON supplier_products(supplier_id,product_id,COALESCE(variant_id,''));
+CREATE INDEX IF NOT EXISTS idx_supplier_products_product ON supplier_products(product_id,status);
+
+CREATE TABLE IF NOT EXISTS purchase_orders (
+  id TEXT PRIMARY KEY,
+  order_number TEXT NOT NULL UNIQUE,
+  supplier_id TEXT NOT NULL REFERENCES suppliers(id),
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','ordered','partially_received','received','cancelled')),
+  expected_date TEXT,
+  subtotal_cents INTEGER NOT NULL DEFAULT 0 CHECK(subtotal_cents >= 0),
+  notes TEXT,
+  created_by TEXT REFERENCES admin_users(id),
+  ordered_at TEXT,
+  received_at TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_supplier_status ON purchase_orders(supplier_id,status,created_at);
+
+CREATE TABLE IF NOT EXISTS purchase_order_items (
+  id TEXT PRIMARY KEY,
+  purchase_order_id TEXT NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id),
+  variant_id TEXT NOT NULL REFERENCES product_variants(id),
+  description_snapshot TEXT NOT NULL,
+  sku_snapshot TEXT,
+  quantity_ordered INTEGER NOT NULL CHECK(quantity_ordered > 0),
+  quantity_received INTEGER NOT NULL DEFAULT 0 CHECK(quantity_received >= 0),
+  unit_cost_cents INTEGER NOT NULL CHECK(unit_cost_cents >= 0),
+  total_cents INTEGER NOT NULL CHECK(total_cents >= 0)
+);
+CREATE INDEX IF NOT EXISTS idx_purchase_order_items_order ON purchase_order_items(purchase_order_id);
+
+CREATE INDEX IF NOT EXISTS idx_inventory_movements_reference ON inventory_movements(reference_id,created_at);
