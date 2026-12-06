@@ -6,7 +6,7 @@
 - [ ] Confirmar binding D1 `wogcomputer-v5-homologacao` e ID `363c0948-8132-4b75-922c-ae8cd9980610`.
 - [ ] Confirmar que Production e `main` não receberam alterações.
 - [ ] Conferir histórico remoto de migrations antes de aplicar qualquer arquivo.
-- [ ] Resolver divergência V5.1.0 de migrations 0005/0006 antes da 0007.
+- [ ] Conferir MIGRATIONS-D1-V5.2.0.md; aplicar somente a migration 0008 após confirmar o Preview e a branch.
 - [ ] Confirmar Secrets apenas no Preview.
 
 ## 1. Interface e permissões
