@@ -3,7 +3,7 @@
 ## 0. Segurança do ambiente
 - [x] Branch de trabalho `wog-5.2.0-homologacao` confirmada no Git.
 - [x] Binding D1 aponta para `wogcomputer-v5-homologacao`, ID `363c0948-8132-4b75-922c-ae8cd9980610`.
-- [ ] Confirmar que o Preview publicado corresponde ao commit mais recente da branch.
+- [x] Preview da branch publicado com sucesso no commit `ccbdfe01eb190df209a3201d76ad31a719d0d562`: https://wog-5-2-0-homologacao.wogcomputer-site.pages.dev.
 - [ ] Confirmar que Production, `main` e o domínio institucional de produção permanecem inalterados.
 - [x] Histórico remoto reconciliado antes da aplicação.
 - [x] Migration `0008_business_management_v5_2.sql` aplicada no D1 de homologação em 06/12/2026; 45 comandos executados em 16,18s.
@@ -87,4 +87,4 @@
 - [ ] Site institucional e loja sem regressões.
 
 ## Critério de liberação
-A migration 0008 está aplicada no D1 de homologação, mas a homologação integrada permanece aberta. Só declarar a V5.2.0 pronta após validar Preview do commit atual, testar as jornadas críticas, conferir permissões/auditoria e concluir as pendências de segurança e documentos. Não promover para Production nesta etapa.
+A migration 0008 está aplicada no D1 de homologação, mas a homologação integrada permanece aberta. O Preview do commit `ccbdfe01eb190df209a3201d76ad31a719d0d562` já foi publicado com sucesso. A homologação integrada permanece aberta: testar as jornadas críticas no Preview, conferir permissões/auditoria e concluir as pendências de segurança e documentos antes de declarar a V5.2.0 pronta. Não promover para Production nesta etapa.
