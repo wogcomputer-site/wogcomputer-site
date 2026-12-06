@@ -108,6 +108,12 @@ async function hasPermission(env, userId, module, action) {
 async function requirePermission(env, user, module, action) {
   return user && await hasPermission(env, user.id, module, action);
 }
+async function requireBusinessPermission(env,user,module,action){
+  if(!user)return false;
+  if(await hasPermission(env,user.id,module,action))return true;
+  const system=await env.DB.prepare("SELECT 1 AS ok FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.is_system=1 LIMIT 1").bind(user.id).first();
+  return !!system;
+}
 async function requireBody(request) {
   const body = await request.json().catch(() => null);
   return body && typeof body === "object" && !Array.isArray(body) ? body : null;
@@ -1531,13 +1537,13 @@ async function route(request, env) {
 
   // V5.2.0 — Fornecedores: operações reais protegidas por permissão e auditoria.
   if(path==="admin/suppliers" && method==="GET"){
-    if(!await requirePermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
+    if(!await requireBusinessPermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
     const q=text(url.searchParams.get("q"),120), like="%"+q+"%";
     const {results=[]}=await env.DB.prepare("SELECT id,supplier_type,name,legal_name,trade_name,contact_name,email,phone,city,state,status,created_at,updated_at FROM suppliers WHERE (?='' OR name LIKE ? OR legal_name LIKE ? OR trade_name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 500").bind(q,like,like,like,like,like).all();
     return json({suppliers:results});
   }
   if(path==="admin/suppliers" && method==="POST"){
-    if(!await requirePermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request), name=text(body?.name,180), supplierType=["individual","company"].includes(body?.supplierType)?body.supplierType:null;
     const email=text(body?.email,190).toLowerCase(), phone=text(body?.phone,40);
     if(!name||!supplierType||(!email&&!phone)) return json({error:"Informe nome, tipo e ao menos um contato (e-mail ou telefone)."},400);
@@ -1551,7 +1557,7 @@ async function route(request, env) {
   }
   const supplierMatch=path.match(/^admin\/suppliers\/([a-f0-9-]+)$/i);
   if(supplierMatch && method==="PUT"){
-    if(!await requirePermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
     const id=supplierMatch[1], body=await requireBody(request), name=text(body?.name,180), supplierType=["individual","company"].includes(body?.supplierType)?body.supplierType:null;
     if(!name||!supplierType) return json({error:"Informe nome e tipo de fornecedor."},400);
     const status=["pending","active","inactive","blocked"].includes(body.status)?body.status:"pending";
@@ -1562,7 +1568,7 @@ async function route(request, env) {
     return json({ok:true});
   }
   if(supplierMatch && method==="DELETE"){
-    if(!await requirePermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
     const result=await env.DB.prepare("UPDATE suppliers SET status='inactive',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(supplierMatch[1]).run();
     if(!result.meta?.changes)return json({error:"Fornecedor não encontrado."},404);
     await audit(env,user.id,"supplier.deactivate","supplier",supplierMatch[1],{},request);
@@ -1571,7 +1577,7 @@ async function route(request, env) {
 
   // V5.2.0 — Financeiro gerencial. Não duplica transações de gateways.
   if(path==="admin/finance/transactions" && method==="GET"){
-    if(!await requirePermission(env,user,"finance","view")) return json({error:"Permissão insuficiente."},403);
+    if(!await requireBusinessPermission(env,user,"finance","view")) return json({error:"Permissão insuficiente."},403);
     const q=text(url.searchParams.get("q"),120), like="%"+q+"%", type=text(url.searchParams.get("type"),20);
     const {results=[]}=await env.DB.prepare("SELECT t.id,t.account_id,t.order_id,t.transaction_type,t.category,t.description,t.amount_cents,t.due_date,t.paid_at,t.status,t.external_reference,t.created_at,a.name AS account_name,o.order_number FROM financial_transactions t LEFT JOIN financial_accounts a ON a.id=t.account_id LEFT JOIN orders o ON o.id=t.order_id WHERE (?='' OR t.description LIKE ? OR t.category LIKE ? OR t.external_reference LIKE ? OR o.order_number LIKE ?) AND (?='' OR t.transaction_type=?) ORDER BY CASE WHEN t.status='pending' THEN 0 WHEN t.status='overdue' THEN 1 ELSE 2 END,t.due_date ASC,t.created_at DESC LIMIT 500").bind(q,like,like,like,like,type,type).all();
     const totals=await env.DB.prepare("SELECT transaction_type,status,COUNT(*) AS quantity,COALESCE(SUM(amount_cents),0) AS amount_cents FROM financial_transactions GROUP BY transaction_type,status").all();
@@ -1579,7 +1585,7 @@ async function route(request, env) {
     return json({transactions:results,totals:totals.results||[],accounts:accounts.results||[]});
   }
   if(path==="admin/finance/transactions" && method==="POST"){
-    if(!await requirePermission(env,user,"finance","manage")) return json({error:"Permissão insuficiente."},403);
+    if(!await requireBusinessPermission(env,user,"finance","manage")) return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request), type=["receivable","payable"].includes(body?.transactionType)?body.transactionType:null;
     const category=text(body?.category,80), description=text(body?.description,240), amount=Math.round(Number(body?.amountCents));
     const dueDate=text(body?.dueDate,10), accountId=text(body?.accountId,80)||null;
@@ -1593,7 +1599,7 @@ async function route(request, env) {
   }
   const financeMatch=path.match(/^admin\/finance\/transactions\/([a-f0-9-]+)$/i);
   if(financeMatch && method==="PATCH"){
-    if(!await requirePermission(env,user,"finance","manage")) return json({error:"Permissão insuficiente."},403);
+    if(!await requireBusinessPermission(env,user,"finance","manage")) return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request), status=["paid","cancelled","pending"].includes(body?.status)?body.status:null;
     if(!status)return json({error:"Status financeiro inválido."},400);
     const result=await env.DB.prepare("UPDATE financial_transactions SET status=?,paid_at=CASE WHEN ?='paid' THEN COALESCE(paid_at,CURRENT_TIMESTAMP) WHEN ?='pending' THEN NULL ELSE paid_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
@@ -1605,13 +1611,13 @@ async function route(request, env) {
 
   // V5.2.0 — Cadastro de transportadoras e regras de frete local.
   if(path==="admin/carriers" && method==="GET"){
-    if(!await requirePermission(env,user,"carriers","view")) return json({error:"Permissão insuficiente."},403);
+    if(!await requireBusinessPermission(env,user,"carriers","view")) return json({error:"Permissão insuficiente."},403);
     const q=text(url.searchParams.get("q"),120), like="%"+q+"%";
     const {results=[]}=await env.DB.prepare("SELECT id,name,contact_name,email,phone,service_regions_json,status,contract_reference,created_at FROM carriers WHERE (?='' OR name LIKE ? OR contact_name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 500").bind(q,like,like,like,like).all();
     return json({carriers:results});
   }
   if(path==="admin/carriers" && method==="POST"){
-    if(!await requirePermission(env,user,"carriers","manage")) return json({error:"Permissão insuficiente."},403);
+    if(!await requireBusinessPermission(env,user,"carriers","manage")) return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request), name=text(body?.name,180);
     if(!name)return json({error:"Informe o nome da transportadora."},400);
     const regions=Array.isArray(body.serviceRegions)?body.serviceRegions.map(x=>text(x,100)).filter(Boolean).slice(0,30):[];
@@ -1622,12 +1628,12 @@ async function route(request, env) {
     return json({ok:true,id},201);
   }
   if(path==="admin/freight/rates" && method==="GET"){
-    if(!await requirePermission(env,user,"freight","view")) return json({error:"Permissão insuficiente."},403);
+    if(!await requireBusinessPermission(env,user,"freight","view")) return json({error:"Permissão insuficiente."},403);
     const {results=[]}=await env.DB.prepare("SELECT id,name,city,state,delivery_mode,base_price_cents,per_km_cents,minimum_price_cents,price_per_kg_cents,active,valid_from,valid_until FROM freight_rate_tables ORDER BY state,city,delivery_mode").all();
     return json({rates:results});
   }
   if(path==="admin/freight/rates" && method==="POST"){
-    if(!await requirePermission(env,user,"freight","manage")) return json({error:"Permissão insuficiente."},403);
+    if(!await requireBusinessPermission(env,user,"freight","manage")) return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request), name=text(body?.name,160), city=text(body?.city,100), state=text(body?.state,2).toUpperCase(), mode=["taxi","motoboy","private_driver","carrier"].includes(body?.deliveryMode)?body.deliveryMode:null;
     const base=Math.round(Number(body?.basePriceCents||0)), perKm=Math.round(Number(body?.perKmCents||0)), minimum=Math.round(Number(body?.minimumPriceCents||0)), perKg=Math.round(Number(body?.pricePerKgCents||0));
     if(!name||!city||state.length!==2||!mode||[base,perKm,minimum,perKg].some(n=>!Number.isSafeInteger(n)||n<0))return json({error:"Informe região, modalidade e valores válidos em centavos."},400);
