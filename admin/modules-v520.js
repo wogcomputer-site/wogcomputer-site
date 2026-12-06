@@ -52,9 +52,9 @@
       crm: page("crm","Clientes e CRM","Cadastro, histórico de compras e relacionamento comercial.",
         '<div class="panel"><div class="ops-toolbar"><input id="v520CustomerSearch" type="search" placeholder="Pesquisar nome, e-mail ou telefone"><button id="v520CustomerReload" type="button">Pesquisar</button></div><div id="v520Customers" class="table-wrap"><p class="muted">Carregue os clientes para consultar a base atual.</p></div></div>'),
       logistics: page("logistics","Transportadoras e Logística","Acompanhamento dos envios existentes; gestão de transportadoras, frete próprio e cálculo avançado ainda requer APIs próprias.",
-        '<div class="panel"><div class="bar"><h2>Envios e rastreamento</h2><button id="v520ShipmentReload" type="button">Atualizar envios</button></div><div id="v520Shipments" class="table-wrap"><p class="muted">Carregue os envios registrados.</p></div></div><div class="panel"><h2>Escopo logístico</h2><p class="muted">Mercado Envios e Melhor Envio permanecem nas rotinas existentes de pedidos/etiquetas. Cadastro de transportadoras, frete próprio e gestão de expedição integrada ainda não estão conectados à API.</p></div>'),
-      finance: page("finance","Financeiro","Visão de contas, recebimentos, despesas, conciliação e fluxo de caixa.",
-        '<div class="panel"><h2>Estrutura financeira</h2><p class="msg">A estrutura de dados financeira foi incluída na migration V5.2.0, mas as rotas de contas a pagar/receber, lançamentos, conciliação e relatórios ainda não estão disponíveis. Nenhum saldo ou lançamento fictício será exibido.</p><p class="muted">Próxima etapa técnica: API autenticada com permissões específicas, trilha de auditoria e conciliação por identificador externo, sem duplicar pagamentos dos gateways.</p></div>'),
+        '<div class="panel"><div class="bar"><h2>Envios e rastreamento</h2><button id="v520ShipmentReload" type="button">Atualizar envios</button></div><div id="v520Shipments" class="table-wrap"><p class="muted">Carregue os envios registrados.</p></div></div><div class="panel"><h2>Cadastrar transportadora</h2><form id="v520CarrierForm"><div class="grid"><div class="field"><label>Nome</label><input name="name" required maxlength="180"></div><div class="field"><label>Contato</label><input name="contactName" maxlength="160"></div><div class="field"><label>E-mail</label><input name="email" type="email"></div><div class="field"><label>Telefone</label><input name="phone" maxlength="40"></div><div class="field"><label>Regiões atendidas (separe por vírgula)</label><input name="serviceRegions" placeholder="Vitória/ES, Vila Velha/ES"></div><div class="field"><label>Referência do contrato</label><input name="contractReference" maxlength="120"></div></div><div class="actions"><button type="submit">Cadastrar transportadora</button></div><div id="v520CarrierMsg" class="msg" hidden></div></form><div class="ops-toolbar"><input id="v520CarrierSearch" type="search" placeholder="Pesquisar transportadora"><button id="v520CarrierReload" type="button">Pesquisar</button></div><div id="v520Carriers" class="table-wrap"></div></div><div class="panel"><h2>Tabela de frete local</h2><form id="v520RateForm"><div class="grid"><div class="field"><label>Nome da regra</label><input name="name" required maxlength="160"></div><div class="field"><label>Cidade</label><input name="city" required maxlength="100"></div><div class="field"><label>UF</label><input name="state" required maxlength="2" value="ES"></div><div class="field"><label>Modalidade</label><select name="deliveryMode"><option value="taxi">Táxi</option><option value="motoboy">Motoboy</option><option value="private_driver">Motorista particular</option><option value="carrier">Transportadora</option></select></div><div class="field"><label>Valor base (R$)</label><input name="base" type="number" min="0" step="0.01" value="20.00"></div><div class="field"><label>Valor por km (R$)</label><input name="perKm" type="number" min="0" step="0.01" value="0"></div><div class="field"><label>Valor mínimo (R$)</label><input name="minimum" type="number" min="0" step="0.01" value="20.00"></div><div class="field"><label>Valor por kg (R$)</label><input name="perKg" type="number" min="0" step="0.01" value="0"></div></div><div class="actions"><button type="submit">Cadastrar regra de frete</button></div><div id="v520RateMsg" class="msg" hidden></div></form><div id="v520Rates" class="table-wrap"></div></div><div class="panel"><h2>Integrações</h2><p class="muted">Mercado Envios e Melhor Envio continuam no fluxo de pedidos e etiquetas já existente. O cadastro de transportadoras e as tabelas locais são gerenciados separadamente.</p></div>'),
+      finance: page("finance","Financeiro","Contas a pagar e receber com lançamentos administrativos auditados.",
+        '<div class="panel"><h2>Novo lançamento</h2><form id="v520FinanceForm"><div class="grid"><div class="field"><label>Tipo</label><select name="transactionType" required><option value="payable">Conta a pagar</option><option value="receivable">Conta a receber</option></select></div><div class="field"><label>Categoria</label><input name="category" required maxlength="80" placeholder="Ex.: Fornecedor, serviço, venda"></div><div class="field"><label>Descrição</label><input name="description" required maxlength="240"></div><div class="field"><label>Valor (R$)</label><input name="amount" type="number" min="0.01" step="0.01" required></div><div class="field"><label>Vencimento</label><input name="dueDate" type="date" required></div><div class="field"><label>Conta financeira</label><select name="accountId"><option value="">Não vinculada</option></select></div><div class="field"><label>Referência externa (opcional)</label><input name="externalReference" maxlength="160"></div></div><div class="actions"><button type="submit">Registrar lançamento</button></div><div id="v520FinanceMsg" class="msg" hidden></div></form></div><div class="panel"><h2>Movimentações</h2><div class="ops-toolbar"><input id="v520FinanceSearch" type="search" placeholder="Pesquisar lançamento"><select id="v520FinanceType"><option value="">Todos</option><option value="payable">A pagar</option><option value="receivable">A receber</option></select><button id="v520FinanceReload" type="button">Atualizar</button></div><div id="v520FinanceTotals" class="stat-grid"></div><div id="v520Transactions" class="table-wrap">Carregue os lançamentos financeiros.</div></div>'),
       suppliers: page("suppliers","Fornecedores","Cadastro, contatos, produtos fornecidos, compras e histórico de aquisição.",
         '<div class="panel"><h2>Estrutura de fornecedores</h2><p class="msg">A tabela de fornecedores está prevista na estrutura V5.2.0, mas cadastro, edição, consulta, pedidos de aquisição e histórico ainda precisam de endpoints e telas conectados ao D1. Este painel não cria registros de demonstração.</p></div>'),
       security: page("security","Administração e Segurança","Usuários, perfis, permissões, configurações e auditoria.",
@@ -78,7 +78,9 @@
       navSet(id);
       window.scrollTo({top:0,behavior:"smooth"});
       if(id==="crm") loadCustomers();
-      if(id==="logistics") loadShipments();
+      if(id==="logistics"){loadShipments();loadCarriers();loadRates();}
+      if(id==="suppliers") loadSuppliers();
+      if(id==="finance") loadFinance();
     };
     nav.addEventListener("click",event=>{
       const button=event.target.closest("[data-v520-module]");
@@ -94,9 +96,20 @@
       if(event.target.closest("#v520CustomerReload"))loadCustomers();
       if(event.target.closest("#v520ShipmentReload"))loadShipments();
       if(event.target.closest("[data-v520-audit]"))loadAudit();
+      if(event.target.closest("#v520SupplierReload"))loadSuppliers();
+      if(event.target.closest("#v520FinanceReload"))loadFinance();
+      if(event.target.closest("#v520CarrierReload"))loadCarriers();
+      const paid=event.target.closest("[data-finance-paid]");
+      if(paid){try{await api("admin/finance/transactions/"+paid.dataset.financePaid,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({status:"paid"})});loadFinance()}catch(e){msg("v520FinanceMsg",e.message,true)}}
+
+
     });
     main.addEventListener("keydown",event=>{
       if(event.key==="Enter"&&event.target.id==="v520CustomerSearch")loadCustomers();
+      if(event.key==="Enter"&&event.target.id==="v520SupplierSearch")loadSuppliers();
+      if(event.key==="Enter"&&event.target.id==="v520FinanceSearch")loadFinance();
+      if(event.key==="Enter"&&event.target.id==="v520CarrierSearch")loadCarriers();
+
     });
     function page(id,title,description,body){
       const section=document.createElement("section");
@@ -128,6 +141,61 @@
           (rows.length?"":'<tr><td colspan="6">Nenhum envio encontrado.</td></tr>')+'</tbody></table>';
       }catch(error){root.innerHTML='<div class="msg error">'+esc(error.message)+'</div>'}
     }
+
+    main.addEventListener("submit",async event=>{
+      const form=event.target;
+      if(form.id==="v520SupplierForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/suppliers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});form.reset();msg("v520SupplierMsg","Fornecedor cadastrado com sucesso.");loadSuppliers();}
+        catch(e){msg("v520SupplierMsg",e.message,true)}
+      }
+      if(form.id==="v520FinanceForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/finance/transactions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...b,amountCents:Math.round(Number(b.amount)*100)})});form.reset();msg("v520FinanceMsg","Lançamento registrado.");loadFinance();}
+        catch(e){msg("v520FinanceMsg",e.message,true)}
+      }
+      if(form.id==="v520CarrierForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/carriers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...b,serviceRegions:b.serviceRegions.split(",").map(x=>x.trim()).filter(Boolean)})});form.reset();msg("v520CarrierMsg","Transportadora cadastrada.");loadCarriers();}
+        catch(e){msg("v520CarrierMsg",e.message,true)}
+      }
+      if(form.id==="v520RateForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/freight/rates",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:b.name,city:b.city,state:b.state,deliveryMode:b.deliveryMode,basePriceCents:Math.round(Number(b.base)*100),perKmCents:Math.round(Number(b.perKm)*100),minimumPriceCents:Math.round(Number(b.minimum)*100),pricePerKgCents:Math.round(Number(b.perKg)*100)})});msg("v520RateMsg","Regra de frete cadastrada.");loadRates();}
+        catch(e){msg("v520RateMsg",e.message,true)}
+      }
+    });
+    main.addEventListener("change",event=>{if(event.target.id==="v520FinanceType")loadFinance()});
+    function msg(id,value,error=false){const el=document.getElementById(id);if(el){el.hidden=false;el.textContent=value;el.classList.toggle("error",error)}}
+    async function loadSuppliers(){
+      const root=document.getElementById("v520Suppliers");if(!root)return;root.innerHTML="<p class='muted'>Consultando fornecedores...</p>";
+      try{const q=document.getElementById("v520SupplierSearch")?.value||"",data=await api("admin/suppliers?q="+encodeURIComponent(q)),rows=data.suppliers||[];
+        root.innerHTML="<table><thead><tr><th>Fornecedor</th><th>Contato</th><th>Telefone</th><th>Localidade</th><th>Status</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.name)+"</td><td>"+esc(r.email||r.contact_name||"—")+"</td><td>"+esc(r.phone||"—")+"</td><td>"+esc([r.city,r.state].filter(Boolean).join("/"))+"</td><td>"+esc(r.status)+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='5'>Nenhum fornecedor cadastrado.</td></tr>")+"</tbody></table>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+    async function loadFinance(){
+      const root=document.getElementById("v520Transactions");if(!root)return;root.innerHTML="<p class='muted'>Consultando financeiro...</p>";
+      try{const q=document.getElementById("v520FinanceSearch")?.value||"",type=document.getElementById("v520FinanceType")?.value||"",data=await api("admin/finance/transactions?q="+encodeURIComponent(q)+"&type="+encodeURIComponent(type)),rows=data.transactions||[];
+        const total=(kind,status)=>((data.totals||[]).filter(x=>x.transaction_type===kind&&x.status===status).reduce((n,x)=>n+Number(x.amount_cents||0),0)/100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+        const cards=[["A pagar pendente",total("payable","pending")],["A receber pendente",total("receivable","pending")],["Pagamentos realizados",total("payable","paid")]];
+        document.getElementById("v520FinanceTotals").innerHTML=cards.map(x=>'<div class="stat-card"><span>'+x[0]+'</span><strong>'+x[1]+'</strong></div>').join("");
+        const account=document.querySelector('#v520FinanceForm select[name="accountId"]');if(account&&account.options.length===1)account.innerHTML='<option value="">Não vinculada</option>'+(data.accounts||[]).map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+'</option>').join("");
+        root.innerHTML="<table><thead><tr><th>Tipo</th><th>Descrição</th><th>Categoria</th><th>Valor</th><th>Vencimento</th><th>Status</th><th>Ação</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+(r.transaction_type==="payable"?"A pagar":"A receber")+"</td><td>"+esc(r.description)+"</td><td>"+esc(r.category)+"</td><td>"+money(r.amount_cents)+"</td><td>"+esc(r.due_date)+"</td><td>"+esc(r.status)+"</td><td>"+(r.status==="pending"||r.status==="overdue"?"<button type='button' data-finance-paid='"+esc(r.id)+"'>Baixar</button>":"—")+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='7'>Nenhum lançamento encontrado.</td></tr>")+"</tbody></table>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+    async function loadCarriers(){
+      const root=document.getElementById("v520Carriers");if(!root)return;root.innerHTML="<p class='muted'>Consultando transportadoras...</p>";
+      try{const q=document.getElementById("v520CarrierSearch")?.value||"",data=await api("admin/carriers?q="+encodeURIComponent(q)),rows=data.carriers||[];
+        root.innerHTML="<table><thead><tr><th>Transportadora</th><th>Contato</th><th>Telefone</th><th>Regiões</th><th>Status</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.name)+"</td><td>"+esc(r.email||r.contact_name||"—")+"</td><td>"+esc(r.phone||"—")+"</td><td>"+esc((()=>{try{return JSON.parse(r.service_regions_json||"[]").join(", ")}catch{return ""}})())+"</td><td>"+esc(r.status)+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='5'>Nenhuma transportadora cadastrada.</td></tr>")+"</tbody></table>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+    async function loadRates(){
+      const root=document.getElementById("v520Rates");if(!root)return;root.innerHTML="<p class='muted'>Consultando regras...</p>";
+      try{const data=await api("admin/freight/rates"),rows=data.rates||[];
+        root.innerHTML="<table><thead><tr><th>Regra</th><th>Localidade</th><th>Modalidade</th><th>Base</th><th>Mínimo</th><th>Status</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.name)+"</td><td>"+esc(r.city+"/"+r.state)+"</td><td>"+esc(r.delivery_mode)+"</td><td>"+money(r.base_price_cents)+"</td><td>"+money(r.minimum_price_cents)+"</td><td>"+(r.active?"Ativa":"Inativa")+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='6'>Nenhuma regra cadastrada.</td></tr>")+"</tbody></table>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+
     async function loadAudit(){
       const root=document.getElementById("v520Audit");if(!root)return;
       root.innerHTML='<p class="muted">Consultando trilha de auditoria...</p>';
