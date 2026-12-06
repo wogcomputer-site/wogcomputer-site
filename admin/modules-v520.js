@@ -49,6 +49,7 @@
       '<button type="button" data-v520-module="'+id+'"><span class="nav-icon" aria-hidden="true">'+icon+'</span>'+label+'</button>'
     ).join("");
     const pages = {
+      inventory: page("inventory","Produtos e Estoque","Consulta de saldos, estoque mínimo e movimentações auditadas.",'<div class="panel"><div class="ops-toolbar"><input id="v520InventorySearch" type="search" placeholder="Pesquisar produto ou SKU"><button type="button" id="v520InventoryReload">Atualizar estoque</button><button type="button" class="secondary" data-v520-legacy="products">Abrir cadastro de produtos</button></div><div id="v520Inventory" class="table-wrap"></div></div><div class="panel"><h2>Registrar movimentação</h2><form id="v520MovementForm"><div class="grid"><div class="field"><label>Variante / SKU</label><select name="variantId" id="v520MovementVariant" required><option value="">Carregue o estoque</option></select></div><div class="field"><label>Tipo</label><select name="movementType"><option value="entrada">Entrada</option><option value="venda">Saída / venda</option><option value="devolucao">Devolução</option><option value="perda">Perda</option><option value="cancelamento">Cancelamento</option><option value="ajuste">Ajuste para baixo</option></select></div><div class="field"><label>Quantidade</label><input name="quantity" type="number" min="1" step="1" required></div><div class="field"><label>Justificativa</label><input name="reason" maxlength="240" required></div></div><div class="actions"><button type="submit">Registrar movimentação</button></div><div id="v520MovementMsg" class="msg" hidden></div></form></div><div class="panel"><h2>Histórico recente</h2><div id="v520Movements" class="table-wrap"></div></div>'),
       crm: page("crm","Clientes e CRM","Cadastro, histórico de compras e relacionamento comercial.",
         '<div class="panel"><div class="ops-toolbar"><input id="v520CustomerSearch" type="search" placeholder="Pesquisar nome, e-mail ou telefone"><button id="v520CustomerReload" type="button">Pesquisar</button></div><div id="v520Customers" class="table-wrap"><p class="muted">Carregue os clientes para consultar a base atual.</p></div></div>'),
       logistics: page("logistics","Transportadoras e Logística","Gestão de transportadoras, regras locais de frete e acompanhamento de etiquetas e rastreamento.",
@@ -78,6 +79,7 @@
       navSet(id);
       window.scrollTo({top:0,behavior:"smooth"});
       if(id==="crm") loadCustomers();
+      if(id==="inventory") loadInventory();
       if(id==="logistics"){loadShipments();loadCarriers();loadRates();}
       if(id==="suppliers") loadSuppliers();
       if(id==="finance") loadFinance();
@@ -86,7 +88,8 @@
       const button=event.target.closest("[data-v520-module]");
       if(!button)return;
       const id=button.dataset.v520Module;
-      if(["home","products","orders"].includes(id)) return showLegacy(id);
+      if(["home","orders"].includes(id)) return showLegacy(id);
+      if(id==="products") return showNew("inventory");
       if(id==="security") return showNew("security");
       showNew(id);
     });
@@ -94,6 +97,7 @@
       const legacyButton=event.target.closest("[data-v520-legacy]");
       if(legacyButton){showLegacy(legacyButton.dataset.v520Legacy);return}
       if(event.target.closest("#v520CustomerReload"))loadCustomers();
+      if(event.target.closest("#v520InventoryReload"))loadInventory();
       if(event.target.closest("#v520ShipmentReload"))loadShipments();
       if(event.target.closest("#v520OpenShipmentOps")){showLegacy("orders");requestAnimationFrame(()=>document.querySelector('#opsNav [data-view="shipments"]')?.click());}
       const shipmentAction=event.target.closest("[data-v520-shipment-action]");
@@ -114,6 +118,7 @@
     });
     main.addEventListener("keydown",event=>{
       if(event.key==="Enter"&&event.target.id==="v520CustomerSearch")loadCustomers();
+      if(event.key==="Enter"&&event.target.id==="v520InventorySearch")loadInventory();
       if(event.key==="Enter"&&event.target.id==="v520SupplierSearch")loadSuppliers();
       if(event.key==="Enter"&&event.target.id==="v520FinanceSearch")loadFinance();
       if(event.key==="Enter"&&event.target.id==="v520CarrierSearch")loadCarriers();
@@ -125,6 +130,17 @@
       section.dataset.page=id;
       section.innerHTML='<div class="page-heading"><div><h1>'+title+'</h1><p class="muted">'+description+'</p></div><span class="category-count">V5.2.0 · HOMOLOGAÇÃO</span></div>'+body;
       return section;
+    }
+    async function loadInventory(){
+      const root=document.getElementById("v520Inventory");if(!root)return;root.innerHTML="<p class='muted'>Consultando estoque...</p>";
+      try{
+        const q=document.getElementById("v520InventorySearch")?.value||"",data=await api("admin/inventory?q="+encodeURIComponent(q)),rows=data.items||[];
+        const select=document.getElementById("v520MovementVariant");
+        if(select){const current=select.value;select.innerHTML='<option value="">Selecione a variante</option>'+rows.map(r=>'<option value="'+esc(r.variant_id)+'">'+esc(r.product_name+" · "+r.sku+" · saldo "+(Number(r.stock_quantity)-Number(r.reserved_quantity)))+'</option>').join("");if(current)select.value=current;}
+        root.innerHTML="<table><thead><tr><th>Produto</th><th>SKU</th><th>Físico</th><th>Reservado</th><th>Disponível</th><th>Mínimo</th><th>Alerta</th></tr></thead><tbody>"+rows.map(r=>{const available=Number(r.stock_quantity)-Number(r.reserved_quantity),low=available<=Number(r.minimum_stock);return "<tr><td>"+esc(r.product_name)+"</td><td>"+esc(r.sku)+"</td><td>"+Number(r.stock_quantity)+"</td><td>"+Number(r.reserved_quantity)+"</td><td>"+available+"</td><td>"+Number(r.minimum_stock)+"</td><td>"+(low?"Estoque baixo":"Normal")+"</td></tr>"}).join("")+(rows.length?"":"<tr><td colspan='7'>Nenhuma variante encontrada.</td></tr>")+"</tbody></table>";
+        const history=await api("admin/inventory/movements"),movements=history.movements||[];
+        document.getElementById("v520Movements").innerHTML="<table><thead><tr><th>Data</th><th>Produto</th><th>SKU</th><th>Movimento</th><th>Quantidade</th><th>Motivo</th></tr></thead><tbody>"+movements.slice(0,100).map(x=>"<tr><td>"+esc(x.created_at)+"</td><td>"+esc(x.product_name)+"</td><td>"+esc(x.sku)+"</td><td>"+esc(x.movement_type)+"</td><td>"+Number(x.quantity)+"</td><td>"+esc(x.reason)+"</td></tr>").join("")+(movements.length?"":"<tr><td colspan='6'>Sem movimentações.</td></tr>")+"</tbody></table>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
     }
     async function loadCustomers(){
       const root=document.getElementById("v520Customers");if(!root)return;
@@ -152,6 +168,11 @@
 
     main.addEventListener("submit",async event=>{
       const form=event.target;
+      if(form.id==="v520MovementForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/inventory/movements",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...b,quantity:Number(b.quantity)})});form.reset();msg("v520MovementMsg","Movimentação registrada e auditada.");await loadInventory();}
+        catch(e){msg("v520MovementMsg",e.message,true)}
+      }
       if(form.id==="v520SupplierForm"){
         event.preventDefault();const b=Object.fromEntries(new FormData(form).entries()),id=b.id;delete b.id;
         try{await api(id?"admin/suppliers/"+id:"admin/suppliers",{method:id?"PUT":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});resetSupplierForm();msg("v520SupplierMsg",id?"Fornecedor atualizado com sucesso.":"Fornecedor cadastrado com sucesso.");loadSuppliers();}
