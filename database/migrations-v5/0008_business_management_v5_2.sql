@@ -283,7 +283,7 @@ INSERT OR IGNORE INTO permissions(id,module,action,description) VALUES
 
 INSERT OR IGNORE INTO role_permissions(role_id,permission_id)
 SELECT r.id,p.id FROM roles r CROSS JOIN permissions p
-WHERE r.is_system=1 AND p.id LIKE 'v520-%';
+WHERE lower(r.name)='superadministrador' AND p.id LIKE 'v520-%';
 
 -- Regra comercial inicial aprovada: Vitória/ES, frete local mínimo de R$ 20,00.
 INSERT OR IGNORE INTO freight_rate_tables
