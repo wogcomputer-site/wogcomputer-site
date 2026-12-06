@@ -56,7 +56,7 @@ assert 'shipping_service_id' in {r[1] for r in db.execute('pragma table_info(ord
 assert db.execute("select count(*) from sqlite_master where type='table' and name in ('suppliers','partners','partner_applications','partner_documents','partner_credentials','partner_vehicles','carriers','freight_rate_tables','freight_quotes','delivery_assignments','dispatch_documents','financial_accounts','financial_transactions','supplier_products','purchase_orders','purchase_order_items')").fetchone()[0] == 16
 assert db.execute("select minimum_price_cents from freight_rate_tables where id='v520-vitoria-taxi'").fetchone()[0] == 2000
 assert db.execute("select count(*) from permissions where module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
-grep -q "lower(r.name)='superadministrador'" 'database/migrations-v5/0008_business_management_v5_2.sql'
+assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id join permissions p on p.id=rp.permission_id where lower(r.name)='superadministrador' and p.module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
 print('V5.2.0 business management schema + Vitória minimum freight + Superadmin permissions: OK')
 print('Melhor Envio OAuth schema + shipment metadata + label workflow: OK')
 
