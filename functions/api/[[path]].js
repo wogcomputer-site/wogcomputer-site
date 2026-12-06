@@ -1609,6 +1609,14 @@ async function route(request, env) {
       FROM purchase_orders po JOIN suppliers s ON s.id=po.supplier_id ORDER BY po.created_at DESC LIMIT 300`).all();
     return json({purchaseOrders:results});
   }
+  const purchaseDetailMatch=path.match(/^admin\/purchase-orders\/([a-f0-9-]+)$/i);
+  if(purchaseDetailMatch && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"suppliers","view"))return json({error:"Permissão insuficiente."},403);
+    const order=await env.DB.prepare("SELECT po.*,s.name AS supplier_name FROM purchase_orders po JOIN suppliers s ON s.id=po.supplier_id WHERE po.id=?").bind(purchaseDetailMatch[1]).first();
+    if(!order)return json({error:"Ordem de compra não encontrada."},404);
+    const {results=[]}=await env.DB.prepare("SELECT id,variant_id,description_snapshot,sku_snapshot,quantity_ordered,quantity_received,unit_cost_cents,total_cents FROM purchase_order_items WHERE purchase_order_id=?").bind(order.id).all();
+    return json({purchaseOrder:order,items:results});
+  }
   if(path==="admin/purchase-orders" && method==="POST"){
     if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request), supplierId=text(body?.supplierId,80), items=Array.isArray(body?.items)?body.items.slice(0,100):[];
