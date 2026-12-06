@@ -1106,6 +1106,44 @@ async function route(request, env) {
     return json({shipments:result.results||[]});
   }
 
+  // Consulta os dados logísticos e cadastrais do pedido sem alterar pedido, pagamento ou estoque.
+  if (path === "admin/shipping/order-details" && method === "GET") {
+    if (!await requirePermission(env,user,"shipments","view")) return json({error:"Permissão insuficiente."},403);
+    const orderId=text(url.searchParams.get("orderId"),80);
+    if(!orderId)return json({error:"Informe o pedido."},400);
+    const order=await env.DB.prepare(`SELECT o.id,o.order_number,o.payment_status,o.shipping_method,o.shipping_address_json,o.shipping_service_id,c.name,c.email,c.phone
+      FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=?`).bind(orderId).first();
+    if(!order)return json({error:"Pedido não encontrado."},404);
+    let address={};try{address=JSON.parse(order.shipping_address_json||"{}")}catch{return json({error:"Endereço salvo no pedido inválido."},409)}
+    const {results:items=[]}=await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.variant_id,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm
+      FROM order_items oi LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE oi.order_id=?`).bind(orderId).all();
+    if(!items.length)return json({error:"O pedido não possui itens para calcular o pacote."},409);
+    const allWeights=items.every(x=>Number.isFinite(Number(x.weight_grams))&&Number(x.weight_grams)>0);
+    const weightGrams=allWeights?items.reduce((sum,x)=>sum+Number(x.weight_grams)*Number(x.quantity),0):null;
+    const allDimensions=items.every(x=>[x.package_height_cm,x.package_width_cm,x.package_length_cm].every(v=>Number.isFinite(Number(v))&&Number(v)>0));
+    let packageDimensions=null,dimensionNote="As dimensões não puderam ser calculadas com segurança: confira o cadastro logístico dos produtos e informe a embalagem manualmente.";
+    if(allDimensions){
+      const first=items[0],sameFootprint=items.every(x=>
+        Math.abs(Number(x.package_width_cm)-Number(first.package_width_cm))<0.01 &&
+        Math.abs(Number(x.package_length_cm)-Number(first.package_length_cm))<0.01);
+      if(sameFootprint){
+        packageDimensions={widthCm:Number(first.package_width_cm),lengthCm:Number(first.package_length_cm),
+          heightCm:items.reduce((sum,x)=>sum+Number(x.package_height_cm)*Number(x.quantity),0)};
+        dimensionNote="Dimensões estimadas pela soma vertical dos itens com a mesma base. Confira a embalagem física antes de comprar a etiqueta.";
+      }else if(items.length===1){
+        packageDimensions={widthCm:Number(first.package_width_cm),lengthCm:Number(first.package_length_cm),heightCm:Number(first.package_height_cm)};
+        dimensionNote="Dimensões copiadas do cadastro do produto. Confira a embalagem física antes de comprar a etiqueta.";
+      }
+    }
+    const cepCandidates=[address.postalCode,address.postal_code,address.zipCode,address.zip_code,address.cep,address.zip,address.zipcode,address.address?.postalCode,address.destination?.postalCode,address.shipping?.postalCode];
+    const postalCode=cepCandidates.map(v=>String(v||"").replace(/\\D/g,"")).find(v=>v.length===8)||"";
+    return json({order:{id:order.id,order_number:order.order_number,payment_status:order.payment_status,shipping_method:order.shipping_method,shipping_service_id:order.shipping_service_id},
+      customer:{name:order.name,email:order.email,phone:order.phone},address:{...address,postalCode:postalCode||address.postalCode||""},
+      package:{weightKg:weightGrams===null?null:Number((weightGrams/1000).toFixed(3)),...packageDimensions},
+      items:items.map(x=>({name:x.product_name_snapshot,quantity:Number(x.quantity),weightGrams:x.weight_grams??null})),
+      notes:[!allWeights?"Peso incompleto no cadastro de um ou mais produtos.":null,!packageDimensions?dimensionNote:dimensionNote].filter(Boolean)});
+  }
+
   if (path === "admin/shipping/eligible-orders" && method === "GET") {
     if (!await requirePermission(env,user,"shipments","view")) return json({error:"Permissão insuficiente."},403);
     const orderColumns=await env.DB.prepare("PRAGMA table_info(orders)").all();
