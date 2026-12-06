@@ -90,7 +90,7 @@
       if(id==="security") return showNew("security");
       showNew(id);
     });
-    main.addEventListener("click",event=>{
+    main.addEventListener("click",async event=>{
       const legacyButton=event.target.closest("[data-v520-legacy]");
       if(legacyButton){showLegacy(legacyButton.dataset.v520Legacy);return}
       if(event.target.closest("#v520CustomerReload"))loadCustomers();
