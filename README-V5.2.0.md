@@ -38,14 +38,24 @@ A migration 0008 cria as estruturas de fornecedores, parceiros, candidaturas, do
 
 Os campos de CPF/CNPJ, credenciais e placas são representados por hashes/máscaras nesta estrutura inicial. A camada de aplicação deverá criptografar dados completos antes de persistir e usar armazenamento privado para documentos. Não armazenar documentos pessoais em JSON público ou em pastas de acesso aberto.
 
-## Pendências de implantação
-- Verificar estado real das migrations no D1; o histórico remoto foi reconciliado documentalmente em MIGRATIONS-D1-V5.2.0.md. A próxima migration empresarial é 0008; não renumerar arquivos já registrados no D1.
-- Implementar/validar rotas API de candidaturas públicas, gestão administrativa, uploads privados, CRM com deduplicação e cálculo de frete.
-- Implementar telas administrativas e página institucional do portal de parceiros.
-- Atualizar checkout para persistir endereço completo e exibir CEP na ficha detalhada.
-- Confirmar permissões para perfis existentes; a migration concede as novas permissões ao Superadministrador.
-- Configurar armazenamento privado de documentos e chaves de criptografia como Secrets.
-- Executar testes funcionais e jurídicos antes de habilitar cadastros públicos.
+## Implementações desta revisão
+- API administrativa de fornecedores, vínculo fornecedor/produto e ordens de compra com recebimento integrado ao estoque.
+- API de movimentações de estoque com validação de saldo reservado, justificativa e auditoria.
+- API administrativa inicial de parceiros com cadastro pendente, análise, aprovação, reprovação e suspensão.
+- API de contas financeiras, lançamentos a pagar/receber e baixa auditada.
+- API de transportadoras e regras locais de frete; consulta e operações de etiquetas Melhor Envio permanecem no módulo de pedidos.
+- Painel com consulta de estoque, alertas de mínimo e registro de movimentações.
+- Novas permissões V5.2.0 concedidas somente ao perfil Superadministrador.
+
+## Pendências para homologação integrada
+- Conferir novamente o histórico remoto do D1; a migration 0008 continua pendente e não deve ser aplicada antes do aceite do Preview.
+- Completar as telas de ordens de compra, gestão de parceiros, documentos e atribuição de entregas; validar os endpoints antes de expor essas funções aos operadores.
+- Implementar portal público de parceiros somente após fluxo de consentimento, proteção antiabuso, upload privado e revisão jurídica.
+- Completar CRM com ficha detalhada, contatos, notas e acompanhamento comercial.
+- Implementar cotação local integrada a origem/destino confiáveis, ajuste auditado e atribuição de entregas; não calcular distância com valor fornecido livremente pelo navegador.
+- Completar financeiro com conciliação, extrato, relatórios e integração sem duplicar transações dos gateways.
+- Configurar armazenamento privado de documentos e chaves de criptografia como Secrets antes de qualquer upload documental.
+- Executar testes funcionais de ponta a ponta com contas e pedidos de teste no ambiente Preview.
 
 ## Validação
 Executar `bash scripts/validate-v5.sh` e o checklist `HOMOLOGACAO-V5.2.0.md`. Testes locais em SQLite não substituem a homologação real do D1, Mercado Pago, Melhor Envio ou Cloudflare Pages.
