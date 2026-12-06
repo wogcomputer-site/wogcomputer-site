@@ -39,17 +39,18 @@ A migration 0008 cria as estruturas de fornecedores, parceiros, candidaturas, do
 Os campos de CPF/CNPJ, credenciais e placas são representados por hashes/máscaras nesta estrutura inicial. A camada de aplicação deverá criptografar dados completos antes de persistir e usar armazenamento privado para documentos. Não armazenar documentos pessoais em JSON público ou em pastas de acesso aberto.
 
 ## Implementações desta revisão
-- API administrativa de fornecedores, vínculo fornecedor/produto e ordens de compra com recebimento integrado ao estoque.
-- API de movimentações de estoque com validação de saldo reservado, justificativa e auditoria.
-- API administrativa inicial de parceiros com cadastro pendente, análise, aprovação, reprovação e suspensão.
-- API de contas financeiras, lançamentos a pagar/receber e baixa auditada.
+- API e interface de fornecedores, vínculo fornecedor/produto e ordens de compra; criação, envio e recebimento parcial/total atualizam o estoque e o histórico.
+- API e interface de movimentações de estoque com validação de saldo reservado, justificativa, alertas de mínimo e auditoria.
+- API e interface administrativa inicial de parceiros: cadastro pendente, consulta, aprovação, reprovação e suspensão. A aprovação exige documentos cadastrados e aprovados.
+- API e interface de contas financeiras, lançamentos a pagar/receber e baixa auditada; lançamentos baixados/cancelados não podem ser reabertos por esta rota.
 - API de transportadoras e regras locais de frete; consulta e operações de etiquetas Melhor Envio permanecem no módulo de pedidos.
 - Painel com consulta de estoque, alertas de mínimo e registro de movimentações.
 - Novas permissões V5.2.0 concedidas somente ao perfil Superadministrador.
 
 ## Pendências para homologação integrada
 - Conferir novamente o histórico remoto do D1; a migration 0008 continua pendente e não deve ser aplicada antes do aceite do Preview.
-- Completar as telas de ordens de compra, gestão de parceiros, documentos e atribuição de entregas; validar os endpoints antes de expor essas funções aos operadores.
+- Completar a gestão documental de parceiros e a atribuição de entregas; a aprovação de parceiros permanece bloqueada enquanto não houver documentos registrados e aprovados.
+- Completar a gestão de itens múltiplos e histórico detalhado de compras, produtos fornecidos e fornecedores; a interface atual cria ordem inicial de uma variante por vez.
 - Implementar portal público de parceiros somente após fluxo de consentimento, proteção antiabuso, upload privado e revisão jurídica.
 - Completar CRM com ficha detalhada, contatos, notas e acompanhamento comercial.
 - Implementar cotação local integrada a origem/destino confiáveis, ajuste auditado e atribuição de entregas; não calcular distância com valor fornecido livremente pelo navegador.
