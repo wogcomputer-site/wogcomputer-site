@@ -19,7 +19,15 @@ root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
 files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0007_business_management_v5_2.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
-for file in files: db.executescript(file.read_text(encoding='utf-8'))
+for file in files:
+    # A migration 0007 atualiza os Superadministradores já existentes no D1.
+    # Simula esse estado real antes de aplicar a nova migration no banco isolado.
+    if file.name == '0007_business_management_v5_2.sql':
+        db.execute(
+            "INSERT INTO roles(id,name,description,is_system) VALUES(?,?,?,1)",
+            ('audit-superadmin','Superadministrador','Perfil de teste da homologação',1)
+        )
+    db.executescript(file.read_text(encoding='utf-8'))
 assert db.execute('select count(*) from products').fetchone()[0] == 119
 assert db.execute('select count(*) from product_variants').fetchone()[0] == 119
 assert db.execute('select count(*) from categories where parent_id is null').fetchone()[0] == 27
