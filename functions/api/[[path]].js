@@ -338,8 +338,9 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
 }
 
 function getMelhorEnvioSandboxUrl(env){
-  const configured=String(env.MELHORENVIO_API_URL||"").trim();
-  if(!configured)return null;
+  // Endpoint fixo do Sandbox como padrão: evita exigir uma variável redundante
+  // no Preview, mantendo a validação estrita de host e caminho logo abaixo.
+  const configured=String(env.MELHORENVIO_API_URL||"https://sandbox.melhorenvio.com.br/api/v2/me/shipment/calculate").trim();
   try{
     const target=new URL(configured);
     if(target.protocol!=="https:" ||
