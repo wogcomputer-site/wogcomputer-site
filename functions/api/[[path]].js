@@ -1556,6 +1556,12 @@ async function route(request, env) {
     }catch(error){return json({error:"Não foi possível cadastrar o fornecedor. Verifique os dados e tente novamente."},400)}
   }
   const supplierMatch=path.match(/^admin\/suppliers\/([a-f0-9-]+)$/i);
+  if(supplierMatch && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
+    const supplier=await env.DB.prepare("SELECT id,supplier_type,name,legal_name,trade_name,contact_name,email,phone,postal_code,street,number,complement,district,city,state,status,notes,created_at,updated_at FROM suppliers WHERE id=?").bind(supplierMatch[1]).first();
+    if(!supplier)return json({error:"Fornecedor não encontrado."},404);
+    return json({supplier});
+  }
   if(supplierMatch && method==="PUT"){
     if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
     const id=supplierMatch[1], body=await requireBody(request), name=text(body?.name,180), supplierType=["individual","company"].includes(body?.supplierType)?body.supplierType:null;
