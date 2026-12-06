@@ -1535,6 +1535,185 @@ async function route(request, env) {
   }
 
 
+
+  // V5.2.0 — Estoque: movimentações auditadas e saldo disponível protegido.
+  if(path==="admin/inventory" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"products","view")) return json({error:"Permissão insuficiente."},403);
+    const q=text(url.searchParams.get("q"),120), like="%"+q+"%";
+    const {results=[]}=await env.DB.prepare(`SELECT v.id AS variant_id,v.sku,v.variant_name,v.stock_quantity,v.reserved_quantity,v.minimum_stock,
+      p.id AS product_id,p.name AS product_name,p.status AS product_status
+      FROM product_variants v JOIN products p ON p.id=v.product_id
+      WHERE (?='' OR p.name LIKE ? OR v.sku LIKE ?) ORDER BY p.name,v.sku LIMIT 500`).bind(q,like,like).all();
+    return json({items:results,lowStock:results.filter(x=>Number(x.stock_quantity)-Number(x.reserved_quantity)<=Number(x.minimum_stock))});
+  }
+  if(path==="admin/inventory/movements" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"products","view")) return json({error:"Permissão insuficiente."},403);
+    const variantId=text(url.searchParams.get("variantId"),80);
+    const {results=[]}=await env.DB.prepare(`SELECT m.id,m.variant_id,m.movement_type,m.quantity,m.reason,m.reference_id,m.created_at,
+      v.sku,p.name AS product_name FROM inventory_movements m JOIN product_variants v ON v.id=m.variant_id
+      JOIN products p ON p.id=v.product_id WHERE (?='' OR m.variant_id=?) ORDER BY m.created_at DESC LIMIT 300`).bind(variantId,variantId).all();
+    return json({movements:results});
+  }
+  if(path==="admin/inventory/movements" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"products","update")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), variantId=text(body?.variantId,80), type=["entrada","venda","cancelamento","devolucao","ajuste","perda"].includes(body?.movementType)?body.movementType:null;
+    const quantity=Math.floor(Number(body?.quantity)), reason=text(body?.reason,240);
+    if(!variantId||!type||!Number.isSafeInteger(quantity)||quantity<=0||!reason) return json({error:"Informe produto/variante, tipo, quantidade positiva e justificativa."},400);
+    const sign=type==="entrada"||type==="cancelamento"||type==="devolucao"?1:-1;
+    const variant=await env.DB.prepare("SELECT id,stock_quantity,reserved_quantity FROM product_variants WHERE id=?").bind(variantId).first();
+    if(!variant)return json({error:"Variante não encontrada."},404);
+    if(sign<0 && Number(variant.stock_quantity)-Number(variant.reserved_quantity)<quantity) return json({error:"Saldo disponível insuficiente para esta saída."},409);
+    const movementId=randomId();
+    const update=await env.DB.prepare("UPDATE product_variants SET stock_quantity=stock_quantity+? WHERE id=? AND stock_quantity+?>=reserved_quantity")
+      .bind(sign*quantity,variantId,sign*quantity).run();
+    if(!update.meta?.changes)return json({error:"Movimentação não permitida: o saldo ficaria abaixo da quantidade reservada."},409);
+    try{
+      await env.DB.prepare("INSERT INTO inventory_movements(variant_id,movement_type,quantity,reason,reference_id) VALUES(?,?,?,?,?)")
+        .bind(variantId,type,sign*quantity,reason,text(body.referenceId,100)||movementId).run();
+      await audit(env,user.id,"inventory.movement.create","product_variant",variantId,{movementType:type,quantity:sign*quantity,reason},request);
+    }catch(error){
+      await env.DB.prepare("UPDATE product_variants SET stock_quantity=? WHERE id=?").bind(variant.stock_quantity,variantId).run();
+      throw error;
+    }
+    return json({ok:true,movementId,stockQuantity:Number(variant.stock_quantity)+sign*quantity},201);
+  }
+
+  // V5.2.0 — Relacionamento fornecedor/produto e ordens de compra.
+  if(path==="admin/supplier-products" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
+    const supplierId=text(url.searchParams.get("supplierId"),80);
+    const {results=[]}=await env.DB.prepare(`SELECT sp.*,s.name AS supplier_name,p.name AS product_name,v.sku
+      FROM supplier_products sp JOIN suppliers s ON s.id=sp.supplier_id JOIN products p ON p.id=sp.product_id
+      LEFT JOIN product_variants v ON v.id=sp.variant_id WHERE (?='' OR sp.supplier_id=?) ORDER BY s.name,p.name LIMIT 500`).bind(supplierId,supplierId).all();
+    return json({items:results});
+  }
+  if(path==="admin/supplier-products" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), supplierId=text(body?.supplierId,80), productId=text(body?.productId,80), variantId=text(body?.variantId,80)||null;
+    const cost=Math.round(Number(body?.unitCostCents)), lead=Math.floor(Number(body?.leadTimeDays||0));
+    if(!supplierId||!productId||!Number.isSafeInteger(cost)||cost<0||!Number.isSafeInteger(lead)||lead<0) return json({error:"Informe fornecedor, produto, custo e prazo válidos."},400);
+    const supplier=await env.DB.prepare("SELECT id FROM suppliers WHERE id=? AND status='active'").bind(supplierId).first();
+    const product=await env.DB.prepare("SELECT id FROM products WHERE id=?").bind(productId).first();
+    const variant=variantId?await env.DB.prepare("SELECT id,product_id FROM product_variants WHERE id=?").bind(variantId).first():null;
+    if(!supplier||!product||(variantId&&(!variant||variant.product_id!==productId)))return json({error:"Fornecedor, produto ou variante inválidos/inativos."},400);
+    const id=randomId();
+    await env.DB.prepare("INSERT INTO supplier_products(id,supplier_id,product_id,variant_id,supplier_sku,unit_cost_cents,lead_time_days,is_preferred) VALUES(?,?,?,?,?,?,?,?)")
+      .bind(id,supplierId,productId,variantId,text(body.supplierSku,100),cost,lead,body.isPreferred?1:0).run();
+    await audit(env,user.id,"supplier.product.link","supplier_product",id,{supplierId,productId,variantId},request);
+    return json({ok:true,id},201);
+  }
+  if(path==="admin/purchase-orders" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare(`SELECT po.*,s.name AS supplier_name,
+      (SELECT COUNT(*) FROM purchase_order_items i WHERE i.purchase_order_id=po.id) AS item_count
+      FROM purchase_orders po JOIN suppliers s ON s.id=po.supplier_id ORDER BY po.created_at DESC LIMIT 300`).all();
+    return json({purchaseOrders:results});
+  }
+  if(path==="admin/purchase-orders" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), supplierId=text(body?.supplierId,80), items=Array.isArray(body?.items)?body.items.slice(0,100):[];
+    if(!supplierId||!items.length)return json({error:"Selecione o fornecedor e ao menos um item."},400);
+    const supplier=await env.DB.prepare("SELECT id FROM suppliers WHERE id=? AND status='active'").bind(supplierId).first();
+    if(!supplier)return json({error:"Fornecedor inexistente ou inativo."},400);
+    let total=0;const normalized=[];
+    for(const item of items){
+      const variantId=text(item?.variantId,80), qty=Math.floor(Number(item?.quantity)), unit=Math.round(Number(item?.unitCostCents));
+      if(!variantId||!Number.isSafeInteger(qty)||qty<=0||!Number.isSafeInteger(unit)||unit<0)return json({error:"Item de compra com quantidade ou custo inválido."},400);
+      const variant=await env.DB.prepare("SELECT v.id,v.product_id,v.sku,p.name FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.id=?").bind(variantId).first();
+      if(!variant)return json({error:"Uma das variantes selecionadas não existe."},400);
+      const line=qty*unit;if(!Number.isSafeInteger(line)||!Number.isSafeInteger(total+line))return json({error:"Valor total da compra excede o limite permitido."},400);
+      total+=line;normalized.push({variant,...{quantity:qty,unit,line}});
+    }
+    const id=randomId(), orderNumber="OC-"+new Date().toISOString().replace(/[-:TZ.]/g,"").slice(0,14)+"-"+id.slice(0,6).toUpperCase();
+    const statements=[env.DB.prepare("INSERT INTO purchase_orders(id,order_number,supplier_id,status,expected_date,subtotal_cents,notes,created_by) VALUES(?,?,?,'draft',?,?,?,?)").bind(id,orderNumber,supplierId,text(body.expectedDate,10)||null,total,text(body.notes,1000),user.id)];
+    for(const x of normalized)statements.push(env.DB.prepare("INSERT INTO purchase_order_items(id,purchase_order_id,product_id,variant_id,description_snapshot,sku_snapshot,quantity_ordered,unit_cost_cents,total_cents) VALUES(?,?,?,?,?,?,?,?,?)").bind(randomId(),id,x.variant.product_id,x.variant.id,x.variant.name,x.variant.sku,x.quantity,x.unit,x.line));
+    await env.DB.batch(statements);await audit(env,user.id,"purchase_order.create","purchase_order",id,{orderNumber,supplierId,totalCents:total,itemCount:normalized.length},request);
+    return json({ok:true,id,orderNumber,totalCents:total},201);
+  }
+  const purchaseMatch=path.match(/^admin\/purchase-orders\/([a-f0-9-]+)\/(order|receive|cancel)$/i);
+  if(purchaseMatch && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    const id=purchaseMatch[1], action=purchaseMatch[2], order=await env.DB.prepare("SELECT id,status FROM purchase_orders WHERE id=?").bind(id).first();
+    if(!order)return json({error:"Ordem de compra não encontrada."},404);
+    if(action==="order"){
+      if(order.status!=="draft")return json({error:"Somente ordens em rascunho podem ser enviadas."},409);
+      await env.DB.prepare("UPDATE purchase_orders SET status='ordered',ordered_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
+    }else if(action==="cancel"){
+      if(["received","cancelled"].includes(order.status))return json({error:"Esta ordem não pode ser cancelada."},409);
+      await env.DB.prepare("UPDATE purchase_orders SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
+    }else{
+      if(!["ordered","partially_received"].includes(order.status))return json({error:"A ordem precisa estar enviada para receber mercadoria."},409);
+      const body=await requireBody(request), receipts=Array.isArray(body?.items)?body.items:[];
+      if(!receipts.length)return json({error:"Informe as quantidades recebidas por item."},400);
+      const statements=[], receivedTotal=await env.DB.prepare("SELECT COUNT(*) AS n FROM purchase_order_items WHERE purchase_order_id=?").bind(id).first();
+      if(receipts.length>Number(receivedTotal?.n||0))return json({error:"Itens recebidos inválidos."},400);
+      for(const receipt of receipts){
+        const itemId=text(receipt?.itemId,80), qty=Math.floor(Number(receipt?.quantity));
+        if(!itemId||!Number.isSafeInteger(qty)||qty<=0)return json({error:"Quantidade recebida inválida."},400);
+        const item=await env.DB.prepare("SELECT id,variant_id,quantity_ordered,quantity_received FROM purchase_order_items WHERE id=? AND purchase_order_id=?").bind(itemId,id).first();
+        if(!item||qty>Number(item.quantity_ordered)-Number(item.quantity_received))return json({error:"Quantidade recebida excede o saldo da ordem."},409);
+        statements.push(env.DB.prepare("UPDATE purchase_order_items SET quantity_received=quantity_received+? WHERE id=?").bind(qty,itemId));
+        statements.push(env.DB.prepare("UPDATE product_variants SET stock_quantity=stock_quantity+? WHERE id=?").bind(qty,item.variant_id));
+        statements.push(env.DB.prepare("INSERT INTO inventory_movements(variant_id,movement_type,quantity,reason,reference_id) VALUES(?,'entrada',?,'Recebimento de ordem de compra',?)").bind(item.variant_id,qty,id));
+      }
+      await env.DB.batch(statements);
+      const remaining=await env.DB.prepare("SELECT SUM(quantity_ordered-quantity_received) AS pending FROM purchase_order_items WHERE purchase_order_id=?").bind(id).first();
+      const status=Number(remaining?.pending||0)===0?"received":"partially_received";
+      await env.DB.prepare("UPDATE purchase_orders SET status=?,received_at=CASE WHEN ?='received' THEN CURRENT_TIMESTAMP ELSE received_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(status,status,id).run();
+    }
+    await audit(env,user.id,"purchase_order."+action,"purchase_order",id,{},request);
+    return json({ok:true});
+  }
+
+  // V5.2.0 — Gestão de parceiros e ciclo de entregas (sem liberar cadastro público).
+  if(path==="admin/partners" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"partners","view"))return json({error:"Permissão insuficiente."},403);
+    const q=text(url.searchParams.get("q"),120), status=text(url.searchParams.get("status"),40), like="%"+q+"%";
+    const {results=[]}=await env.DB.prepare("SELECT id,partner_category,person_type,full_name,company_name,email,phone,city,state,status,registration_source,created_at FROM partners WHERE (?='' OR full_name LIKE ? OR company_name LIKE ? OR email LIKE ? OR phone LIKE ?) AND (?='' OR status=?) ORDER BY created_at DESC LIMIT 500").bind(q,like,like,like,like,status,status).all();
+    return json({partners:results});
+  }
+  if(path==="admin/partners" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"partners","manage"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), category=["transport_company","motoboy","taxi","private_driver","supplier","service_provider"].includes(body?.partnerCategory)?body.partnerCategory:null;
+    const personType=["individual","company"].includes(body?.personType)?body.personType:null, name=text(body?.fullName,180), email=text(body?.email,190).toLowerCase(), phone=text(body?.phone,40);
+    if(!category||!personType||!name||!/^\S+@\S+\.\S+$/.test(email)||!phone)return json({error:"Informe categoria, tipo, nome, e-mail e telefone válidos."},400);
+    const id=randomId();await env.DB.prepare("INSERT INTO partners(id,partner_category,person_type,full_name,company_name,email,phone,city,state,status,registration_source) VALUES(?,?,?,?,?,?,?,?,?,'pending_review','admin')").bind(id,category,personType,name,text(body.companyName,180),email,phone,text(body.city,100),text(body.state,2).toUpperCase()).run();
+    await audit(env,user.id,"partner.create","partner",id,{category,status:"pending_review"},request);
+    return json({ok:true,id},201);
+  }
+  const partnerMatch=path.match(/^admin\/partners\/([a-f0-9-]+)\/(approve|reject|suspend)$/i);
+  if(partnerMatch && method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"partners","review"))return json({error:"Permissão insuficiente."},403);
+    const id=partnerMatch[1],action=partnerMatch[2],body=await requireBody(request),partner=await env.DB.prepare("SELECT id,status FROM partners WHERE id=?").bind(id).first();
+    if(!partner)return json({error:"Parceiro não encontrado."},404);
+    if(action==="approve"){
+      const pending=await env.DB.prepare("SELECT COUNT(*) AS n FROM partner_documents WHERE partner_id=? AND status NOT IN ('approved')").bind(id).first();
+      if(Number(pending?.n||0)>0)return json({error:"Existem documentos pendentes ou reprovados. Revise-os antes de aprovar."},409);
+      await env.DB.prepare("UPDATE partners SET status='approved',approved_at=CURRENT_TIMESTAMP,approved_by=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,id).run();
+    }else if(action==="reject"){
+      const reason=text(body?.reason,500);if(!reason)return json({error:"Informe o motivo da reprovação."},400);
+      await env.DB.prepare("UPDATE partners SET status='rejected',rejected_at=CURRENT_TIMESTAMP,rejected_by=?,rejection_reason=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,reason,id).run();
+    }else{
+      await env.DB.prepare("UPDATE partners SET status='suspended',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id,id).run();
+    }
+    await audit(env,user.id,"partner."+action,"partner",id,{previousStatus:partner.status},request);
+    return json({ok:true});
+  }
+
+  // V5.2.0 — Contas financeiras e painel de caixa gerencial.
+  if(path==="admin/finance/accounts" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"finance","view"))return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare("SELECT id,name,account_type,opening_balance_cents,active FROM financial_accounts ORDER BY name").all();
+    return json({accounts:results});
+  }
+  if(path==="admin/finance/accounts" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"finance","manage"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),name=text(body?.name,120),type=["cash","bank","payment_gateway","wallet","other"].includes(body?.accountType)?body.accountType:null,balance=Math.round(Number(body?.openingBalanceCents||0));
+    if(!name||!type||!Number.isSafeInteger(balance))return json({error:"Informe nome, tipo e saldo inicial válido."},400);
+    const id=randomId();await env.DB.prepare("INSERT INTO financial_accounts(id,name,account_type,opening_balance_cents) VALUES(?,?,?,?)").bind(id,name,type,balance).run();
+    await audit(env,user.id,"finance.account.create","financial_account",id,{name,type},request);return json({ok:true,id},201);
+  }
+
   // V5.2.0 — Fornecedores: operações reais protegidas por permissão e auditoria.
   if(path==="admin/suppliers" && method==="GET"){
     if(!await requireBusinessPermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
