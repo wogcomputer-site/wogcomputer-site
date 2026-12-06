@@ -1695,8 +1695,8 @@ async function route(request, env) {
     const id=partnerMatch[1],action=partnerMatch[2],body=await requireBody(request),partner=await env.DB.prepare("SELECT id,status FROM partners WHERE id=?").bind(id).first();
     if(!partner)return json({error:"Parceiro não encontrado."},404);
     if(action==="approve"){
-      const pending=await env.DB.prepare("SELECT COUNT(*) AS n FROM partner_documents WHERE partner_id=? AND status NOT IN ('approved')").bind(id).first();
-      if(Number(pending?.n||0)>0)return json({error:"Existem documentos pendentes ou reprovados. Revise-os antes de aprovar."},409);
+      const documents=await env.DB.prepare("SELECT COUNT(*) AS total,SUM(CASE WHEN status='approved' THEN 1 ELSE 0 END) AS approved FROM partner_documents WHERE partner_id=?").bind(id).first();
+      if(Number(documents?.total||0)===0||Number(documents?.approved||0)!==Number(documents?.total||0))return json({error:"A aprovação exige documentos cadastrados e todos aprovados pela análise administrativa."},409);
       await env.DB.prepare("UPDATE partners SET status='approved',approved_at=CURRENT_TIMESTAMP,approved_by=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,id).run();
     }else if(action==="reject"){
       const reason=text(body?.reason,500);if(!reason)return json({error:"Informe o motivo da reprovação."},400);
@@ -1793,12 +1793,17 @@ async function route(request, env) {
   const financeMatch=path.match(/^admin\/finance\/transactions\/([a-f0-9-]+)$/i);
   if(financeMatch && method==="PATCH"){
     if(!await requireBusinessPermission(env,user,"finance","manage")) return json({error:"Permissão insuficiente."},403);
-    const body=await requireBody(request), status=["paid","cancelled","pending"].includes(body?.status)?body.status:null;
-    if(!status)return json({error:"Status financeiro inválido."},400);
-    const result=await env.DB.prepare("UPDATE financial_transactions SET status=?,paid_at=CASE WHEN ?='paid' THEN COALESCE(paid_at,CURRENT_TIMESTAMP) WHEN ?='pending' THEN NULL ELSE paid_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-      .bind(status,status,status,financeMatch[1]).run();
-    if(!result.meta?.changes)return json({error:"Lançamento não encontrado."},404);
-    await audit(env,user.id,"finance.transaction.status","financial_transaction",financeMatch[1],{status},request);
+    const body=await requireBody(request), status=["paid","cancelled"].includes(body?.status)?body.status:null;
+    if(!status)return json({error:"Status financeiro inválido. Utilize baixa ou cancelamento."},400);
+    const reason=text(body?.reason,500);
+    if(status==="cancelled"&&!reason)return json({error:"Informe o motivo do cancelamento."},400);
+    const current=await env.DB.prepare("SELECT id,status FROM financial_transactions WHERE id=?").bind(financeMatch[1]).first();
+    if(!current)return json({error:"Lançamento não encontrado."},404);
+    if(!["pending","overdue"].includes(current.status))return json({error:"Lançamentos baixados ou cancelados não podem ser reabertos ou alterados."},409);
+    const result=await env.DB.prepare("UPDATE financial_transactions SET status=?,paid_at=CASE WHEN ?='paid' THEN CURRENT_TIMESTAMP ELSE NULL END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('pending','overdue')")
+      .bind(status,status,financeMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"O lançamento foi alterado por outra operação. Atualize a tela."},409);
+    await audit(env,user.id,"finance.transaction.status","financial_transaction",financeMatch[1],{status,reason},request);
     return json({ok:true});
   }
 
