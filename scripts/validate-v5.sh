@@ -24,9 +24,12 @@ for file in files:
     # A migration 0008 atualiza os Superadministradores já existentes no D1.
     # Simula esse estado real antes de aplicar a nova migration no banco isolado.
     if file.name == '0008_business_management_v5_2.sql':
-        db.execute(
+        db.executemany(
             "INSERT INTO roles(id,name,description,is_system) VALUES(?,?,?,1)",
-            ('audit-superadmin','Superadministrador','Perfil de teste da homologação')
+            [
+                ('audit-superadmin','Superadministrador','Perfil de teste da homologação'),
+                ('audit-system-role','Operador Sistema','Perfil de sistema sem privilégios globais')
+            ]
         )
     db.executescript(file.read_text(encoding='utf-8'))
 assert db.execute('select count(*) from products').fetchone()[0] == 119
@@ -57,6 +60,9 @@ assert db.execute("select count(*) from sqlite_master where type='table' and nam
 assert db.execute("select minimum_price_cents from freight_rate_tables where id='v520-vitoria-taxi'").fetchone()[0] == 2000
 assert db.execute("select count(*) from permissions where module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
 assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id join permissions p on p.id=rp.permission_id where lower(r.name)='superadministrador' and p.module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
+assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id join permissions p on p.id=rp.permission_id where r.id='audit-system-role' and p.id like 'v520-%'").fetchone()[0] == 0
+purchase_item_sql=db.execute("select sql from sqlite_master where type='table' and name='purchase_order_items'").fetchone()[0]
+assert 'CHECK(quantity_received <= quantity_ordered)' in purchase_item_sql
 print('V5.2.0 business management schema + Vitória minimum freight + Superadmin permissions: OK')
 print('Melhor Envio OAuth schema + shipment metadata + label workflow: OK')
 
