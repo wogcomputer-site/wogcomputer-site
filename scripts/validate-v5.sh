@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 node --check 'functions/api/[[path]].js'
+node --check 'admin/modules-v520.js'
 python3 - <<'PYCODE'
 import re, subprocess
 from pathlib import Path
