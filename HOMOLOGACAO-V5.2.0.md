@@ -6,11 +6,12 @@
 - [ ] Confirmar binding D1 `wogcomputer-v5-homologacao` e ID `363c0948-8132-4b75-922c-ae8cd9980610`.
 - [ ] Confirmar que Production e `main` não receberam alterações.
 - [ ] Conferir histórico remoto de migrations antes de aplicar qualquer arquivo.
-- [ ] Conferir MIGRATIONS-D1-V5.2.0.md; aplicar somente a migration 0008 após confirmar o Preview e a branch.
+- [ ] Conferir MIGRATIONS-D1-V5.2.0.md; aplicar somente a migration 0008 após confirmar o Preview, a branch e o resultado de CI.
 - [ ] Confirmar Secrets apenas no Preview.
 
 ## 1. Interface e permissões
 - [ ] Todos os módulos, grupos, ações, estados e mensagens em Português Brasil.
+- [ ] Novas permissões V5.2.0 atribuídas somente ao Superadministrador.
 - [ ] Chaves internas de permissões preservadas.
 - [ ] Superadministrador mantém acesso integral.
 - [ ] Perfis existentes não perdem permissões.
@@ -45,7 +46,14 @@
 - [ ] Aprovação/reprovação exige usuário responsável e motivo.
 - [ ] Revisão jurídica dos termos e contratos concluída.
 
-## 5. Frete e entregas
+## 5. Estoque e compras
+- [ ] Movimentação de entrada, saída, devolução, perda e ajuste registra motivo e auditoria.
+- [ ] Saídas nunca reduzem estoque abaixo do saldo reservado.
+- [ ] Ordem de compra somente pode ser enviada após criada.
+- [ ] Recebimento parcial/total atualiza estoque e histórico sem exceder quantidade pedida.
+- [ ] Fornecedor inativo não pode receber nova ordem.
+
+## 6. Frete e entregas
 - [ ] Cotação automática usa origem/destino, modalidade, peso, dimensões e regra vigente.
 - [ ] Vitória/ES aplica mínimo de R$ 20,00.
 - [ ] Vila Velha, Cariacica e Serra têm tabelas próprias aprovadas antes de ativação.
@@ -54,20 +62,20 @@
 - [ ] Prestador selecionado está aprovado, ativo, dentro da região e com veículo válido.
 - [ ] Ordem de entrega, coleta, rastreio e comprovante registrados.
 
-## 6. Documentos de transporte
+## 7. Documentos de transporte
 - [ ] Distinguir NF-e, CT-e, MDF-e, ordem interna, recibo e comprovante.
 - [ ] Exigir documento fiscal quando a operação exigir.
 - [ ] Documento interno não substitui documento fiscal obrigatório.
 - [ ] Identificador, emitente, data, pedido e arquivo registrados.
 
-## 7. Financeiro
+## 8. Financeiro
 - [ ] Contas a pagar/receber não duplicam pagamentos do gateway.
 - [ ] Conciliação por transação externa.
 - [ ] Estornos e cancelamentos preservam trilha de auditoria.
 - [ ] Margem considera custo do produto, taxas, frete e despesas registradas.
 - [ ] Relatórios conferidos com pedidos e extratos de teste.
 
-## 8. Regressão V5.1.0
+## 9. Regressão V5.1.0
 - [ ] Login, sessões, perfis e bloqueio de usuários.
 - [ ] Catálogo, categorias, produtos, estoque e carrinho.
 - [ ] Reserva técnica somente no checkout; baixa somente após pagamento.
