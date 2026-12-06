@@ -13,7 +13,7 @@
 3. Não reaplicar migrations/seeds já registradas.
 4. Não inserir segredos, tokens, documentos pessoais ou credenciais no Git.
 5. Aplicar migrations somente após comparar `wrangler d1 migrations list` com os arquivos e resolver divergências anteriores.
-6. A migration `0007_business_management_v5_2.sql` é incremental e deve ser aplicada exclusivamente ao D1 de homologação.
+6. A migration `0008_business_management_v5_2.sql` é incremental e deve ser aplicada exclusivamente ao D1 de homologação.
 7. Todo cadastro público de parceiro deve iniciar como pendente; nenhum prestador pode operar sem aprovação documental.
 8. Arquivos pessoais/documentos devem permanecer em armazenamento privado, com autorização e URLs temporárias. Não usar pastas públicas.
 9. Valores de frete devem ser calculados no servidor e ajustes administrativos devem registrar usuário, valor anterior, novo valor e justificativa.
@@ -34,12 +34,12 @@
 - Permissões granulares e auditoria.
 
 ## Banco de dados
-A migration 0007 cria as estruturas de fornecedores, parceiros, candidaturas, documentos, credenciais, veículos, transportadoras, tabelas/cotações de frete, entregas, documentos de despacho e financeiro. A regra inicial de Vitória/ES grava valor mínimo de 2000 centavos (R$ 20,00) para táxi, motoboy e motorista particular.
+A migration 0008 cria as estruturas de fornecedores, parceiros, candidaturas, documentos, credenciais, veículos, transportadoras, tabelas/cotações de frete, entregas, documentos de despacho e financeiro. A regra inicial de Vitória/ES grava valor mínimo de 2000 centavos (R$ 20,00) para táxi, motoboy e motorista particular.
 
 Os campos de CPF/CNPJ, credenciais e placas são representados por hashes/máscaras nesta estrutura inicial. A camada de aplicação deverá criptografar dados completos antes de persistir e usar armazenamento privado para documentos. Não armazenar documentos pessoais em JSON público ou em pastas de acesso aberto.
 
 ## Pendências de implantação
-- Verificar estado real das migrations no D1; o histórico V5.1.0 registrou divergência entre arquivos 0005 e o estado remoto. Não aplicar 0007 até reconciliar isso.
+- Verificar estado real das migrations no D1; o histórico remoto foi reconciliado documentalmente em MIGRATIONS-D1-V5.2.0.md. A próxima migration empresarial é 0008; não renumerar arquivos já registrados no D1.
 - Implementar/validar rotas API de candidaturas públicas, gestão administrativa, uploads privados, CRM com deduplicação e cálculo de frete.
 - Implementar telas administrativas e página institucional do portal de parceiros.
 - Atualizar checkout para persistir endereço completo e exibir CEP na ficha detalhada.
