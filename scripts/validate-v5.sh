@@ -25,7 +25,7 @@ for file in files:
     if file.name == '0007_business_management_v5_2.sql':
         db.execute(
             "INSERT INTO roles(id,name,description,is_system) VALUES(?,?,?,1)",
-            ('audit-superadmin','Superadministrador','Perfil de teste da homologação',1)
+            ('audit-superadmin','Superadministrador','Perfil de teste da homologação')
         )
     db.executescript(file.read_text(encoding='utf-8'))
 assert db.execute('select count(*) from products').fetchone()[0] == 119
