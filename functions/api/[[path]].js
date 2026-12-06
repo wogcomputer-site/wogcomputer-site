@@ -1559,7 +1559,7 @@ async function route(request, env) {
     const body=await requireBody(request), variantId=text(body?.variantId,80), type=["entrada","venda","cancelamento","devolucao","ajuste","perda"].includes(body?.movementType)?body.movementType:null;
     const quantity=Math.floor(Number(body?.quantity)), reason=text(body?.reason,240);
     if(!variantId||!type||!Number.isSafeInteger(quantity)||quantity<=0||!reason) return json({error:"Informe produto/variante, tipo, quantidade positiva e justificativa."},400);
-    const sign=type==="entrada"||type==="cancelamento"||type==="devolucao"?1:-1;
+    const sign=type==="entrada"||type==="cancelamento"||type==="devolucao"?1:type==="ajuste"?(body.direction==="increase"?1:-1):-1;
     const variant=await env.DB.prepare("SELECT id,stock_quantity,reserved_quantity FROM product_variants WHERE id=?").bind(variantId).first();
     if(!variant)return json({error:"Variante não encontrada."},404);
     if(sign<0 && Number(variant.stock_quantity)-Number(variant.reserved_quantity)<quantity) return json({error:"Saldo disponível insuficiente para esta saída."},409);
@@ -1694,7 +1694,7 @@ async function route(request, env) {
       const reason=text(body?.reason,500);if(!reason)return json({error:"Informe o motivo da reprovação."},400);
       await env.DB.prepare("UPDATE partners SET status='rejected',rejected_at=CURRENT_TIMESTAMP,rejected_by=?,rejection_reason=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,reason,id).run();
     }else{
-      await env.DB.prepare("UPDATE partners SET status='suspended',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id,id).run();
+      await env.DB.prepare("UPDATE partners SET status='suspended',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
     }
     await audit(env,user.id,"partner."+action,"partner",id,{previousStatus:partner.status},request);
     return json({ok:true});
