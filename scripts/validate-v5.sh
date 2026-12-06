@@ -124,3 +124,19 @@ grep -q 'Mais de um serviço tem o mesmo preço pago' 'functions/api/[[path]].js
 grep -q 'migration 0005_melhor_envio_oauth_shipments.sql' 'functions/api/[[path]].js'
 grep -q 'recoverShippingService' 'admin/index.html'
 echo 'Legacy approved-order service recovery + D1 migration diagnostics: references OK'
+
+# Garantir que migrations novas não reutilizem prefixos numéricos.
+python3 - <<'PYCODE'
+from pathlib import Path
+import collections, re
+files=sorted(Path('database/migrations-v5').glob('*.sql'))
+prefixes=[m.group(1) for p in files if (m:=re.match(r'^(\d{4})_',p.name))]
+duplicates=sorted(k for k,v in collections.Counter(prefixes).items() if v>1)
+if duplicates:
+    raise SystemExit(f'Prefixos duplicados na pasta ativa de migrations: {duplicates}')
+if not Path('database/migrations-v5/0008_business_management_v5_2.sql').exists():
+    raise SystemExit('Migration empresarial V5.2.0 0008 ausente.')
+if Path('database/migrations-v5/0007_business_management_v5_2.sql').exists():
+    raise SystemExit('Migration empresarial antiga 0007 não pode permanecer.')
+print('Migration numbering + unique prefixes: OK')
+PYCODE
