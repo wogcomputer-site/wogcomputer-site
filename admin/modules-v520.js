@@ -114,6 +114,8 @@
       if(event.target.closest("#v520SupplierCancel"))resetSupplierForm();
       const partnerAction=event.target.closest("[data-partner-action]");
       if(partnerAction){const action=partnerAction.dataset.partnerAction,reason=action==="reject"?prompt("Informe o motivo da reprovação:"):"";if(action!=="reject"||reason){try{await api("admin/partners/"+partnerAction.dataset.id+"/"+action,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason})});loadPartners();}catch(e){msg("v520PartnerMsg",e.message,true)}}}
+      const purchaseAction=event.target.closest("[data-purchase-action]");
+      if(purchaseAction){purchaseAction.disabled=true;try{if(purchaseAction.dataset.purchaseAction==="order"){await api("admin/purchase-orders/"+purchaseAction.dataset.id+"/order",{method:"POST"});}else{const detail=await api("admin/purchase-orders/"+purchaseAction.dataset.id),items=(detail.items||[]).map(x=>({itemId:x.id,quantity:Number(x.quantity_ordered)-Number(x.quantity_received)})).filter(x=>x.quantity>0);if(!items.length)throw new Error("Não há saldo pendente para receber.");await api("admin/purchase-orders/"+purchaseAction.dataset.id+"/receive",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({items})});}await loadPurchases();await loadInventory();}catch(e){msg("v520PurchaseMsg",e.message,true);purchaseAction.disabled=false}}
       const paid=event.target.closest("[data-finance-paid]");
       if(paid){try{await api("admin/finance/transactions/"+paid.dataset.financePaid,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({status:"paid"})});loadFinance()}catch(e){msg("v520FinanceMsg",e.message,true)}}
 
@@ -222,7 +224,7 @@
     }
     async function loadPurchases(){
       const root=document.getElementById("v520PurchaseOrders");if(!root)return;
-      try{const data=await api("admin/purchase-orders"),rows=data.purchaseOrders||[];root.innerHTML="<h3>Ordens de compra</h3><table><thead><tr><th>Ordem</th><th>Fornecedor</th><th>Itens</th><th>Total</th><th>Status</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.order_number)+"</td><td>"+esc(r.supplier_name)+"</td><td>"+Number(r.item_count)+"</td><td>"+money(r.subtotal_cents)+"</td><td>"+esc(r.status)+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='5'>Nenhuma ordem de compra.</td></tr>")+"</tbody></table>";}
+      try{const data=await api("admin/purchase-orders"),rows=data.purchaseOrders||[];root.innerHTML="<h3>Ordens de compra</h3><table><thead><tr><th>Ordem</th><th>Fornecedor</th><th>Itens</th><th>Total</th><th>Status</th><th>Ação</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.order_number)+"</td><td>"+esc(r.supplier_name)+"</td><td>"+Number(r.item_count)+"</td><td>"+money(r.subtotal_cents)+"</td><td>"+esc(r.status)+"</td><td>"+(r.status==="draft"?"<button type='button' data-purchase-action='order' data-id='"+esc(r.id)+"'>Enviar pedido</button>":r.status==="ordered"||r.status==="partially_received"?"<button type='button' data-purchase-action='receive' data-id='"+esc(r.id)+"'>Receber saldo</button>":"—")+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='6'>Nenhuma ordem de compra.</td></tr>")+"</tbody></table>";}
       catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
     }
     async function loadSuppliers(){
