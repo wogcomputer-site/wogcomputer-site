@@ -338,7 +338,8 @@ CREATE TABLE IF NOT EXISTS purchase_order_items (
   quantity_ordered INTEGER NOT NULL CHECK(quantity_ordered > 0),
   quantity_received INTEGER NOT NULL DEFAULT 0 CHECK(quantity_received >= 0),
   unit_cost_cents INTEGER NOT NULL CHECK(unit_cost_cents >= 0),
-  total_cents INTEGER NOT NULL CHECK(total_cents >= 0)
+  total_cents INTEGER NOT NULL CHECK(total_cents >= 0),
+  CHECK(quantity_received <= quantity_ordered)
 );
 CREATE INDEX IF NOT EXISTS idx_purchase_order_items_order ON purchase_order_items(purchase_order_id);
 
