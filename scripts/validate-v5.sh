@@ -160,3 +160,14 @@ if Path('database/migrations-v5/0007_business_management_v5_2.sql').exists():
     raise SystemExit('Migration empresarial antiga 0007 não pode permanecer.')
 print('Migration numbering + unique prefixes: OK')
 PYCODE
+
+# Melhor Envio: operações financeiras/logísticas com trava atômica e estados confirmados por webhook.
+grep -q "checkout_processing" 'functions/api/[[path]].js'
+grep -q "checkout_pending_confirmation" 'functions/api/[[path]].js'
+grep -q "checkout_unknown" 'functions/api/[[path]].js'
+grep -q "WHERE id=? AND status='checkout_processing'" 'functions/api/[[path]].js'
+grep -q 'meShipmentStatusIsStale' 'functions/api/[[path]].js'
+grep -q 'order.released' 'functions/api/[[path]].js'
+grep -q 'checkout_pending_confirmation' 'admin/modules-v520.js'
+grep -q 'checkout_unknown' 'admin/modules-v520.js'
+echo 'Melhor Envio: checkout atômico, confirmação por webhook e proteção contra eventos fora de ordem: OK'

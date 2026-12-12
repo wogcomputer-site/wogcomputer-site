@@ -421,9 +421,40 @@ async function meApi(env,path,options={}) {
     "User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)",...(options.headers||{})
   }});
   const data=await response.json().catch(()=>null);
-  if(response.status===401) throw new Error("Autorização Melhor Envio expirada ou revogada. Reconecte o aplicativo.");
-  if(!response.ok) { console.error("[WOG] Melhor Envio API:",path,response.status,data?.message||data); throw new Error(`Melhor Envio retornou HTTP ${response.status}. Confira os dados do envio e as permissões concedidas.`); }
+  if(response.status===401) {
+    const error=new Error("Autorização Melhor Envio expirada ou revogada. Reconecte o aplicativo.");
+    error.providerHttpStatus=401;
+    throw error;
+  }
+  if(!response.ok) {
+    console.error("[WOG] Melhor Envio API:",path,response.status,data?.message||data);
+    const error=new Error(`Melhor Envio retornou HTTP ${response.status}. Confira os dados do envio e as permissões concedidas.`);
+    error.providerHttpStatus=response.status;
+    throw error;
+  }
   return data;
+}
+
+function meLocalShipmentStatus(providerStatus){
+  const status=String(providerStatus||"").toLowerCase();
+  return ({
+    created:"creating",pending:"in_cart",released:"purchased",generated:"generated",
+    received:"received",posted:"posted",delivered:"delivered",cancelled:"cancelled",
+    undelivered:"undelivered",paused:"paused",suspended:"suspended"
+  })[status]||null;
+}
+function meShipmentRank(status){
+  return ({
+    creating:0,creation_error:0,in_cart:1,checkout_error:1,checkout_processing:2,
+    checkout_pending_confirmation:2,checkout_unknown:2,purchased:3,generating:4,
+    generated:5,printed:5,received:6,posted:7,undelivered:7,paused:7,suspended:7,
+    delivered:8,cancelled:-1
+  })[String(status||"").toLowerCase()]??-1;
+}
+function meShipmentStatusIsStale(currentStatus,nextStatus){
+  if(nextStatus==="cancelled") return currentStatus==="delivered";
+  const currentRank=meShipmentRank(currentStatus),nextRank=meShipmentRank(nextStatus);
+  return currentRank>=0&&nextRank>=0&&nextRank<currentRank;
 }
 
 async function route(request, env) {
@@ -466,19 +497,28 @@ async function route(request, env) {
     let event; try{event=JSON.parse(raw)}catch{return json({error:"Payload do webhook inválido."},400)}
     const providerId=text(event?.data?.id,120), eventName=text(event?.event,80), providerStatus=text(event?.data?.status||eventName.split(".").pop(),60).toLowerCase();
     if(!providerId||!eventName.startsWith("order.")) return json({error:"Evento de etiqueta inválido."},400);
-    const shipment=await env.DB.prepare("SELECT id,order_id,provider_order_status,tracking_code FROM shipments WHERE provider_order_id=? LIMIT 1").bind(providerId).first();
+    const shipment=await env.DB.prepare("SELECT id,order_id,provider_order_status,tracking_code,status FROM shipments WHERE provider_order_id=? LIMIT 1").bind(providerId).first();
     if(!shipment) return json({ok:true,ignored:true,message:"Etiqueta ainda não vinculada à base local."});
-    const map={created:"created",pending:"in_cart",released:"purchased",generated:"generated",received:"received",posted:"posted",delivered:"delivered",cancelled:"cancelled",undelivered:"undelivered",paused:"paused",suspended:"suspended"};
-    const localStatus=map[providerStatus]||providerStatus;
+    const localStatus=meLocalShipmentStatus(providerStatus);
+    if(!localStatus) return json({error:"Status do Melhor Envio não reconhecido."},422);
+    const eventId=await sha256(raw);
+    await env.DB.prepare("INSERT OR IGNORE INTO tracking_events(id,shipment_id,status,description,occurred_at) VALUES(?,?,?,?,?)")
+      .bind(eventId,shipment.id,localStatus,eventName,event?.data?.[providerStatus+"_at"]||event?.data?.created_at||new Date().toISOString()).run();
+    // Webhooks podem chegar fora de ordem. Nunca regredir uma etiqueta já avançada.
+    if(meShipmentStatusIsStale(shipment.status,localStatus))
+      return json({ok:true,ignored:true,reason:"stale_event",currentStatus:shipment.status});
     const tracking=String(event?.data?.tracking||"");
     const trackingUrl=String(event?.data?.tracking_url||"");
     await env.DB.prepare(`UPDATE shipments SET provider_order_status=?,status=?,tracking_code=COALESCE(NULLIF(?,''),tracking_code),tracking_url=COALESCE(NULLIF(?,''),tracking_url),
+      label_purchased_at=CASE WHEN ?='released' THEN COALESCE(label_purchased_at,?) ELSE label_purchased_at END,
+      label_generated_at=CASE WHEN ?='generated' THEN COALESCE(label_generated_at,?) ELSE label_generated_at END,
       shipped_at=CASE WHEN ?='posted' THEN COALESCE(shipped_at,?) ELSE shipped_at END,
       delivered_at=CASE WHEN ?='delivered' THEN COALESCE(delivered_at,?) ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
-      .bind(providerStatus,localStatus,tracking,trackingUrl,providerStatus,event?.data?.posted_at||new Date().toISOString(),providerStatus,event?.data?.delivered_at||new Date().toISOString(),shipment.id).run();
-    const eventId=await sha256(raw);
-    await env.DB.prepare("INSERT OR IGNORE INTO tracking_events(id,shipment_id,status,description,occurred_at) VALUES(?,?,?,?,?)")
-      .bind(eventId,shipment.id,localStatus,eventName,event?.data?.created_at||new Date().toISOString()).run();
+      .bind(providerStatus,localStatus,tracking,trackingUrl,
+        providerStatus,event?.data?.paid_at||new Date().toISOString(),
+        providerStatus,event?.data?.generated_at||new Date().toISOString(),
+        providerStatus,event?.data?.posted_at||new Date().toISOString(),
+        providerStatus,event?.data?.delivered_at||new Date().toISOString(),shipment.id).run();
     await env.DB.prepare("UPDATE orders SET shipping_status=?,status=CASE WHEN ?='delivered' THEN 'delivered' WHEN ?='posted' AND payment_status='paid' THEN 'shipped' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
       .bind(localStatus,providerStatus,providerStatus,shipment.order_id).run();
     return json({ok:true});
@@ -1311,14 +1351,26 @@ async function route(request, env) {
     try {
       let result;
       if(action==='checkout') {
-        if(!['in_cart','checkout_error'].includes(shipment.status)) return json({error:'A etiqueta não está aguardando compra.'},409);
+        const claim=await env.DB.prepare("UPDATE shipments SET status='checkout_processing',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('in_cart','checkout_error')").bind(shipmentId).run();
+        if(!claim.meta?.changes) return json({error:'A compra já foi iniciada ou o estado do envio mudou. Atualize a lista antes de continuar.'},409);
         result=await meApi(env,'shipment/checkout',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id]})});
-        const state=String(result?.purchase?.orders?.[0]?.status||result?.orders?.[0]?.status||result?.status||'purchased');
-        await env.DB.prepare("UPDATE shipments SET status='purchased',provider_order_status=?,label_purchased_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(state,shipmentId).run();
+        const responseOrders=[
+          ...(Array.isArray(result?.purchase?.orders)?result.purchase.orders:[]),
+          ...(Array.isArray(result?.orders)?result.orders:[]),
+          ...(Array.isArray(result?.data?.orders)?result.data.orders:[])
+        ];
+        const matched=responseOrders.find(item=>String(item?.id||item?.order_id||'')===shipment.provider_order_id)||null;
+        const providerState=String(matched?.status||'').toLowerCase();
+        const confirmed=['released','paid','purchased'].includes(providerState);
+        const nextStatus=confirmed?'purchased':'checkout_pending_confirmation';
+        await env.DB.prepare("UPDATE shipments SET status=?,provider_order_status=COALESCE(NULLIF(? ,''),provider_order_status),label_purchased_at=CASE WHEN ?=1 THEN COALESCE(label_purchased_at,CURRENT_TIMESTAMP) ELSE label_purchased_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='checkout_processing'")
+          .bind(nextStatus,providerState,confirmed?1:0,shipmentId).run();
+        const current=await env.DB.prepare("SELECT status FROM shipments WHERE id=?").bind(shipmentId).first();
+        return json({ok:true,result,status:current?.status||nextStatus,message:current?.status==='purchased'?'Compra da etiqueta confirmada.': 'Solicitação aceita. Aguardando confirmação do pagamento pelo Melhor Envio; a geração será liberada automaticamente após o evento order.released.'});
       } else if(action==='generate') {
-        if(shipment.status!=='purchased') return json({error:shipment.status==='generating'||shipment.status==='generated'?'A geração já foi solicitada. Aguarde a atualização do Melhor Envio antes de tentar novamente.':'Compre a etiqueta antes de solicitar a geração.'},409);
+        const claim=await env.DB.prepare("UPDATE shipments SET status='generating',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='purchased'").bind(shipmentId).run();
+        if(!claim.meta?.changes) return json({error:shipment.status==='generating'||shipment.status==='generated'?'A geração já foi solicitada. Aguarde o evento de confirmação do Melhor Envio.':'Compre a etiqueta antes de solicitar a geração.'},409);
         result=await meApi(env,'shipment/generate',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id]})});
-        await env.DB.prepare("UPDATE shipments SET status='generating',provider_order_status='generating',label_generated_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(shipmentId).run();
       } else if(action==='print') {
         if(!['generating','generated','printed','posted','delivered'].includes(shipment.status)) return json({error:'A etiqueta precisa estar gerada antes da impressão. Aguarde o processamento e tente novamente.'},409);
         result=await meApi(env,'shipment/print',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id],mode:'private'})});
@@ -1330,22 +1382,35 @@ async function route(request, env) {
         const detail=result?.[shipment.provider_order_id]||result?.data?.[shipment.provider_order_id]||result?.orders?.[0]||result?.[0]||result||{};
         const tracking=String(detail?.tracking||detail?.tracking_code||detail?.codigo_rastreio||'');
         const providerStatus=String(detail?.status||detail?.shipment_status||'');
-        const normalized=providerStatus.toLowerCase();
-        const status=normalized.includes('delivered')||normalized.includes('entregue')?'delivered':normalized.includes('posted')||normalized.includes('postado')||normalized.includes('shipped')?'posted':normalized.includes('released')?'released':normalized.includes('undelivered')?'undelivered':normalized.includes('suspended')?'suspended':normalized.includes('pending')?'pending':shipment.status;
+        const nextStatus=meLocalShipmentStatus(providerStatus)||shipment.status;
+        const status=meShipmentStatusIsStale(shipment.status,nextStatus)?shipment.status:nextStatus;
         const trackingUrl=String(detail?.tracking_url||detail?.url||'');
-        await env.DB.prepare("UPDATE shipments SET tracking_code=COALESCE(NULLIF(? ,''),tracking_code),tracking_url=COALESCE(NULLIF(? ,''),tracking_url),provider_order_status=?,status=?,shipped_at=CASE WHEN ?='posted' AND shipped_at IS NULL THEN CURRENT_TIMESTAMP ELSE shipped_at END,delivered_at=CASE WHEN ?='delivered' AND delivered_at IS NULL THEN CURRENT_TIMESTAMP ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-          .bind(tracking,trackingUrl,providerStatus,status,status,status,shipmentId).run();
-        await env.DB.prepare("UPDATE orders SET shipping_status=?,status=CASE WHEN ?='delivered' THEN 'delivered' WHEN ?='posted' AND payment_status='paid' THEN 'shipped' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-          .bind(status,status,status,shipment.order_id).run();
-        if((tracking&&tracking!==shipment.tracking_code)||(providerStatus&&providerStatus!==shipment.provider_order_status)) await env.DB.prepare("INSERT INTO tracking_events(id,shipment_id,status,description,occurred_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP)")
-          .bind(randomId(),shipmentId,status,text(providerStatus||'Atualização de rastreamento',240)).run();
+        await env.DB.prepare("UPDATE shipments SET tracking_code=COALESCE(NULLIF(? ,''),tracking_code),tracking_url=COALESCE(NULLIF(? ,''),tracking_url),provider_order_status=CASE WHEN ?=? THEN ? ELSE provider_order_status END,status=?,shipped_at=CASE WHEN ?='posted' AND shipped_at IS NULL THEN CURRENT_TIMESTAMP ELSE shipped_at END,delivered_at=CASE WHEN ?='delivered' AND delivered_at IS NULL THEN CURRENT_TIMESTAMP ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(tracking,trackingUrl,status,nextStatus,providerStatus,status,status,status,shipmentId).run();
+        if(status!==shipment.status||(tracking&&tracking!==shipment.tracking_code)||(providerStatus&&providerStatus!==shipment.provider_order_status)){
+          await env.DB.prepare("UPDATE orders SET shipping_status=?,status=CASE WHEN ?='delivered' THEN 'delivered' WHEN ?='posted' AND payment_status='paid' THEN 'shipped' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+            .bind(status,status,status,shipment.order_id).run();
+          await env.DB.prepare("INSERT INTO tracking_events(id,shipment_id,status,description,occurred_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP)")
+            .bind(randomId(),shipmentId,status,text(providerStatus||'Atualização de rastreamento',240)).run();
+        }
       }
       await audit(env,user.id,`shipment.${action}`,'shipment',shipmentId,{providerOrderId:shipment.provider_order_id},request);
       return json({ok:true,result,message:action==='checkout'?'Compra da etiqueta solicitada.':action==='generate'?'Geração solicitada; aguarde o processamento antes de imprimir.':action==='print'?'Etiqueta pronta para impressão.':'Rastreamento atualizado.'});
     } catch(error) {
-      if(action==='checkout') await env.DB.prepare("UPDATE shipments SET status='checkout_error',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(shipmentId).run();
+      if(action==='checkout'){
+        const definiteRejection=[400,403,422].includes(Number(error?.providerHttpStatus));
+        const nextStatus=definiteRejection?'checkout_error':'checkout_unknown';
+        await env.DB.prepare("UPDATE shipments SET status=?,provider_order_status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='checkout_processing'")
+          .bind(nextStatus,definiteRejection?'checkout_rejected':'checkout_outcome_unknown',shipmentId).run();
+      }
+      if(action==='generate'&&[400,403,422].includes(Number(error?.providerHttpStatus))){
+        await env.DB.prepare("UPDATE shipments SET status='purchased',provider_order_status='released',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='generating'").bind(shipmentId).run();
+      }
       console.error(`[WOG] Melhor Envio ${action}:`,error?.message||error);
-      return json({error:error?.message||'Falha na operação do Melhor Envio.'},502);
+      const safeMessage=action==='checkout'&&![400,403,422].includes(Number(error?.providerHttpStatus))
+        ?'Não foi possível confirmar a resposta da compra. O envio foi bloqueado para nova tentativa até a conferência no Melhor Envio, evitando cobrança duplicada.'
+        :error?.message||'Falha na operação do Melhor Envio.';
+      return json({error:safeMessage},502);
     }
   }
   if (path === "admin/inventory" && method === "GET") {
