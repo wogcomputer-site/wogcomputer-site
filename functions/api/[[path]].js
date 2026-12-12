@@ -1399,7 +1399,8 @@ async function route(request, env) {
           return json({error:'A DACE só pode ser solicitada após a geração confirmada do envio.'},409);
         result=await meApi(`imprimir/dace/pdf/${encodeURIComponent(shipment.provider_order_id)}`,{method:'GET'});
         const daceUrl=String(result?.url||result?.data?.url||result?.link||'');
-        if(!daceUrl||!/^https:\\/\\//i.test(daceUrl))
+        let validDaceUrl=false; try{validDaceUrl=new URL(daceUrl).protocol==='https:';}catch{}
+        if(!validDaceUrl)
           throw new Error('O Melhor Envio não disponibilizou a DACE em PDF para este envio/serviço no Sandbox. Verifique se o serviço é Jadlog e se a geração foi concluída.');
         await audit(env,user.id,'shipment.dace.print-link','shipment',shipmentId,{providerOrderId:shipment.provider_order_id},request);
         return json({ok:true,daceUrl,message:'Documento Auxiliar de Conteúdo Eletrônico (DACE) disponível para impressão.'});
