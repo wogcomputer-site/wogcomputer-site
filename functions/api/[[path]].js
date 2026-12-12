@@ -473,7 +473,8 @@ async function route(request, env) {
       const stateHash=await sha256(state);
       const stateRow=await env.DB.prepare("SELECT id,expires_at FROM oauth_states WHERE provider='melhor_envio' AND state_hash=? AND used_at IS NULL").bind(stateHash).first();
       if(!stateRow||Date.parse(stateRow.expires_at)<=Date.now()) return new Response("Solicitação OAuth expirada. Inicie a conexão novamente pelo painel.",{status:400});
-      await env.DB.prepare("UPDATE oauth_states SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL").bind(stateRow.id).run();
+      const stateClaim=await env.DB.prepare("UPDATE oauth_states SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP").bind(stateRow.id).run();
+      if(!stateClaim.meta?.changes) return new Response("Solicitação OAuth já utilizada ou expirada. Inicie a conexão novamente pelo painel.",{status:400});
       const redirectUri=String(env.MELHORENVIO_REDIRECT_URI||"");
       if(!redirectUri||redirectUri!==meCallbackUrl(request)) return new Response("Callback divergente. O endereço cadastrado no aplicativo deve ser idêntico ao callback do ambiente.",{status:400});
       const tokens=await meOAuthTokenRequest(env,{grant_type:"authorization_code",code});
@@ -510,16 +511,17 @@ async function route(request, env) {
       return json({ok:true,ignored:true,reason:"stale_event",currentStatus:shipment.status});
     const tracking=String(event?.data?.tracking||"");
     const trackingUrl=String(event?.data?.tracking_url||"");
-    await env.DB.prepare(`UPDATE shipments SET provider_order_status=?,status=?,tracking_code=COALESCE(NULLIF(?,''),tracking_code),tracking_url=COALESCE(NULLIF(?,''),tracking_url),
+    const shipmentUpdate=await env.DB.prepare(`UPDATE shipments SET provider_order_status=?,status=?,tracking_code=COALESCE(NULLIF(?,''),tracking_code),tracking_url=COALESCE(NULLIF(?,''),tracking_url),
       label_purchased_at=CASE WHEN ?='released' THEN COALESCE(label_purchased_at,?) ELSE label_purchased_at END,
       label_generated_at=CASE WHEN ?='generated' THEN COALESCE(label_generated_at,?) ELSE label_generated_at END,
       shipped_at=CASE WHEN ?='posted' THEN COALESCE(shipped_at,?) ELSE shipped_at END,
-      delivered_at=CASE WHEN ?='delivered' THEN COALESCE(delivered_at,?) ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+      delivered_at=CASE WHEN ?='delivered' THEN COALESCE(delivered_at,?) ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?`)
       .bind(providerStatus,localStatus,tracking,trackingUrl,
         providerStatus,event?.data?.paid_at||new Date().toISOString(),
         providerStatus,event?.data?.generated_at||new Date().toISOString(),
         providerStatus,event?.data?.posted_at||new Date().toISOString(),
-        providerStatus,event?.data?.delivered_at||new Date().toISOString(),shipment.id).run();
+        providerStatus,event?.data?.delivered_at||new Date().toISOString(),shipment.id,shipment.status).run();
+    if(!shipmentUpdate.meta?.changes) return json({ok:true,ignored:true,reason:"concurrent_update"});
     await env.DB.prepare("UPDATE orders SET shipping_status=?,status=CASE WHEN ?='delivered' THEN 'delivered' WHEN ?='posted' AND payment_status='paid' THEN 'shipped' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
       .bind(localStatus,providerStatus,providerStatus,shipment.order_id).run();
     return json({ok:true});
@@ -1323,8 +1325,14 @@ async function route(request, env) {
     const items=await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.unit_price_cents FROM order_items oi WHERE oi.order_id=?`).bind(orderId).all();
     if(!items.results?.length) return json({error:"Pedido sem itens para declaração de conteúdo."},409);
     const shipmentId=existing?.id||randomId();
-    try { if(existing) await env.DB.prepare("UPDATE shipments SET carrier='Melhor Envio',status='creating',service_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='creation_error'").bind(serviceId,shipmentId).run(); else await env.DB.prepare("INSERT INTO shipments(id,order_id,carrier,status,service_id,updated_at) VALUES(?,?,?,'creating',?,CURRENT_TIMESTAMP)").bind(shipmentId,orderId,'Melhor Envio',serviceId).run(); }
-    catch { return json({error:"Não foi possível reservar a criação da etiqueta. Atualize a lista de envios."},409); }
+    try {
+      if(existing){
+        const claim=await env.DB.prepare("UPDATE shipments SET carrier='Melhor Envio',status='creating',service_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='creation_error' AND provider_order_id IS NULL").bind(serviceId,shipmentId).run();
+        if(!claim.meta?.changes) return json({error:"Outro operador já iniciou a criação desta etiqueta. Atualize a lista de envios."},409);
+      }else{
+        await env.DB.prepare("INSERT INTO shipments(id,order_id,carrier,status,service_id,updated_at) VALUES(?,?,?,'creating',?,CURRENT_TIMESTAMP)").bind(shipmentId,orderId,'Melhor Envio',serviceId).run();
+      }
+    }catch { return json({error:"Não foi possível reservar a criação da etiqueta. Atualize a lista de envios."},409); }
     const from={name:text(env.MELHORENVIO_FROM_NAME,160),email:text(env.MELHORENVIO_FROM_EMAIL,190),phone:String(env.MELHORENVIO_FROM_PHONE).replace(/\D/g,''),company_document:String(env.MELHORENVIO_FROM_CNPJ).replace(/\D/g,''),state_register:text(env.MELHORENVIO_FROM_STATE_REGISTER,40),address:text(env.MELHORENVIO_FROM_ADDRESS,180),number:text(env.MELHORENVIO_FROM_NUMBER,30),district:text(env.MELHORENVIO_FROM_DISTRICT,100),city:text(env.MELHORENVIO_FROM_CITY,100),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE).replace(/\D/g,''),state_abbr:text(env.MELHORENVIO_FROM_STATE_ABBR,2).toUpperCase()};
     const to={name:text(address.recipient||order.name,160),email:text(order.email,190),phone:String(order.phone||'').replace(/\D/g,''),address:text(address.street,180),number:text(address.number,30),complement:text(address.complement,120),district:text(address.district,100),city:text(address.city,100),postal_code:String(address.postalCode||address.postal_code||'').replace(/\D/g,''),country_id:'BR',state_abbr:text(address.state,2).toUpperCase(),...(document.length===11?{document}:{company_document:document})};
     const products=items.results.map(x=>({name:text(x.product_name_snapshot,180),quantity:String(x.quantity),unitary_value:(Number(x.unit_price_cents)/100).toFixed(2)}));
@@ -1395,9 +1403,9 @@ async function route(request, env) {
         const nextStatus=meLocalShipmentStatus(providerStatus)||shipment.status;
         const status=meShipmentStatusIsStale(shipment.status,nextStatus)?shipment.status:nextStatus;
         const trackingUrl=String(detail?.tracking_url||detail?.url||'');
-        await env.DB.prepare("UPDATE shipments SET tracking_code=COALESCE(NULLIF(? ,''),tracking_code),tracking_url=COALESCE(NULLIF(? ,''),tracking_url),provider_order_status=CASE WHEN ?=? THEN ? ELSE provider_order_status END,status=?,shipped_at=CASE WHEN ?='posted' AND shipped_at IS NULL THEN CURRENT_TIMESTAMP ELSE shipped_at END,delivered_at=CASE WHEN ?='delivered' AND delivered_at IS NULL THEN CURRENT_TIMESTAMP ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-          .bind(tracking,trackingUrl,status,nextStatus,providerStatus,status,status,status,shipmentId).run();
-        if(status!==shipment.status||(tracking&&tracking!==shipment.tracking_code)||(providerStatus&&providerStatus!==shipment.provider_order_status)){
+        const trackingUpdate=await env.DB.prepare("UPDATE shipments SET tracking_code=COALESCE(NULLIF(? ,''),tracking_code),tracking_url=COALESCE(NULLIF(? ,''),tracking_url),provider_order_status=CASE WHEN ?=? THEN ? ELSE provider_order_status END,status=?,shipped_at=CASE WHEN ?='posted' AND shipped_at IS NULL THEN CURRENT_TIMESTAMP ELSE shipped_at END,delivered_at=CASE WHEN ?='delivered' AND delivered_at IS NULL THEN CURRENT_TIMESTAMP ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?")
+          .bind(tracking,trackingUrl,status,nextStatus,providerStatus,status,status,status,shipmentId,shipment.status).run();
+        if(trackingUpdate.meta?.changes&&(status!==shipment.status||(tracking&&tracking!==shipment.tracking_code)||(providerStatus&&providerStatus!==shipment.provider_order_status))){
           await env.DB.prepare("UPDATE orders SET shipping_status=?,status=CASE WHEN ?='delivered' THEN 'delivered' WHEN ?='posted' AND payment_status='paid' THEN 'shipped' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
             .bind(status,status,status,shipment.order_id).run();
           await env.DB.prepare("INSERT INTO tracking_events(id,shipment_id,status,description,occurred_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP)")
