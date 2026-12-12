@@ -47,6 +47,21 @@ async function verifyPassword(password, stored) {
     return actual.length === expected.length && [...actual].reduce((n, c, i) => n | (c.charCodeAt(0) ^ expected.charCodeAt(i)), 0) === 0;
   } catch { return false; }
 }
+function isValidCpfCnpj(value){
+  const d=String(value||'').replace(/\\D/g,'');
+  if(/^([0-9])\\1+$/.test(d))return false;
+  if(d.length===11){
+    const calc=(base,factor)=>{let sum=0;for(let i=0;i<base.length;i++)sum+=Number(base[i])*(factor-i);const mod=(sum*10)%11;return mod===10?0:mod;};
+    return calc(d.slice(0,9),10)===Number(d[9])&&calc(d.slice(0,10),11)===Number(d[10]);
+  }
+  if(d.length===14){
+    const digit=(base,weights)=>{let sum=0;for(let i=0;i<weights.length;i++)sum+=Number(base[i])*weights[i];const mod=sum%11;return mod<2?0:11-mod;};
+    const first=digit(d.slice(0,12),[5,4,3,2,9,8,7,6,5,4,3,2]);
+    const second=digit(d.slice(0,13),[6,5,4,3,2,9,8,7,6,5,4,3,2]);
+    return first===Number(d[12])&&second===Number(d[13]);
+  }
+  return false;
+}
 function text(v, max = 5000) { return String(v ?? "").trim().slice(0, max); }
 function slugify(v) {
   return text(v, 180).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -1307,7 +1322,7 @@ async function route(request, env) {
     const height=Number(body.heightCm),width=Number(body.widthCm),length=Number(body.lengthCm),weight=Number(body.weightKg);
     if(!orderId||!Number.isInteger(serviceId)||serviceId<=0) return json({error:"Selecione o pedido e informe o código do serviço cotado."},400);
     if(!['commercial','non_commercial'].includes(documentType)) return json({error:"Selecione o tipo fiscal do envio."},400);
-    if(![11,14].includes(document.length)) return json({error:"Informe o CPF/CNPJ verdadeiro do destinatário. Não utilize dados fictícios."},400);
+    if(!isValidCpfCnpj(document)) return json({error:"Informe CPF/CNPJ verdadeiro do destinatário com dígitos verificadores válidos. Não utilize dados fictícios."},400);
     if(documentType==='commercial' && invoiceKey.length!==44) return json({error:"Envio comercial exige a chave verdadeira da NF-e com 44 dígitos. Sem NF-e, não classifique uma venda como DC-e."},400);
     if(documentType==='non_commercial' && invoiceKey) return json({error:"Para DC-e, não informe chave de NF-e."},400);
     if(documentType==='non_commercial' && !nonCommercialConfirmed) return json({error:"Confirme que a operação é realmente não comercial e elegível à DC-e."},400);
