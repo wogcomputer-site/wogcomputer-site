@@ -1302,10 +1302,17 @@ async function route(request, env) {
     if (!await requirePermission(env,user,"shipments","update")) return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request); if(!body) return json({error:"Dados inválidos."},400);
     const orderId=text(body.orderId,80), serviceId=Number(body.serviceId), document=String(body.recipientDocument||'').replace(/\D/g,''), invoiceKey=String(body.invoiceKey||'').replace(/\D/g,'');
+    const documentType=String(body.documentType||'commercial');
+    const nonCommercialConfirmed=body.nonCommercialConfirmed===true;
     const height=Number(body.heightCm),width=Number(body.widthCm),length=Number(body.lengthCm),weight=Number(body.weightKg);
     if(!orderId||!Number.isInteger(serviceId)||serviceId<=0) return json({error:"Selecione o pedido e informe o código do serviço cotado."},400);
-    if(![11,14].includes(document.length)) return json({error:"Informe CPF (11 dígitos) ou CNPJ (14 dígitos) do destinatário."},400);
-    if(invoiceKey.length!==44) return json({error:"Para venda comercial, informe a chave de acesso da NF-e com 44 dígitos."},400);
+    if(!['commercial','non_commercial'].includes(documentType)) return json({error:"Selecione o tipo fiscal do envio."},400);
+    if(![11,14].includes(document.length)) return json({error:"Informe o CPF/CNPJ verdadeiro do destinatário. Não utilize dados fictícios."},400);
+    if(documentType==='commercial' && invoiceKey.length!==44) return json({error:"Envio comercial exige a chave verdadeira da NF-e com 44 dígitos. Sem NF-e, não classifique uma venda como DC-e."},400);
+    if(documentType==='non_commercial' && invoiceKey) return json({error:"Para DC-e, não informe chave de NF-e."},400);
+    if(documentType==='non_commercial' && !nonCommercialConfirmed) return json({error:"Confirme que a operação é realmente não comercial e elegível à DC-e."},400);
+    if(documentType==='non_commercial' && String(env.MELHORENVIO_FROM_NON_TAXPAYER_ICMS||'').toLowerCase()!=='true')
+      return json({error:"DC-e bloqueada: o remetente PJ ainda não foi confirmado como não contribuinte de ICMS. Valide o enquadramento cadastral com a contabilidade antes de habilitar MELHORENVIO_FROM_NON_TAXPAYER_ICMS=true no Preview."},409);
     if(![height,width,length,weight].every(v=>Number.isFinite(v)&&v>0)) return json({error:"Informe altura, largura, comprimento (cm) e peso (kg) válidos do pacote."},400);
     const order=await env.DB.prepare(`SELECT o.id,o.order_number,o.payment_status,o.shipping_method,o.shipping_address_json,o.shipping_service_id,o.subtotal_cents,c.name,c.email,c.phone
       FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=?`).bind(orderId).first();
@@ -1314,9 +1321,10 @@ async function route(request, env) {
     const address=JSON.parse(order.shipping_address_json||'{}');
     if(!address.street||!address.number||!address.district||!address.city||!address.state||String(address.postalCode||address.postal_code||'').replace(/\D/g,'').length!==8)
       return json({error:"O endereço do destinatário está incompleto. Confira rua, número, bairro, cidade, UF e CEP."},409);
-    const requiredFrom=['MELHORENVIO_FROM_NAME','MELHORENVIO_FROM_EMAIL','MELHORENVIO_FROM_PHONE','MELHORENVIO_FROM_CNPJ','MELHORENVIO_FROM_STATE_REGISTER','MELHORENVIO_FROM_ADDRESS','MELHORENVIO_FROM_NUMBER','MELHORENVIO_FROM_DISTRICT','MELHORENVIO_FROM_CITY','MELHORENVIO_FROM_POSTAL_CODE','MELHORENVIO_FROM_STATE_ABBR'];
+    const requiredFrom=['MELHORENVIO_FROM_NAME','MELHORENVIO_FROM_EMAIL','MELHORENVIO_FROM_PHONE','MELHORENVIO_FROM_CNPJ','MELHORENVIO_FROM_ADDRESS','MELHORENVIO_FROM_NUMBER','MELHORENVIO_FROM_DISTRICT','MELHORENVIO_FROM_CITY','MELHORENVIO_FROM_POSTAL_CODE','MELHORENVIO_FROM_STATE_ABBR'];
+    if(documentType==='commercial') requiredFrom.push('MELHORENVIO_FROM_STATE_REGISTER');
     const missing=requiredFrom.filter(k=>!String(env[k]||'').trim());
-    if(missing.length) return json({error:"Complete os dados do remetente nos Secrets/Variables do Preview.",missing},503);
+    if(missing.length) return json({error:"Complete os dados obrigatórios do remetente nos Secrets/Variables do Preview.",missing},503);
     if(String(env.MELHORENVIO_FROM_CNPJ).replace(/\D/g,'').length!==14||String(env.MELHORENVIO_FROM_POSTAL_CODE).replace(/\D/g,'').length!==8)
       return json({error:"CNPJ ou CEP de origem do remetente inválido na configuração do Preview."},503);
     const existing=await env.DB.prepare("SELECT id,provider_order_id,status FROM shipments WHERE order_id=? LIMIT 1").bind(orderId).first();
@@ -1333,28 +1341,25 @@ async function route(request, env) {
         await env.DB.prepare("INSERT INTO shipments(id,order_id,carrier,status,service_id,updated_at) VALUES(?,?,?,'creating',?,CURRENT_TIMESTAMP)").bind(shipmentId,orderId,'Melhor Envio',serviceId).run();
       }
     }catch { return json({error:"Não foi possível reservar a criação da etiqueta. Atualize a lista de envios."},409); }
-    const from={name:text(env.MELHORENVIO_FROM_NAME,160),email:text(env.MELHORENVIO_FROM_EMAIL,190),phone:String(env.MELHORENVIO_FROM_PHONE).replace(/\D/g,''),company_document:String(env.MELHORENVIO_FROM_CNPJ).replace(/\D/g,''),state_register:text(env.MELHORENVIO_FROM_STATE_REGISTER,40),address:text(env.MELHORENVIO_FROM_ADDRESS,180),number:text(env.MELHORENVIO_FROM_NUMBER,30),complement:text(env.MELHORENVIO_FROM_COMPLEMENT,120),district:text(env.MELHORENVIO_FROM_DISTRICT,100),city:text(env.MELHORENVIO_FROM_CITY,100),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE).replace(/\D/g,''),state_abbr:text(env.MELHORENVIO_FROM_STATE_ABBR,2).toUpperCase()};
+    const from={name:text(env.MELHORENVIO_FROM_NAME,160),email:text(env.MELHORENVIO_FROM_EMAIL,190),phone:String(env.MELHORENVIO_FROM_PHONE).replace(/\D/g,''),company_document:String(env.MELHORENVIO_FROM_CNPJ).replace(/\D/g,''),state_register:documentType==='non_commercial'?'ISENTO':text(env.MELHORENVIO_FROM_STATE_REGISTER,40),address:text(env.MELHORENVIO_FROM_ADDRESS,180),number:text(env.MELHORENVIO_FROM_NUMBER,30),complement:text(env.MELHORENVIO_FROM_COMPLEMENT,120),district:text(env.MELHORENVIO_FROM_DISTRICT,100),city:text(env.MELHORENVIO_FROM_CITY,100),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE).replace(/\D/g,''),state_abbr:text(env.MELHORENVIO_FROM_STATE_ABBR,2).toUpperCase()};
     const to={name:text(address.recipient||order.name,160),email:text(order.email,190),phone:String(order.phone||'').replace(/\D/g,''),address:text(address.street,180),number:text(address.number,30),complement:text(address.complement,120),district:text(address.district,100),city:text(address.city,100),postal_code:String(address.postalCode||address.postal_code||'').replace(/\D/g,''),country_id:'BR',state_abbr:text(address.state,2).toUpperCase(),...(document.length===11?{document}:{company_document:document})};
     const products=items.results.map(x=>({name:text(x.product_name_snapshot,180),quantity:String(x.quantity),unitary_value:(Number(x.unit_price_cents)/100).toFixed(2)}));
-    const payload={service:serviceId,from,to,products,volumes:[{height,width,length,weight}],options:{platform:'WOG COMPUTER',reminder:`Pedido ${order.order_number}`,insurance_value:Number(order.subtotal_cents)/100,receipt:false,own_hand:false,reverse:false,invoice:{key:invoiceKey},tags:[{tag:order.order_number,url:`${new URL(request.url).origin}/admin/`}]}};
+    const options={platform:'WOG COMPUTER',reminder:`Pedido ${order.order_number}`,insurance_value:Number(order.subtotal_cents)/100,receipt:false,own_hand:false,reverse:false,tags:[{tag:order.order_number,url:`${new URL(request.url).origin}/admin/`}]};
+    if(documentType==='commercial') options.invoice={key:invoiceKey};
+    const payload={service:serviceId,from,to,products,volumes:[{height,width,length,weight}],options};
     try {
       const result=await meApi(env,'cart',{method:'POST',body:JSON.stringify(payload)});
       const providerId=String(result?.id||result?.data?.id||result?.order?.id||'');
       if(!providerId) throw new Error('O Melhor Envio não retornou o identificador da etiqueta.');
       await env.DB.prepare("UPDATE shipments SET provider_order_id=?,provider_order_status=?,status='in_cart',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(providerId,text(result?.status||'pending',60),shipmentId).run();
-      await audit(env,user.id,'shipment.label.cart','shipment',shipmentId,{orderNumber:order.order_number,providerOrderId:providerId},request);
-      return json({ok:true,shipmentId,providerOrderId:providerId,message:'Etiqueta inserida no carrinho do Melhor Envio. Prossiga para comprar com o saldo da carteira Sandbox.'},201);
+      await audit(env,user.id,'shipment.label.cart','shipment',shipmentId,{orderNumber:order.order_number,providerOrderId:providerId,documentType},request);
+      return json({ok:true,shipmentId,providerOrderId:providerId,documentType,message:documentType==='non_commercial'?'Envio DC-e inserido no carrinho Sandbox. O Melhor Envio fará a comunicação da DC-e com a SEFAZ; após a geração, a DACE poderá ser impressa quando disponível para o serviço.':'Envio com NF-e inserido no carrinho Sandbox. Prossiga somente com a carteira Sandbox.'},201);
     } catch(error) {
       const definiteRejection=[400,403,422].includes(Number(error?.providerHttpStatus));
       const nextStatus=definiteRejection?'creation_error':'creation_unknown';
-      // Uma falha de rede ou erro interno pode ocorrer depois de o Melhor Envio
-      // criar a etiqueta. Não liberar nova tentativa sem conferir o carrinho remoto.
-      await env.DB.prepare("UPDATE shipments SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='creating' AND provider_order_id IS NULL")
-        .bind(nextStatus,shipmentId).run();
+      await env.DB.prepare("UPDATE shipments SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='creating' AND provider_order_id IS NULL").bind(nextStatus,shipmentId).run();
       console.error('[WOG] Falha ao inserir etiqueta no carrinho:',error?.message||error);
-      const safeMessage=definiteRejection
-        ?(error?.message||'O Melhor Envio recusou a criação da etiqueta. Corrija os dados e tente novamente.')
-        :'Não foi possível confirmar se o Melhor Envio criou a etiqueta. O pedido foi bloqueado para nova tentativa até a conferência do carrinho remoto, evitando duplicidade.';
+      const safeMessage=definiteRejection?(error?.message||'O Melhor Envio recusou a criação da etiqueta. Corrija os dados e tente novamente.'):'Não foi possível confirmar se o Melhor Envio criou a etiqueta. O pedido foi bloqueado para nova tentativa até a conferência do carrinho remoto, evitando duplicidade.';
       return json({error:safeMessage,status:nextStatus},502);
     }
   }
