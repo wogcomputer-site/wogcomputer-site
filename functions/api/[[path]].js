@@ -48,8 +48,8 @@ async function verifyPassword(password, stored) {
   } catch { return false; }
 }
 function isValidCpfCnpj(value){
-  const d=String(value||'').replace(/\\D/g,'');
-  if(/^([0-9])\\1+$/.test(d))return false;
+  const d=String(value||'').replace(/\D/g,'');
+  if(/^([0-9])\1+$/.test(d))return false;
   if(d.length===11){
     const calc=(base,factor)=>{let sum=0;for(let i=0;i<base.length;i++)sum+=Number(base[i])*(factor-i);const mod=(sum*10)%11;return mod===10?0:mod;};
     return calc(d.slice(0,9),10)===Number(d[9])&&calc(d.slice(0,10),11)===Number(d[10]);
