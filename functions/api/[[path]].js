@@ -1359,7 +1359,7 @@ async function route(request, env) {
     }
   }
 
-  const shipmentAction=path.match(/^admin\/shipments\/([a-f0-9-]+)\/(checkout|generate|print|tracking)$/i);
+  const shipmentAction=path.match(/^admin\/shipments\/([a-f0-9-]+)\/(checkout|generate|print|tracking|dace)$/i);
   if(shipmentAction && method==='POST') {
     if(!await requirePermission(env,user,'shipments','update')) return json({error:'Permissão insuficiente.'},403);
     const [,shipmentId,action]=shipmentAction;
@@ -1389,6 +1389,15 @@ async function route(request, env) {
         const claim=await env.DB.prepare("UPDATE shipments SET status='generating',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='purchased'").bind(shipmentId).run();
         if(!claim.meta?.changes) return json({error:shipment.status==='generating'||shipment.status==='generated'?'A geração já foi solicitada. Aguarde o evento de confirmação do Melhor Envio.':'Compre a etiqueta antes de solicitar a geração.'},409);
         result=await meApi(env,'shipment/generate',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id]})});
+      } else if(action==='dace') {
+        if(!['generated','printed','received','posted','delivered'].includes(shipment.status))
+          return json({error:'A DACE só pode ser solicitada após a geração confirmada do envio.'},409);
+        result=await meApi(`imprimir/dace/pdf/${encodeURIComponent(shipment.provider_order_id)}`,{method:'GET'});
+        const daceUrl=String(result?.url||result?.data?.url||result?.link||'');
+        if(!daceUrl||!/^https:\\/\\//i.test(daceUrl))
+          throw new Error('O Melhor Envio não disponibilizou a DACE em PDF para este envio/serviço no Sandbox. Verifique se o serviço é Jadlog e se a geração foi concluída.');
+        await audit(env,user.id,'shipment.dace.print-link','shipment',shipmentId,{providerOrderId:shipment.provider_order_id},request);
+        return json({ok:true,daceUrl,message:'Documento Auxiliar de Conteúdo Eletrônico (DACE) disponível para impressão.'});
       } else if(action==='print') {
         if(!['generated','printed','received','posted','delivered'].includes(shipment.status)) return json({error:'A etiqueta precisa ter a geração confirmada pelo Melhor Envio antes da impressão. Aguarde o evento de geração.'},409);
         result=await meApi(env,'shipment/print',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id],mode:'private'})});
