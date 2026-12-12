@@ -192,3 +192,16 @@ grep -q "creation_unknown:'Criação sem confirmação" 'admin/index.html'
 grep -q "!\['generated','printed','received','posted','delivered'\].includes(x.status)" 'admin/index.html'
 grep -q 'checkout_pending_confirmation' 'admin/modules-v520.js'
 echo 'Painel legado e V5.2.0: estados logísticos e bloqueios de ação sincronizados: OK'
+
+
+# V5.2.2 — Melhor Envio: distinção fiscal NF-e/DC-e e impressão DACE.
+grep -q "documentType==='commercial'" 'functions/api/[[path]].js'
+grep -q "documentType==='non_commercial'" 'functions/api/[[path]].js'
+grep -q "options.invoice={key:invoiceKey}" 'functions/api/[[path]].js'
+grep -q "imprimir/dace/pdf/" 'functions/api/[[path]].js'
+grep -q "MELHORENVIO_FROM_NON_TAXPAYER_ICMS" 'functions/api/[[path]].js'
+grep -q 'labelDocumentType' 'admin/index.html'
+grep -q 'labelNonCommercialConfirmed' 'admin/index.html'
+grep -q 'Imprimir DACE (DC-e)' 'admin/index.html'
+grep -q 'A DC-e não pode ser usada para substituir NF-e de venda comercial' 'IMPLEMENTACAO-V5.2.2-HOMOLOGACAO.md'
+echo 'Melhor Envio: fluxo fiscal NF-e/DC-e, bloqueio de elegibilidade e impressão DACE: referências OK'
