@@ -115,7 +115,7 @@ echo 'Cloudinary isolation, Melhor Envio OAuth, label lifecycle and admin UI: re
 # não repita a geração enquanto a solicitação anterior estiver em processamento,
 # e que a navegação administrativa abra a lista visível de produtos.
 grep -q 'Number(order.shipping_service_id)!==serviceId' 'functions/api/[[path]].js'
-grep -q "shipment.status!=='purchased'" 'functions/api/[[path]].js'
+grep -q "status='generating'.*status='purchased'" 'functions/api/[[path]].js'
 grep -q "showModule('products');const list=document.getElementById('productRows')" 'admin/index.html'
 grep -q '<th scope="col" class="action-column">Ação</th><th>Produto</th>' 'admin/index.html'
 grep -q '<td class="action-column"><button type="button" class="product-edit-icon"' 'admin/index.html'
