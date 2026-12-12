@@ -1,0 +1,290 @@
+/* WOG COMPUTER V5.2.0 — Estrutura modular administrativa.
+   Integra apenas rotas já existentes. Módulos sem API operacional são identificados
+   como pendentes, sem dados fictícios ou ações simuladas. */
+(() => {
+  "use strict";
+  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  }[c]));
+  const money = cents => (Number(cents || 0) / 100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+  const api = async (path, options={}) => {
+    const response = await fetch("/api/" + path, {
+      credentials:"same-origin",
+      headers:{"Accept":"application/json",...(options.headers||{})},
+      ...options
+    });
+    const data = await response.json().catch(()=>({}));
+    if (!response.ok) throw new Error(data.error || "Não foi possível carregar os dados.");
+    return data;
+  };
+  const waitForShell = () => {
+    const shell = document.querySelector(".admin-shell");
+    if (!shell || shell.dataset.v520Ready) return false;
+    const nav = shell.querySelector(".admin-nav");
+    const main = shell.querySelector(".admin-main");
+    if (!nav || !main) return false;
+    shell.dataset.v520Ready = "1";
+    install(nav, main);
+    return true;
+  };
+  const observer = new MutationObserver(() => waitForShell());
+  observer.observe(document.documentElement,{childList:true,subtree:true});
+  document.addEventListener("DOMContentLoaded",waitForShell);
+  waitForShell();
+
+  function install(nav, main) {
+    const oldButtons = [...nav.querySelectorAll("[data-module]")];
+    const legacy = Object.fromEntries(oldButtons.map(b=>[b.dataset.module,b]));
+    const definitions = [
+      ["home","▦","Central de Operações","Dashboard"],
+      ["products","▣","Produtos e Estoque","Catálogo e inventário"],
+      ["crm","♙","Clientes e CRM","Relacionamento comercial"],
+      ["logistics","⇄","Transportadoras e Logística","Fretes e expedição"],
+      ["finance","＄","Financeiro","Contas e fluxo de caixa"],
+      ["suppliers","▤","Fornecedores","Compras e parceiros"],
+      ["orders","▧","Pedidos e Vendas","Ciclo de vendas"],
+      ["security","⚙","Administração e Segurança","Acessos e auditoria"]
+    ];
+    nav.innerHTML = definitions.map(([id,icon,label]) =>
+      '<button type="button" data-v520-module="'+id+'"><span class="nav-icon" aria-hidden="true">'+icon+'</span>'+label+'</button>'
+    ).join("");
+    const pages = {
+      inventory: page("inventory","Produtos e Estoque","Consulta de saldos, estoque mínimo e movimentações auditadas.",'<div class="panel"><div class="ops-toolbar"><input id="v520InventorySearch" type="search" placeholder="Pesquisar produto ou SKU"><button type="button" id="v520InventoryReload">Atualizar estoque</button><button type="button" class="secondary" data-v520-legacy="products">Abrir cadastro de produtos</button></div><div id="v520Inventory" class="table-wrap"></div></div><div class="panel"><h2>Registrar movimentação</h2><form id="v520MovementForm"><div class="grid"><div class="field"><label>Variante / SKU</label><select name="variantId" id="v520MovementVariant" required><option value="">Carregue o estoque</option></select></div><div class="field"><label>Tipo</label><select name="movementType"><option value="entrada">Entrada</option><option value="venda">Saída / venda</option><option value="devolucao">Devolução</option><option value="perda">Perda</option><option value="cancelamento">Cancelamento</option><option value="ajuste">Ajuste para baixo</option></select></div><div class="field"><label>Quantidade</label><input name="quantity" type="number" min="1" step="1" required></div><div class="field"><label>Justificativa</label><input name="reason" maxlength="240" required></div></div><div class="actions"><button type="submit">Registrar movimentação</button></div><div id="v520MovementMsg" class="msg" hidden></div></form></div><div class="panel"><h2>Histórico recente</h2><div id="v520Movements" class="table-wrap"></div></div>'),
+      crm: page("crm","Clientes e CRM","Cadastro, histórico de compras e relacionamento comercial.",
+        '<div class="panel"><div class="ops-toolbar"><input id="v520CustomerSearch" type="search" placeholder="Pesquisar nome, e-mail ou telefone"><button id="v520CustomerReload" type="button">Pesquisar</button></div><div id="v520Customers" class="table-wrap"><p class="muted">Carregue os clientes para consultar a base atual.</p></div></div>'),
+      logistics: page("logistics","Transportadoras e Logística","Gestão de transportadoras, regras locais de frete e acompanhamento de etiquetas e rastreamento.",
+        '<div class="panel"><div class="bar"><h2>Envios e rastreamento</h2><div class="actions"><button id="v520OpenShipmentOps" type="button">Preparar nova etiqueta</button><button id="v520ShipmentReload" type="button" class="secondary">Atualizar envios</button></div></div><p class="muted">Use as ações abaixo para comprar, gerar, imprimir e consultar o rastreamento das etiquetas já inseridas no carrinho do Melhor Envio. Para preparar um novo envio, abra a gestão completa de etiquetas.</p><div id="v520Shipments" class="table-wrap"><p class="muted">Carregue os envios registrados.</p></div></div><div class="panel"><h2>Cadastrar transportadora</h2><form id="v520CarrierForm"><div class="grid"><div class="field"><label>Nome</label><input name="name" required maxlength="180"></div><div class="field"><label>Contato</label><input name="contactName" maxlength="160"></div><div class="field"><label>E-mail</label><input name="email" type="email"></div><div class="field"><label>Telefone</label><input name="phone" maxlength="40"></div><div class="field"><label>Regiões atendidas (separe por vírgula)</label><input name="serviceRegions" placeholder="Vitória/ES, Vila Velha/ES"></div><div class="field"><label>Referência do contrato</label><input name="contractReference" maxlength="120"></div></div><div class="actions"><button type="submit">Cadastrar transportadora</button></div><div id="v520CarrierMsg" class="msg" hidden></div></form><div class="ops-toolbar"><input id="v520CarrierSearch" type="search" placeholder="Pesquisar transportadora"><button id="v520CarrierReload" type="button">Pesquisar</button></div><div id="v520Carriers" class="table-wrap"></div></div><div class="panel"><h2>Tabela de frete local</h2><form id="v520RateForm"><div class="grid"><div class="field"><label>Nome da regra</label><input name="name" required maxlength="160"></div><div class="field"><label>Cidade</label><input name="city" required maxlength="100"></div><div class="field"><label>UF</label><input name="state" required maxlength="2" value="ES"></div><div class="field"><label>Modalidade</label><select name="deliveryMode"><option value="taxi">Táxi</option><option value="motoboy">Motoboy</option><option value="private_driver">Motorista particular</option><option value="carrier">Transportadora</option></select></div><div class="field"><label>Valor base (R$)</label><input name="base" type="number" min="0" step="0.01" value="20.00"></div><div class="field"><label>Valor por km (R$)</label><input name="perKm" type="number" min="0" step="0.01" value="0"></div><div class="field"><label>Valor mínimo (R$)</label><input name="minimum" type="number" min="0" step="0.01" value="20.00"></div><div class="field"><label>Valor por kg (R$)</label><input name="perKg" type="number" min="0" step="0.01" value="0"></div></div><div class="actions"><button type="submit">Cadastrar regra de frete</button></div><div id="v520RateMsg" class="msg" hidden></div></form><div id="v520Rates" class="table-wrap"></div></div><div class="panel"><h2>Cadastro e análise de parceiros</h2><form id="v520PartnerForm"><div class="grid"><div class="field"><label>Categoria</label><select name="partnerCategory"><option value="transport_company">Transportadora</option><option value="motoboy">Motoboy</option><option value="taxi">Táxi</option><option value="private_driver">Motorista particular</option><option value="supplier">Fornecedor</option><option value="service_provider">Prestador de serviços</option></select></div><div class="field"><label>Tipo</label><select name="personType"><option value="company">Pessoa jurídica</option><option value="individual">Pessoa física</option></select></div><div class="field"><label>Nome</label><input name="fullName" required maxlength="180"></div><div class="field"><label>Empresa</label><input name="companyName" maxlength="180"></div><div class="field"><label>E-mail</label><input name="email" type="email" required></div><div class="field"><label>Telefone</label><input name="phone" required></div><div class="field"><label>Cidade</label><input name="city"></div><div class="field"><label>UF</label><input name="state" maxlength="2" value="ES"></div></div><div class="actions"><button type="submit">Cadastrar parceiro pendente</button></div><div id="v520PartnerMsg" class="msg" hidden></div></form><div class="ops-toolbar"><input id="v520PartnerSearch" type="search" placeholder="Pesquisar parceiros"><button type="button" id="v520PartnerReload">Pesquisar</button></div><div id="v520Partners" class="table-wrap"></div></div><div class="panel"><h2>Integrações</h2><p class="muted">Mercado Envios e Melhor Envio continuam no fluxo de pedidos e etiquetas já existente. O cadastro de transportadoras e as tabelas locais são gerenciados separadamente.</p></div>'),
+      finance: page("finance","Financeiro","Contas a pagar e receber com lançamentos administrativos auditados.",
+        '<div class="panel"><h2>Contas financeiras</h2><form id="v520AccountForm"><div class="grid"><div class="field"><label>Nome da conta</label><input name="name" required maxlength="120"></div><div class="field"><label>Tipo</label><select name="accountType"><option value="bank">Banco</option><option value="cash">Caixa</option><option value="payment_gateway">Gateway</option><option value="wallet">Carteira</option><option value="other">Outro</option></select></div><div class="field"><label>Saldo inicial (R$)</label><input name="openingBalance" type="number" step="0.01" value="0"></div></div><div class="actions"><button type="submit">Cadastrar conta</button></div><div id="v520AccountMsg" class="msg" hidden></div></form></div><div class="panel"><h2>Novo lançamento</h2><form id="v520FinanceForm"><div class="grid"><div class="field"><label>Tipo</label><select name="transactionType" required><option value="payable">Conta a pagar</option><option value="receivable">Conta a receber</option></select></div><div class="field"><label>Categoria</label><input name="category" required maxlength="80" placeholder="Ex.: Fornecedor, serviço, venda"></div><div class="field"><label>Descrição</label><input name="description" required maxlength="240"></div><div class="field"><label>Valor (R$)</label><input name="amount" type="number" min="0.01" step="0.01" required></div><div class="field"><label>Vencimento</label><input name="dueDate" type="date" required></div><div class="field"><label>Conta financeira</label><select name="accountId"><option value="">Não vinculada</option></select></div><div class="field"><label>Referência externa (opcional)</label><input name="externalReference" maxlength="160"></div></div><div class="actions"><button type="submit">Registrar lançamento</button></div><div id="v520FinanceMsg" class="msg" hidden></div></form></div><div class="panel"><h2>Movimentações</h2><div class="ops-toolbar"><input id="v520FinanceSearch" type="search" placeholder="Pesquisar lançamento"><select id="v520FinanceType"><option value="">Todos</option><option value="payable">A pagar</option><option value="receivable">A receber</option></select><button id="v520FinanceReload" type="button">Atualizar</button></div><div id="v520FinanceTotals" class="stat-grid"></div><div id="v520Transactions" class="table-wrap">Carregue os lançamentos financeiros.</div></div>'),
+      suppliers: page("suppliers","Fornecedores","Cadastro, contatos, produtos fornecidos, compras e histórico de aquisição.",
+        '<div class="panel"><h2 id="v520SupplierHeading">Cadastrar fornecedor</h2><form id="v520SupplierForm"><input type="hidden" name="id"><div class="grid"><div class="field"><label>Tipo</label><select name="supplierType" required><option value="company">Pessoa jurídica</option><option value="individual">Pessoa física</option></select></div><div class="field"><label>Nome / Razão social</label><input name="name" required maxlength="180"></div><div class="field"><label>Nome fantasia</label><input name="tradeName" maxlength="180"></div><div class="field"><label>Razão social complementar</label><input name="legalName" maxlength="180"></div><div class="field"><label>Contato responsável</label><input name="contactName" maxlength="160"></div><div class="field"><label>E-mail</label><input name="email" type="email" maxlength="190"></div><div class="field"><label>Telefone</label><input name="phone" maxlength="40"></div><div class="field"><label>CEP</label><input name="postalCode" maxlength="9"></div><div class="field"><label>Logradouro</label><input name="street" maxlength="180"></div><div class="field"><label>Número</label><input name="number" maxlength="30"></div><div class="field"><label>Complemento</label><input name="complement" maxlength="100"></div><div class="field"><label>Bairro</label><input name="district" maxlength="100"></div><div class="field"><label>Cidade</label><input name="city" maxlength="100"></div><div class="field"><label>UF</label><input name="state" maxlength="2"></div><div class="field"><label>Status</label><select name="status"><option value="pending">Pendente</option><option value="active">Ativo</option><option value="inactive">Inativo</option><option value="blocked">Bloqueado</option></select></div><div class="field full"><label>Observações</label><textarea name="notes" maxlength="2000"></textarea></div></div><div class="actions"><button type="submit" id="v520SupplierSubmit">Cadastrar fornecedor</button><button type="button" class="secondary" id="v520SupplierCancel" hidden>Cancelar edição</button></div><div id="v520SupplierMsg" class="msg" hidden></div></form></div><div class="panel"><div class="ops-toolbar"><input id="v520SupplierSearch" type="search" placeholder="Pesquisar fornecedor, e-mail ou telefone"><button id="v520SupplierReload" type="button">Pesquisar</button></div><div id="v520Suppliers" class="table-wrap">Carregue os fornecedores cadastrados.</div></div><div class="panel"><h2>Vincular produto a fornecedor</h2><form id="v520SupplierProductForm"><div class="grid"><div class="field"><label>Fornecedor</label><select name="supplierId" id="v520LinkSupplier" required><option value="">Carregue fornecedores</option></select></div><div class="field"><label>Produto / variante</label><select name="variantId" id="v520LinkVariant" required><option value="">Carregue produtos</option></select></div><div class="field"><label>Custo unitário (R$)</label><input name="unitCost" type="number" min="0" step="0.01" required></div><div class="field"><label>Prazo de entrega (dias)</label><input name="leadTimeDays" type="number" min="0" step="1" value="0"></div><div class="field"><label><input type="checkbox" name="isPreferred" value="1"> Fornecedor preferencial</label></div></div><div class="actions"><button type="submit">Vincular produto</button></div><div id="v520SupplierProductMsg" class="msg" hidden></div></form><div id="v520SupplierProducts" class="table-wrap"></div></div><div class="panel"><h2>Nova ordem de compra</h2><form id="v520PurchaseForm"><div class="grid"><div class="field"><label>Fornecedor ativo</label><select name="supplierId" id="v520PurchaseSupplier" required><option value="">Carregue fornecedores</option></select></div><div class="field"><label>Variante / SKU</label><select name="variantId" id="v520PurchaseVariant" required><option value="">Carregue produtos</option></select></div><div class="field"><label>Quantidade</label><input name="quantity" type="number" min="1" step="1" required></div><div class="field"><label>Custo unitário (R$)</label><input name="unitCost" type="number" min="0" step="0.01" required></div><div class="field"><label>Previsão de entrega</label><input name="expectedDate" type="date"></div><div class="field"><label>Observações</label><input name="notes" maxlength="1000"></div></div><div class="actions"><button type="submit">Criar ordem de compra</button></div><div id="v520PurchaseMsg" class="msg" hidden></div></form><div id="v520PurchaseOrders" class="table-wrap"></div></div>'),
+      security: page("security","Administração e Segurança","Usuários, perfis, permissões, configurações e auditoria.",
+        '<div class="panel"><div class="quick-actions"><button type="button" data-v520-legacy="users">Usuários e permissões</button><button type="button" class="secondary" data-v520-audit>Consultar auditoria</button><button type="button" class="secondary" data-v520-legacy="settings">Configurações</button></div><div id="v520Audit" class="table-wrap" style="margin-top:16px"></div></div>')
+    };
+    Object.values(pages).forEach(p=>main.append(p));
+    const navSet = id => {
+      nav.querySelectorAll("[data-v520-module]").forEach(b=>{
+        const active=b.dataset.v520Module===id;
+        b.classList.toggle("active",active);
+        if(active)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");
+      });
+    };
+    const showLegacy = id => {
+      navSet(id);
+      const target=legacy[id];
+      if(target) target.click();
+    };
+    const showNew = id => {
+      document.querySelectorAll(".admin-page").forEach(p=>p.classList.toggle("active",p.dataset.page===id));
+      navSet(id);
+      window.scrollTo({top:0,behavior:"smooth"});
+      if(id==="crm") loadCustomers();
+      if(id==="inventory") loadInventory();
+      if(id==="logistics"){loadShipments();loadCarriers();loadRates();loadPartners();}
+      if(id==="suppliers"){loadSuppliers();loadPurchaseVariants();loadPurchases();loadSupplierProducts();}
+      if(id==="finance") loadFinance();
+    };
+    nav.addEventListener("click",event=>{
+      const button=event.target.closest("[data-v520-module]");
+      if(!button)return;
+      const id=button.dataset.v520Module;
+      if(["home","orders"].includes(id)) return showLegacy(id);
+      if(id==="products") return showNew("inventory");
+      if(id==="security") return showNew("security");
+      showNew(id);
+    });
+    main.addEventListener("click",async event=>{
+      const legacyButton=event.target.closest("[data-v520-legacy]");
+      if(legacyButton){showLegacy(legacyButton.dataset.v520Legacy);return}
+      if(event.target.closest("#v520CustomerReload"))loadCustomers();
+      if(event.target.closest("#v520InventoryReload"))loadInventory();
+      if(event.target.closest("#v520ShipmentReload"))loadShipments();
+      if(event.target.closest("#v520OpenShipmentOps")){showLegacy("orders");requestAnimationFrame(()=>document.querySelector('#opsNav [data-view="shipments"]')?.click());}
+      const shipmentAction=event.target.closest("[data-v520-shipment-action]");
+      if(shipmentAction){shipmentAction.disabled=true;try{const result=await api("admin/shipments/"+shipmentAction.dataset.id+"/"+shipmentAction.dataset.v520ShipmentAction,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});await loadShipments();msg("v520ShipmentMsg",result.message||"Ação de envio concluída.");}catch(e){msg("v520ShipmentMsg",e.message,true);shipmentAction.disabled=false}}
+      if(event.target.closest("[data-v520-audit]"))loadAudit();
+      if(event.target.closest("#v520SupplierReload"))loadSuppliers();
+      if(event.target.closest("#v520FinanceReload"))loadFinance();
+      if(event.target.closest("#v520CarrierReload"))loadCarriers();
+      if(event.target.closest("#v520PartnerReload"))loadPartners();
+      const supplierEdit=event.target.closest("[data-supplier-edit]");
+      if(supplierEdit){try{const data=await api("admin/suppliers/"+supplierEdit.dataset.supplierEdit);const s=data.supplier,form=document.getElementById("v520SupplierForm");for(const [key,value] of Object.entries({id:s.id,supplierType:s.supplier_type,name:s.name,legalName:s.legal_name,tradeName:s.trade_name,contactName:s.contact_name,email:s.email,phone:s.phone,postalCode:s.postal_code,street:s.street,number:s.number,complement:s.complement,district:s.district,city:s.city,state:s.state,status:s.status,notes:s.notes})){if(form.elements[key])form.elements[key].value=value||"";}document.getElementById("v520SupplierHeading").textContent="Editar fornecedor";document.getElementById("v520SupplierSubmit").textContent="Salvar alterações";document.getElementById("v520SupplierCancel").hidden=false;form.scrollIntoView({behavior:"smooth",block:"start"});}catch(e){msg("v520SupplierMsg",e.message,true)}}
+      const supplierDisable=event.target.closest("[data-supplier-disable]");
+      if(supplierDisable){if(confirm("Deseja desativar este fornecedor? O histórico será preservado.")){try{await api("admin/suppliers/"+supplierDisable.dataset.supplierDisable,{method:"DELETE"});loadSuppliers();}catch(e){msg("v520SupplierMsg",e.message,true)}}}
+      if(event.target.closest("#v520SupplierCancel"))resetSupplierForm();
+      const partnerAction=event.target.closest("[data-partner-action]");
+      if(partnerAction){const action=partnerAction.dataset.partnerAction,reason=action==="reject"?prompt("Informe o motivo da reprovação:"):"";if(action!=="reject"||reason){try{await api("admin/partners/"+partnerAction.dataset.id+"/"+action,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason})});loadPartners();}catch(e){msg("v520PartnerMsg",e.message,true)}}}
+      const purchaseAction=event.target.closest("[data-purchase-action]");
+      if(purchaseAction){purchaseAction.disabled=true;try{if(purchaseAction.dataset.purchaseAction==="order"){await api("admin/purchase-orders/"+purchaseAction.dataset.id+"/order",{method:"POST"});}else{const detail=await api("admin/purchase-orders/"+purchaseAction.dataset.id),items=(detail.items||[]).map(x=>({itemId:x.id,quantity:Number(x.quantity_ordered)-Number(x.quantity_received)})).filter(x=>x.quantity>0);if(!items.length)throw new Error("Não há saldo pendente para receber.");await api("admin/purchase-orders/"+purchaseAction.dataset.id+"/receive",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({items})});}await loadPurchases();await loadInventory();}catch(e){msg("v520PurchaseMsg",e.message,true);purchaseAction.disabled=false}}
+      const paid=event.target.closest("[data-finance-paid]");
+      if(paid){try{await api("admin/finance/transactions/"+paid.dataset.financePaid,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({status:"paid"})});loadFinance()}catch(e){msg("v520FinanceMsg",e.message,true)}}
+
+
+    });
+    main.addEventListener("keydown",event=>{
+      if(event.key==="Enter"&&event.target.id==="v520CustomerSearch")loadCustomers();
+      if(event.key==="Enter"&&event.target.id==="v520InventorySearch")loadInventory();
+      if(event.key==="Enter"&&event.target.id==="v520SupplierSearch")loadSuppliers();
+      if(event.key==="Enter"&&event.target.id==="v520FinanceSearch")loadFinance();
+      if(event.key==="Enter"&&event.target.id==="v520CarrierSearch")loadCarriers();
+
+    });
+    function page(id,title,description,body){
+      const section=document.createElement("section");
+      section.className="admin-page";
+      section.dataset.page=id;
+      section.innerHTML='<div class="page-heading"><div><h1>'+title+'</h1><p class="muted">'+description+'</p></div><span class="category-count">V5.2.0 · HOMOLOGAÇÃO</span></div>'+body;
+      return section;
+    }
+    async function loadInventory(){
+      const root=document.getElementById("v520Inventory");if(!root)return;root.innerHTML="<p class='muted'>Consultando estoque...</p>";
+      try{
+        const q=document.getElementById("v520InventorySearch")?.value||"",data=await api("admin/inventory?q="+encodeURIComponent(q)),rows=data.items||[];
+        const select=document.getElementById("v520MovementVariant");
+        if(select){const current=select.value;select.innerHTML='<option value="">Selecione a variante</option>'+rows.map(r=>'<option value="'+esc(r.variant_id)+'">'+esc(r.product_name+" · "+r.sku+" · saldo "+(Number(r.stock_quantity)-Number(r.reserved_quantity)))+'</option>').join("");if(current)select.value=current;}
+        root.innerHTML="<table><thead><tr><th>Produto</th><th>SKU</th><th>Físico</th><th>Reservado</th><th>Disponível</th><th>Mínimo</th><th>Alerta</th></tr></thead><tbody>"+rows.map(r=>{const available=Number(r.stock_quantity)-Number(r.reserved_quantity),low=available<=Number(r.minimum_stock);return "<tr><td>"+esc(r.product_name)+"</td><td>"+esc(r.sku)+"</td><td>"+Number(r.stock_quantity)+"</td><td>"+Number(r.reserved_quantity)+"</td><td>"+available+"</td><td>"+Number(r.minimum_stock)+"</td><td>"+(low?"Estoque baixo":"Normal")+"</td></tr>"}).join("")+(rows.length?"":"<tr><td colspan='7'>Nenhuma variante encontrada.</td></tr>")+"</tbody></table>";
+        const history=await api("admin/inventory/movements"),movements=history.movements||[];
+        document.getElementById("v520Movements").innerHTML="<table><thead><tr><th>Data</th><th>Produto</th><th>SKU</th><th>Movimento</th><th>Quantidade</th><th>Motivo</th></tr></thead><tbody>"+movements.slice(0,100).map(x=>"<tr><td>"+esc(x.created_at)+"</td><td>"+esc(x.product_name)+"</td><td>"+esc(x.sku)+"</td><td>"+esc(x.movement_type)+"</td><td>"+Number(x.quantity)+"</td><td>"+esc(x.reason)+"</td></tr>").join("")+(movements.length?"":"<tr><td colspan='6'>Sem movimentações.</td></tr>")+"</tbody></table>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+    async function loadCustomers(){
+      const root=document.getElementById("v520Customers");if(!root)return;
+      root.innerHTML='<p class="muted">Consultando clientes...</p>';
+      try{
+        const q=document.getElementById("v520CustomerSearch")?.value||"";
+        const data=await api("admin/customers?q="+encodeURIComponent(q));
+        const rows=data.customers||[];
+        root.innerHTML='<table><thead><tr><th>Cliente</th><th>E-mail</th><th>Telefone</th><th>Pedidos</th><th>Total pago</th><th>Status</th></tr></thead><tbody>'+
+          rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+esc(r.email)+'</td><td>'+esc(r.phone)+'</td><td>'+Number(r.orders_count||0)+'</td><td>'+money(r.paid_total_cents)+'</td><td>'+esc(r.status)+'</td></tr>').join("")+
+          (rows.length?"":'<tr><td colspan="6">Nenhum cliente encontrado.</td></tr>')+'</tbody></table>';
+      }catch(error){root.innerHTML='<div class="msg error">'+esc(error.message)+'</div>'}
+    }
+    async function loadShipments(){
+      const root=document.getElementById("v520Shipments");if(!root)return;
+      root.innerHTML='<p class="muted">Consultando envios...</p>';
+      try{
+        const data=await api("admin/shipments");
+        const rows=data.shipments||[];
+        root.innerHTML='<div id="v520ShipmentMsg" class="msg" hidden></div><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Transportadora</th><th>Rastreio</th><th>Status</th><th>Etiqueta</th><th>Ações</th></tr></thead><tbody>'+
+          rows.map(r=>{const actions=[];if(r.provider_order_id&&["in_cart","checkout_error"].includes(r.status))actions.push('<button type="button" data-v520-shipment-action="checkout" data-id="'+esc(r.id)+'">'+(r.status==="checkout_error"?"Tentar novamente":"Comprar")+'</button>');if(r.provider_order_id&&r.status==="purchased")actions.push('<button type="button" data-v520-shipment-action="generate" data-id="'+esc(r.id)+'">Gerar</button>');if(r.provider_order_id&&["generated","printed","received","posted","delivered"].includes(r.status))actions.push('<button type="button" data-v520-shipment-action="print" data-id="'+esc(r.id)+'">Imprimir</button>');if(r.provider_order_id&&["checkout_processing","checkout_pending_confirmation","checkout_unknown","purchased","generating","generated","printed","received","posted","delivered"].includes(r.status))actions.push('<button type="button" class="secondary" data-v520-shipment-action="tracking" data-id="'+esc(r.id)+'">'+(["checkout_processing","checkout_pending_confirmation","checkout_unknown"].includes(r.status)?"Verificar status":"Rastrear")+'</button>');return '<tr><td>'+esc(r.order_number)+'</td><td>'+esc(r.customer_name)+'</td><td>'+esc(r.carrier||"Melhor Envio")+'</td><td>'+(r.tracking_url?'<a href="'+esc(r.tracking_url)+'" target="_blank" rel="noopener noreferrer">'+esc(r.tracking_code||"Consultar")+'</a>':esc(r.tracking_code||"—"))+'</td><td>'+esc(({creating:"Preparando etiqueta",creation_error:"Criação recusada — pode corrigir e tentar",creation_unknown:"Criação sem confirmação — verificar carrinho",in_cart:"No carrinho do Melhor Envio",checkout_processing:"Compra em processamento",checkout_pending_confirmation:"Aguardando confirmação do Melhor Envio",checkout_unknown:"Compra sem confirmação — verificar",checkout_error:"Compra recusada — pode tentar novamente",purchased:"Etiqueta comprada",generating:"Aguardando geração",generated:"Etiqueta gerada",printed:"Etiqueta impressa",received:"Recebido na unidade",posted:"Postado",delivered:"Entregue",undelivered:"Entrega não concluída",paused:"Entrega pausada",suspended:"Envio suspenso",failed:"Falha",cancelled:"Cancelado",pending:"Pendente"})[r.status]||r.status)+'</td><td>'+(r.shipping_label_url?'<a href="'+esc(r.shipping_label_url)+'" target="_blank" rel="noopener noreferrer">Abrir etiqueta</a>':"—")+'</td><td>'+ (actions.join(" ")||"—")+'</td></tr>'}).join("")+
+          (rows.length?"":'<tr><td colspan="7">Nenhum envio encontrado.</td></tr>')+'</tbody></table>';
+      }catch(error){root.innerHTML='<div class="msg error">'+esc(error.message)+'</div>'}
+    }
+
+    main.addEventListener("submit",async event=>{
+      const form=event.target;
+      if(form.id==="v520MovementForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/inventory/movements",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...b,quantity:Number(b.quantity)})});form.reset();msg("v520MovementMsg","Movimentação registrada e auditada.");await loadInventory();}
+        catch(e){msg("v520MovementMsg",e.message,true)}
+      }
+      if(form.id==="v520SupplierProductForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/supplier-products",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({supplierId:b.supplierId,variantId:b.variantId,productId:document.querySelector('#v520LinkVariant option:checked')?.dataset.productId,unitCostCents:Math.round(Number(b.unitCost)*100),leadTimeDays:Number(b.leadTimeDays),isPreferred:form.elements.isPreferred.checked})});form.reset();msg("v520SupplierProductMsg","Produto vinculado ao fornecedor.");loadSupplierProducts();}
+        catch(e){msg("v520SupplierProductMsg",e.message,true)}
+      }
+      if(form.id==="v520PurchaseForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/purchase-orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({supplierId:b.supplierId,expectedDate:b.expectedDate,notes:b.notes,items:[{variantId:b.variantId,quantity:Number(b.quantity),unitCostCents:Math.round(Number(b.unitCost)*100)}]})});form.reset();msg("v520PurchaseMsg","Ordem de compra criada em rascunho.");loadPurchases();}
+        catch(e){msg("v520PurchaseMsg",e.message,true)}
+      }
+      if(form.id==="v520SupplierForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries()),id=b.id;delete b.id;
+        try{await api(id?"admin/suppliers/"+id:"admin/suppliers",{method:id?"PUT":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});resetSupplierForm();msg("v520SupplierMsg",id?"Fornecedor atualizado com sucesso.":"Fornecedor cadastrado com sucesso.");loadSuppliers();}
+        catch(e){msg("v520SupplierMsg",e.message,true)}
+      }
+      if(form.id==="v520AccountForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/finance/accounts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...b,openingBalanceCents:Math.round(Number(b.openingBalance)*100)})});form.reset();msg("v520AccountMsg","Conta financeira cadastrada.");loadFinance();}
+        catch(e){msg("v520AccountMsg",e.message,true)}
+      }
+      if(form.id==="v520FinanceForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/finance/transactions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...b,amountCents:Math.round(Number(b.amount)*100)})});form.reset();msg("v520FinanceMsg","Lançamento registrado.");loadFinance();}
+        catch(e){msg("v520FinanceMsg",e.message,true)}
+      }
+      if(form.id==="v520PartnerForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/partners",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});form.reset();msg("v520PartnerMsg","Parceiro cadastrado como pendente de análise.");loadPartners();}
+        catch(e){msg("v520PartnerMsg",e.message,true)}
+      }
+      if(form.id==="v520CarrierForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/carriers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...b,serviceRegions:b.serviceRegions.split(",").map(x=>x.trim()).filter(Boolean)})});form.reset();msg("v520CarrierMsg","Transportadora cadastrada.");loadCarriers();}
+        catch(e){msg("v520CarrierMsg",e.message,true)}
+      }
+      if(form.id==="v520RateForm"){
+        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
+        try{await api("admin/freight/rates",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:b.name,city:b.city,state:b.state,deliveryMode:b.deliveryMode,basePriceCents:Math.round(Number(b.base)*100),perKmCents:Math.round(Number(b.perKm)*100),minimumPriceCents:Math.round(Number(b.minimum)*100),pricePerKgCents:Math.round(Number(b.perKg)*100)})});msg("v520RateMsg","Regra de frete cadastrada.");loadRates();}
+        catch(e){msg("v520RateMsg",e.message,true)}
+      }
+    });
+    main.addEventListener("change",event=>{if(event.target.id==="v520FinanceType")loadFinance()});
+    function msg(id,value,error=false){const el=document.getElementById(id);if(el){el.hidden=false;el.textContent=value;el.classList.toggle("error",error)}}
+    function resetSupplierForm(){const form=document.getElementById("v520SupplierForm");if(!form)return;form.reset();form.elements.id.value="";document.getElementById("v520SupplierHeading").textContent="Cadastrar fornecedor";document.getElementById("v520SupplierSubmit").textContent="Cadastrar fornecedor";document.getElementById("v520SupplierCancel").hidden=true;}
+    async function loadSupplierProducts(){
+      const root=document.getElementById("v520SupplierProducts");if(!root)return;
+      try{const data=await api("admin/supplier-products"),rows=data.items||[];root.innerHTML="<h3>Produtos fornecidos</h3><table><thead><tr><th>Fornecedor</th><th>Produto</th><th>SKU</th><th>Custo</th><th>Prazo</th><th>Preferencial</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.supplier_name)+"</td><td>"+esc(r.product_name)+"</td><td>"+esc(r.sku||"—")+"</td><td>"+money(r.unit_cost_cents)+"</td><td>"+Number(r.lead_time_days)+" dias</td><td>"+(r.is_preferred?"Sim":"Não")+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='6'>Nenhum vínculo cadastrado.</td></tr>")+"</tbody></table>";}
+      catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+    async function loadPurchaseVariants(){
+      const selects=[document.getElementById("v520PurchaseVariant"),document.getElementById("v520LinkVariant")].filter(Boolean);
+      if(!selects.length)return;
+      try{const data=await api("admin/inventory"),rows=data.items||[];for(const select of selects){select.innerHTML='<option value="">Selecione variante</option>'+rows.map(r=>'<option value="'+esc(r.variant_id)+'" data-product-id="'+esc(r.product_id)+'">'+esc(r.product_name+" · "+r.sku)+'</option>').join("");}}
+      catch(e){for(const select of selects)select.innerHTML='<option value="">Falha ao carregar produtos</option>'}
+    }
+    async function loadPurchases(){
+      const root=document.getElementById("v520PurchaseOrders");if(!root)return;
+      try{const data=await api("admin/purchase-orders"),rows=data.purchaseOrders||[];root.innerHTML="<h3>Ordens de compra</h3><table><thead><tr><th>Ordem</th><th>Fornecedor</th><th>Itens</th><th>Total</th><th>Status</th><th>Ação</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.order_number)+"</td><td>"+esc(r.supplier_name)+"</td><td>"+Number(r.item_count)+"</td><td>"+money(r.subtotal_cents)+"</td><td>"+esc(r.status)+"</td><td>"+(r.status==="draft"?"<button type='button' data-purchase-action='order' data-id='"+esc(r.id)+"'>Enviar pedido</button>":r.status==="ordered"||r.status==="partially_received"?"<button type='button' data-purchase-action='receive' data-id='"+esc(r.id)+"'>Receber saldo</button>":"—")+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='6'>Nenhuma ordem de compra.</td></tr>")+"</tbody></table>";}
+      catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+    async function loadSuppliers(){
+      const root=document.getElementById("v520Suppliers");if(!root)return;root.innerHTML="<p class='muted'>Consultando fornecedores...</p>";
+      try{const q=document.getElementById("v520SupplierSearch")?.value||"",data=await api("admin/suppliers?q="+encodeURIComponent(q)),rows=data.suppliers||[];
+        const supplierSelect=document.getElementById("v520PurchaseSupplier");if(supplierSelect){const current=supplierSelect.value,opts=rows.filter(r=>r.status==="active").map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join("");supplierSelect.innerHTML='<option value="">Selecione fornecedor ativo</option>'+opts;if(current)supplierSelect.value=current;}
+        const linkSupplier=document.getElementById("v520LinkSupplier");if(linkSupplier){const current=linkSupplier.value,opts=rows.filter(r=>r.status==="active").map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join("");linkSupplier.innerHTML='<option value="">Selecione fornecedor ativo</option>'+opts;if(current)linkSupplier.value=current;}
+        root.innerHTML="<table><thead><tr><th>Fornecedor</th><th>Contato</th><th>Telefone</th><th>Localidade</th><th>Status</th><th>Ações</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.name)+"</td><td>"+esc(r.email||r.contact_name||"—")+"</td><td>"+esc(r.phone||"—")+"</td><td>"+esc([r.city,r.state].filter(Boolean).join("/"))+"</td><td>"+esc(r.status)+"</td><td><button type='button' data-supplier-edit='"+esc(r.id)+"'>Editar</button> "+(r.status!=="inactive"?"<button type='button' class='secondary' data-supplier-disable='"+esc(r.id)+"'>Desativar</button>":"—")+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='6'>Nenhum fornecedor cadastrado.</td></tr>")+"</tbody></table>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+    async function loadFinance(){
+      const root=document.getElementById("v520Transactions");if(!root)return;root.innerHTML="<p class='muted'>Consultando financeiro...</p>";
+      try{const q=document.getElementById("v520FinanceSearch")?.value||"",type=document.getElementById("v520FinanceType")?.value||"",data=await api("admin/finance/transactions?q="+encodeURIComponent(q)+"&type="+encodeURIComponent(type)),rows=data.transactions||[];
+        const total=(kind,status)=>((data.totals||[]).filter(x=>x.transaction_type===kind&&x.status===status).reduce((n,x)=>n+Number(x.amount_cents||0),0)/100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+        const cards=[["A pagar pendente",total("payable","pending")],["A receber pendente",total("receivable","pending")],["Pagamentos realizados",total("payable","paid")]];
+        document.getElementById("v520FinanceTotals").innerHTML=cards.map(x=>'<div class="stat-card"><span>'+x[0]+'</span><strong>'+x[1]+'</strong></div>').join("");
+        const account=document.querySelector('#v520FinanceForm select[name="accountId"]');if(account){const selected=account.value;account.innerHTML='<option value="">Não vinculada</option>'+(data.accounts||[]).map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+'</option>').join("");if(selected)account.value=selected;}
+        root.innerHTML="<table><thead><tr><th>Tipo</th><th>Descrição</th><th>Categoria</th><th>Valor</th><th>Vencimento</th><th>Status</th><th>Ação</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+(r.transaction_type==="payable"?"A pagar":"A receber")+"</td><td>"+esc(r.description)+"</td><td>"+esc(r.category)+"</td><td>"+money(r.amount_cents)+"</td><td>"+esc(r.due_date)+"</td><td>"+esc(r.status)+"</td><td>"+(r.status==="pending"||r.status==="overdue"?"<button type='button' data-finance-paid='"+esc(r.id)+"'>Baixar</button>":"—")+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='7'>Nenhum lançamento encontrado.</td></tr>")+"</tbody></table>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+    async function loadPartners(){
+      const root=document.getElementById("v520Partners");if(!root)return;root.innerHTML="<p class='muted'>Consultando parceiros...</p>";
+      try{const q=document.getElementById("v520PartnerSearch")?.value||"",data=await api("admin/partners?q="+encodeURIComponent(q)),rows=data.partners||[];
+        root.innerHTML="<table><thead><tr><th>Nome</th><th>Categoria</th><th>Contato</th><th>Localidade</th><th>Status</th><th>Ações</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.full_name)+"</td><td>"+esc(r.partner_category)+"</td><td>"+esc(r.email)+"<br>"+esc(r.phone)+"</td><td>"+esc([r.city,r.state].filter(Boolean).join("/"))+"</td><td>"+esc(r.status)+"</td><td>"+(r.status==="pending_review"?"<button type='button' data-partner-action='approve' data-id='"+esc(r.id)+"'>Aprovar</button> <button type='button' class='secondary' data-partner-action='reject' data-id='"+esc(r.id)+"'>Reprovar</button>":r.status==="approved"?"<button type='button' class='secondary' data-partner-action='suspend' data-id='"+esc(r.id)+"'>Suspender</button>":"—")+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='6'>Nenhum parceiro cadastrado.</td></tr>")+"</tbody></table>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+    async function loadCarriers(){
+      const root=document.getElementById("v520Carriers");if(!root)return;root.innerHTML="<p class='muted'>Consultando transportadoras...</p>";
+      try{const q=document.getElementById("v520CarrierSearch")?.value||"",data=await api("admin/carriers?q="+encodeURIComponent(q)),rows=data.carriers||[];
+        root.innerHTML="<table><thead><tr><th>Transportadora</th><th>Contato</th><th>Telefone</th><th>Regiões</th><th>Status</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.name)+"</td><td>"+esc(r.email||r.contact_name||"—")+"</td><td>"+esc(r.phone||"—")+"</td><td>"+esc((()=>{try{return JSON.parse(r.service_regions_json||"[]").join(", ")}catch{return ""}})())+"</td><td>"+esc(r.status)+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='5'>Nenhuma transportadora cadastrada.</td></tr>")+"</tbody></table>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+    async function loadRates(){
+      const root=document.getElementById("v520Rates");if(!root)return;root.innerHTML="<p class='muted'>Consultando regras...</p>";
+      try{const data=await api("admin/freight/rates"),rows=data.rates||[];
+        root.innerHTML="<table><thead><tr><th>Regra</th><th>Localidade</th><th>Modalidade</th><th>Base</th><th>Mínimo</th><th>Status</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.name)+"</td><td>"+esc(r.city+"/"+r.state)+"</td><td>"+esc(r.delivery_mode)+"</td><td>"+money(r.base_price_cents)+"</td><td>"+money(r.minimum_price_cents)+"</td><td>"+(r.active?"Ativa":"Inativa")+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='6'>Nenhuma regra cadastrada.</td></tr>")+"</tbody></table>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+    }
+
+    async function loadAudit(){
+      const root=document.getElementById("v520Audit");if(!root)return;
+      root.innerHTML='<p class="muted">Consultando trilha de auditoria...</p>';
+      try{
+        const data=await api("admin/audit?limit=100");
+        const rows=data.logs||[];
+        root.innerHTML='<h2>Registro de auditoria</h2><table><thead><tr><th>Data</th><th>Responsável</th><th>Ação</th><th>Entidade</th><th>Detalhes</th></tr></thead><tbody>'+
+          rows.map(r=>'<tr><td>'+esc(r.created_at)+'</td><td>'+esc(r.full_name||r.email)+'</td><td>'+esc(r.action)+'</td><td>'+esc(r.entity_type)+' / '+esc(r.entity_id)+'</td><td>'+esc(r.details_json)+'</td></tr>').join("")+
+          (rows.length?"":'<tr><td colspan="5">Nenhum evento registrado.</td></tr>')+'</tbody></table>';
+      }catch(error){root.innerHTML='<div class="msg error">'+esc(error.message)+'</div>'}
+    }
+  }
+})();

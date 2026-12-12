@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 node --check 'functions/api/[[path]].js'
+node --check 'admin/modules-v520.js'
 python3 - <<'PYCODE'
 import re, subprocess
 from pathlib import Path
@@ -18,8 +19,19 @@ from pathlib import Path
 root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
-files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
-for file in files: db.executescript(file.read_text(encoding='utf-8'))
+files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
+for file in files:
+    # A migration 0008 atualiza os Superadministradores já existentes no D1.
+    # Simula esse estado real antes de aplicar a nova migration no banco isolado.
+    if file.name == '0008_business_management_v5_2.sql':
+        db.executemany(
+            "INSERT INTO roles(id,name,description,is_system) VALUES(?,?,?,1)",
+            [
+                ('audit-superadmin','Superadministrador','Perfil de teste da homologação'),
+                ('audit-system-role','Operador Sistema','Perfil de sistema sem privilégios globais')
+            ]
+        )
+    db.executescript(file.read_text(encoding='utf-8'))
 assert db.execute('select count(*) from products').fetchone()[0] == 119
 assert db.execute('select count(*) from product_variants').fetchone()[0] == 119
 assert db.execute('select count(*) from categories where parent_id is null').fetchone()[0] == 27
@@ -44,6 +56,14 @@ assert db.execute("select count(*) from sqlite_master where type='table' and nam
 shipment_cols={r[1] for r in db.execute('pragma table_info(shipments)')}
 assert {'provider_order_id','provider_order_status','service_id','tracking_url','label_purchased_at','label_generated_at','label_printed_at','updated_at'} <= shipment_cols
 assert 'shipping_service_id' in {r[1] for r in db.execute('pragma table_info(orders)')}
+assert db.execute("select count(*) from sqlite_master where type='table' and name in ('suppliers','partners','partner_applications','partner_documents','partner_credentials','partner_vehicles','carriers','freight_rate_tables','freight_quotes','delivery_assignments','dispatch_documents','financial_accounts','financial_transactions','supplier_products','purchase_orders','purchase_order_items')").fetchone()[0] == 16
+assert db.execute("select minimum_price_cents from freight_rate_tables where id='v520-vitoria-taxi'").fetchone()[0] == 2000
+assert db.execute("select count(*) from permissions where module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
+assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id join permissions p on p.id=rp.permission_id where lower(r.name)='superadministrador' and p.module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
+assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id join permissions p on p.id=rp.permission_id where r.id='audit-system-role' and p.id like 'v520-%'").fetchone()[0] == 0
+purchase_item_sql=db.execute("select sql from sqlite_master where type='table' and name='purchase_order_items'").fetchone()[0]
+assert 'CHECK(quantity_received <= quantity_ordered)' in purchase_item_sql
+print('V5.2.0 business management schema + Vitória minimum freight + Superadmin permissions: OK')
 print('Melhor Envio OAuth schema + shipment metadata + label workflow: OK')
 
 # Verify checkout reservation does not deduct physical stock.
@@ -79,6 +99,9 @@ grep -q 'melhor-envio/oauth/callback' 'functions/api/[[path]].js'
 grep -q 'integration_credentials' 'functions/api/[[path]].js'
 grep -q 'product-edit-icon' 'admin/index.html'
 grep -q 'admin/shipments/create-label' 'functions/api/[[path]].js'
+grep -q 'await loadShipments();msg("v520ShipmentMsg"' 'admin/modules-v520.js'
+grep -q 'No carrinho do Melhor Envio' 'admin/modules-v520.js'
+grep -q 'Etiqueta comprada' 'admin/modules-v520.js'
 grep -q 'shipment/checkout' 'functions/api/[[path]].js'
 grep -q 'shipment/generate' 'functions/api/[[path]].js'
 grep -q 'shipment/print' 'functions/api/[[path]].js'
@@ -92,10 +115,27 @@ echo 'Cloudinary isolation, Melhor Envio OAuth, label lifecycle and admin UI: re
 # não repita a geração enquanto a solicitação anterior estiver em processamento,
 # e que a navegação administrativa abra a lista visível de produtos.
 grep -q 'Number(order.shipping_service_id)!==serviceId' 'functions/api/[[path]].js'
-grep -q "shipment.status!=='purchased'" 'functions/api/[[path]].js'
+grep -q "status='generating'.*status='purchased'" 'functions/api/[[path]].js'
 grep -q "showModule('products');const list=document.getElementById('productRows')" 'admin/index.html'
 grep -q '<th scope="col" class="action-column">Ação</th><th>Produto</th>' 'admin/index.html'
 grep -q '<td class="action-column"><button type="button" class="product-edit-icon"' 'admin/index.html'
+grep -q 'SELECT id FROM customers WHERE email' 'functions/api/[[path]].js'
+grep -q 'INSERT INTO customer_addresses' 'functions/api/[[path]].js'
+grep -q "postalCode:'CEP'" 'admin/index.html'
+grep -q "moduleLabels={audit:'Auditoria'" 'admin/index.html'
+grep -q 'v520-vitoria-taxi' 'database/migrations-v5/0008_business_management_v5_2.sql'
+grep -q 'admin/inventory/movements' 'functions/api/[[path]].js'
+grep -q 'admin/purchase-orders' 'functions/api/[[path]].js'
+grep -q 'admin/partners' 'functions/api/[[path]].js'
+grep -q "lower(r.name)='superadministrador'" 'database/migrations-v5/0008_business_management_v5_2.sql'
+grep -q 'A aprovação exige documentos cadastrados' 'functions/api/[[path]].js'
+grep -q 'Lançamentos baixados ou cancelados não podem ser reabertos' 'functions/api/[[path]].js'
+grep -q 'v520PurchaseForm' 'admin/modules-v520.js'
+grep -q 'v520PartnerForm' 'admin/modules-v520.js'
+grep -q 'v520AccountForm' 'admin/modules-v520.js'
+echo 'Partner document gate, financial state transitions and new admin forms: references OK'
+echo 'Inventory movements, purchase orders, partner review and Superadmin-only grants: references OK'
+echo 'CRM deduplication, saved delivery address, pt-BR permission labels and local freight baseline: references OK'
 echo 'Melhor Envio service binding, generation guard and product navigation/order: OK'
 
 grep -q 'admin/shipping/reconcile-service' 'functions/api/[[path]].js'
@@ -104,3 +144,51 @@ grep -q 'Mais de um serviço tem o mesmo preço pago' 'functions/api/[[path]].js
 grep -q 'migration 0005_melhor_envio_oauth_shipments.sql' 'functions/api/[[path]].js'
 grep -q 'recoverShippingService' 'admin/index.html'
 echo 'Legacy approved-order service recovery + D1 migration diagnostics: references OK'
+
+# Garantir que migrations novas não reutilizem prefixos numéricos.
+python3 - <<'PYCODE'
+from pathlib import Path
+import collections, re
+files=sorted(Path('database/migrations-v5').glob('*.sql'))
+prefixes=[m.group(1) for p in files if (m:=re.match(r'^(\d{4})_',p.name))]
+duplicates=sorted(k for k,v in collections.Counter(prefixes).items() if v>1)
+if duplicates:
+    raise SystemExit(f'Prefixos duplicados na pasta ativa de migrations: {duplicates}')
+if not Path('database/migrations-v5/0008_business_management_v5_2.sql').exists():
+    raise SystemExit('Migration empresarial V5.2.0 0008 ausente.')
+if Path('database/migrations-v5/0007_business_management_v5_2.sql').exists():
+    raise SystemExit('Migration empresarial antiga 0007 não pode permanecer.')
+print('Migration numbering + unique prefixes: OK')
+PYCODE
+
+# Melhor Envio: operações financeiras/logísticas com trava atômica e estados confirmados por webhook.
+grep -q "checkout_processing" 'functions/api/[[path]].js'
+grep -q "checkout_pending_confirmation" 'functions/api/[[path]].js'
+grep -q "checkout_unknown" 'functions/api/[[path]].js'
+grep -q "WHERE id=? AND status='checkout_processing'" 'functions/api/[[path]].js'
+grep -q 'meShipmentStatusIsStale' 'functions/api/[[path]].js'
+grep -q 'order.released' 'functions/api/[[path]].js'
+grep -q 'checkout_pending_confirmation' 'admin/modules-v520.js'
+grep -q 'checkout_unknown' 'admin/modules-v520.js'
+echo 'Melhor Envio: checkout atômico, confirmação por webhook e proteção contra eventos fora de ordem: OK'
+
+grep -q "!\['generated','printed','received','posted','delivered'\].includes(shipment.status)" 'functions/api/[[path]].js'
+grep -q 'shipment.${action}.error' 'functions/api/[[path]].js'
+echo 'Melhor Envio: auditoria das falhas e impressão somente após geração confirmada: OK'
+
+grep -q "creation_unknown" 'functions/api/[[path]].js'
+grep -q "creation_unknown" 'admin/modules-v520.js'
+grep -q "provider_order_id IS NULL" 'functions/api/[[path]].js'
+echo 'Melhor Envio: falhas ambíguas no carrinho bloqueiam repetição potencialmente duplicada: OK'
+
+grep -q 'stateClaim.meta?.changes' 'functions/api/[[path]].js'
+grep -q 'status=\?' 'functions/api/[[path]].js'
+grep -q 'concurrent_update' 'functions/api/[[path]].js'
+grep -q 'claim.meta?.changes' 'functions/api/[[path]].js'
+echo 'Melhor Envio/OAuth: reserva atômica e controle de concorrência em callback, etiqueta e rastreamento: OK'
+
+grep -q "checkout_pending_confirmation:'Aguardando confirmação do Melhor Envio'" 'admin/index.html'
+grep -q "creation_unknown:'Criação sem confirmação" 'admin/index.html'
+grep -q "!\['generated','printed','received','posted','delivered'\].includes(x.status)" 'admin/index.html'
+grep -q 'checkout_pending_confirmation' 'admin/modules-v520.js'
+echo 'Painel legado e V5.2.0: estados logísticos e bloqueios de ação sincronizados: OK'

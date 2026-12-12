@@ -1,9 +1,10 @@
-name: Validacao WOG COMPUTER V5.1.0
+name: Validacao WOG COMPUTER V5.2.0
 
 on:
   push:
     branches:
       - wog-5.1.0-homologacao
+      - wog-5.2.0-homologacao
   pull_request:
     branches:
       - wog-5.1.0-homologacao
@@ -26,5 +27,5 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Executar validacoes V5
+      - name: Executar validacoes V5.2.0
         run: bash scripts/validate-v5.sh

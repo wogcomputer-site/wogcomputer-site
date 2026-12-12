@@ -108,6 +108,12 @@ async function hasPermission(env, userId, module, action) {
 async function requirePermission(env, user, module, action) {
   return user && await hasPermission(env, user.id, module, action);
 }
+async function requireBusinessPermission(env,user,module,action){
+  if(!user)return false;
+  if(await hasPermission(env,user.id,module,action))return true;
+  const system=await env.DB.prepare("SELECT 1 AS ok FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.is_system=1 LIMIT 1").bind(user.id).first();
+  return !!system;
+}
 async function requireBody(request) {
   const body = await request.json().catch(() => null);
   return body && typeof body === "object" && !Array.isArray(body) ? body : null;
@@ -332,8 +338,9 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
 }
 
 function getMelhorEnvioSandboxUrl(env){
-  const configured=String(env.MELHORENVIO_API_URL||"").trim();
-  if(!configured)return null;
+  // Endpoint fixo do Sandbox como padrão: evita exigir uma variável redundante
+  // no Preview, mantendo a validação estrita de host e caminho logo abaixo.
+  const configured=String(env.MELHORENVIO_API_URL||"https://sandbox.melhorenvio.com.br/api/v2/me/shipment/calculate").trim();
   try{
     const target=new URL(configured);
     if(target.protocol!=="https:" ||
@@ -414,9 +421,41 @@ async function meApi(env,path,options={}) {
     "User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)",...(options.headers||{})
   }});
   const data=await response.json().catch(()=>null);
-  if(response.status===401) throw new Error("Autorização Melhor Envio expirada ou revogada. Reconecte o aplicativo.");
-  if(!response.ok) { console.error("[WOG] Melhor Envio API:",path,response.status,data?.message||data); throw new Error(`Melhor Envio retornou HTTP ${response.status}. Confira os dados do envio e as permissões concedidas.`); }
+  if(response.status===401) {
+    const error=new Error("Autorização Melhor Envio expirada ou revogada. Reconecte o aplicativo.");
+    error.providerHttpStatus=401;
+    throw error;
+  }
+  if(!response.ok) {
+    console.error("[WOG] Melhor Envio API:",path,response.status,data?.message||data);
+    const error=new Error(`Melhor Envio retornou HTTP ${response.status}. Confira os dados do envio e as permissões concedidas.`);
+    error.providerHttpStatus=response.status;
+    throw error;
+  }
   return data;
+}
+
+function meLocalShipmentStatus(providerStatus){
+  const status=String(providerStatus||"").toLowerCase();
+  return ({
+    created:"creating",pending:"in_cart",released:"purchased",generated:"generated",
+    received:"received",posted:"posted",delivered:"delivered",paid:"purchased",purchased:"purchased",cancelled:"cancelled",
+    undelivered:"undelivered",paused:"paused",suspended:"suspended"
+  })[status]||null;
+}
+function meShipmentRank(status){
+  return ({
+    creating:0,creation_error:0,in_cart:1,checkout_error:1,checkout_processing:2,
+    checkout_pending_confirmation:2,checkout_unknown:2,purchased:3,generating:4,
+    generated:5,printed:5,received:6,posted:7,undelivered:7,paused:7,suspended:7,
+    delivered:8,cancelled:-1
+  })[String(status||"").toLowerCase()]??-1;
+}
+function meShipmentStatusIsStale(currentStatus,nextStatus){
+  if(currentStatus==="cancelled"&&nextStatus!=="cancelled") return true;
+  if(nextStatus==="cancelled") return currentStatus==="delivered";
+  const currentRank=meShipmentRank(currentStatus),nextRank=meShipmentRank(nextStatus);
+  return currentRank>=0&&nextRank>=0&&nextRank<currentRank;
 }
 
 async function route(request, env) {
@@ -434,7 +473,8 @@ async function route(request, env) {
       const stateHash=await sha256(state);
       const stateRow=await env.DB.prepare("SELECT id,expires_at FROM oauth_states WHERE provider='melhor_envio' AND state_hash=? AND used_at IS NULL").bind(stateHash).first();
       if(!stateRow||Date.parse(stateRow.expires_at)<=Date.now()) return new Response("Solicitação OAuth expirada. Inicie a conexão novamente pelo painel.",{status:400});
-      await env.DB.prepare("UPDATE oauth_states SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL").bind(stateRow.id).run();
+      const stateClaim=await env.DB.prepare("UPDATE oauth_states SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP").bind(stateRow.id).run();
+      if(!stateClaim.meta?.changes) return new Response("Solicitação OAuth já utilizada ou expirada. Inicie a conexão novamente pelo painel.",{status:400});
       const redirectUri=String(env.MELHORENVIO_REDIRECT_URI||"");
       if(!redirectUri||redirectUri!==meCallbackUrl(request)) return new Response("Callback divergente. O endereço cadastrado no aplicativo deve ser idêntico ao callback do ambiente.",{status:400});
       const tokens=await meOAuthTokenRequest(env,{grant_type:"authorization_code",code});
@@ -459,19 +499,29 @@ async function route(request, env) {
     let event; try{event=JSON.parse(raw)}catch{return json({error:"Payload do webhook inválido."},400)}
     const providerId=text(event?.data?.id,120), eventName=text(event?.event,80), providerStatus=text(event?.data?.status||eventName.split(".").pop(),60).toLowerCase();
     if(!providerId||!eventName.startsWith("order.")) return json({error:"Evento de etiqueta inválido."},400);
-    const shipment=await env.DB.prepare("SELECT id,order_id,provider_order_status,tracking_code FROM shipments WHERE provider_order_id=? LIMIT 1").bind(providerId).first();
+    const shipment=await env.DB.prepare("SELECT id,order_id,provider_order_status,tracking_code,status FROM shipments WHERE provider_order_id=? LIMIT 1").bind(providerId).first();
     if(!shipment) return json({ok:true,ignored:true,message:"Etiqueta ainda não vinculada à base local."});
-    const map={created:"created",pending:"in_cart",released:"purchased",generated:"generated",received:"received",posted:"posted",delivered:"delivered",cancelled:"cancelled",undelivered:"undelivered",paused:"paused",suspended:"suspended"};
-    const localStatus=map[providerStatus]||providerStatus;
-    const tracking=String(event?.data?.tracking||"");
-    const trackingUrl=String(event?.data?.tracking_url||"");
-    await env.DB.prepare(`UPDATE shipments SET provider_order_status=?,status=?,tracking_code=COALESCE(NULLIF(?,''),tracking_code),tracking_url=COALESCE(NULLIF(?,''),tracking_url),
-      shipped_at=CASE WHEN ?='posted' THEN COALESCE(shipped_at,?) ELSE shipped_at END,
-      delivered_at=CASE WHEN ?='delivered' THEN COALESCE(delivered_at,?) ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
-      .bind(providerStatus,localStatus,tracking,trackingUrl,providerStatus,event?.data?.posted_at||new Date().toISOString(),providerStatus,event?.data?.delivered_at||new Date().toISOString(),shipment.id).run();
+    const localStatus=meLocalShipmentStatus(providerStatus);
+    if(!localStatus) return json({error:"Status do Melhor Envio não reconhecido."},422);
     const eventId=await sha256(raw);
     await env.DB.prepare("INSERT OR IGNORE INTO tracking_events(id,shipment_id,status,description,occurred_at) VALUES(?,?,?,?,?)")
-      .bind(eventId,shipment.id,localStatus,eventName,event?.data?.created_at||new Date().toISOString()).run();
+      .bind(eventId,shipment.id,localStatus,eventName,event?.data?.[providerStatus+"_at"]||event?.data?.created_at||new Date().toISOString()).run();
+    // Webhooks podem chegar fora de ordem. Nunca regredir uma etiqueta já avançada.
+    if(meShipmentStatusIsStale(shipment.status,localStatus))
+      return json({ok:true,ignored:true,reason:"stale_event",currentStatus:shipment.status});
+    const tracking=String(event?.data?.tracking||"");
+    const trackingUrl=String(event?.data?.tracking_url||"");
+    const shipmentUpdate=await env.DB.prepare(`UPDATE shipments SET provider_order_status=?,status=?,tracking_code=COALESCE(NULLIF(?,''),tracking_code),tracking_url=COALESCE(NULLIF(?,''),tracking_url),
+      label_purchased_at=CASE WHEN ?='released' THEN COALESCE(label_purchased_at,?) ELSE label_purchased_at END,
+      label_generated_at=CASE WHEN ?='generated' THEN COALESCE(label_generated_at,?) ELSE label_generated_at END,
+      shipped_at=CASE WHEN ?='posted' THEN COALESCE(shipped_at,?) ELSE shipped_at END,
+      delivered_at=CASE WHEN ?='delivered' THEN COALESCE(delivered_at,?) ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?`)
+      .bind(providerStatus,localStatus,tracking,trackingUrl,
+        providerStatus,event?.data?.paid_at||new Date().toISOString(),
+        providerStatus,event?.data?.generated_at||new Date().toISOString(),
+        providerStatus,event?.data?.posted_at||new Date().toISOString(),
+        providerStatus,event?.data?.delivered_at||new Date().toISOString(),shipment.id,shipment.status).run();
+    if(!shipmentUpdate.meta?.changes) return json({ok:true,ignored:true,reason:"concurrent_update"});
     await env.DB.prepare("UPDATE orders SET shipping_status=?,status=CASE WHEN ?='delivered' THEN 'delivered' WHEN ?='posted' AND payment_status='paid' THEN 'shipped' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
       .bind(localStatus,providerStatus,providerStatus,shipment.order_id).run();
     return json({ok:true});
@@ -768,12 +818,24 @@ async function route(request, env) {
     if(shippingMethod==="melhor_envio"&&(!address||!text(address.street,180)||!text(address.number,30)||!text(address.district,100)||!text(address.city,100)||!text(address.state,2)))return json({error:"Endereço de entrega incompleto."},400);
     const orderId=randomId(),orderNumber=`WOG-${new Date().toISOString().slice(2,10).replace(/-/g,"")}-${crypto.randomUUID().slice(0,6).toUpperCase()}`;
     const total=subtotal+shipping;
-    const customerId=randomId(),paymentId=randomId();
+    // CRM V5.2.0: reutiliza a ficha pelo e-mail normalizado para evitar duplicar o comprador.
+    const existingCustomer=await env.DB.prepare("SELECT id FROM customers WHERE email=? COLLATE NOCASE ORDER BY created_at ASC LIMIT 1").bind(email).first();
+    const customerId=existingCustomer?.id||randomId(),paymentId=randomId();
+    const customerStatement=existingCustomer
+      ? env.DB.prepare("UPDATE customers SET name=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,phone,customerId)
+      : env.DB.prepare("INSERT INTO customers(id,name,email,phone) VALUES(?,?,?,?)").bind(customerId,name,email,phone);
     const statements=[
-      env.DB.prepare("INSERT INTO customers(id,name,email,phone) VALUES(?,?,?,?)").bind(customerId,name,email,phone),
+      customerStatement,
       env.DB.prepare(`INSERT INTO orders(id,customer_id,order_number,status,subtotal_cents,shipping_cents,total_cents,payment_status,shipping_method,shipping_address_json,shipping_service_id)
         VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}),shippingMethod==='melhor_envio'?Number(body.shipping.serviceId):null)
     ];
+    if(shippingMethod==='melhor_envio'&&address){
+      const postalCode=text(address.postalCode||address.postal_code,9).replace(/\\D/g,"");
+      statements.push(env.DB.prepare(`INSERT INTO customer_addresses(id,customer_id,recipient,postal_code,street,number,complement,district,city,state,is_default)
+        SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=?) THEN 0 ELSE 1 END
+        WHERE NOT EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=? AND postal_code=? AND street=? AND number=?)`)
+        .bind(randomId(),customerId,name,postalCode,text(address.street,180),text(address.number,30),text(address.complement,120),text(address.district,100),text(address.city,100),text(address.state,2),customerId,customerId,postalCode,text(address.street,180),text(address.number,30)));
+    }
     for(const v of normalized){
       statements.push(env.DB.prepare("UPDATE product_variants SET reserved_quantity=reserved_quantity+? WHERE id=? AND (stock_quantity-reserved_quantity)>=?").bind(v.quantity,v.id,v.quantity));
       statements.push(env.DB.prepare("INSERT INTO order_items(id,order_id,variant_id,product_name_snapshot,sku_snapshot,quantity,unit_price_cents,total_cents) VALUES(?,?,?,?,?,?,?,?)")
@@ -1087,6 +1149,44 @@ async function route(request, env) {
     return json({shipments:result.results||[]});
   }
 
+  // Consulta os dados logísticos e cadastrais do pedido sem alterar pedido, pagamento ou estoque.
+  if (path === "admin/shipping/order-details" && method === "GET") {
+    if (!await requirePermission(env,user,"shipments","view")) return json({error:"Permissão insuficiente."},403);
+    const orderId=text(url.searchParams.get("orderId"),80);
+    if(!orderId)return json({error:"Informe o pedido."},400);
+    const order=await env.DB.prepare(`SELECT o.id,o.order_number,o.payment_status,o.shipping_method,o.shipping_address_json,o.shipping_service_id,c.name,c.email,c.phone
+      FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=?`).bind(orderId).first();
+    if(!order)return json({error:"Pedido não encontrado."},404);
+    let address={};try{address=JSON.parse(order.shipping_address_json||"{}")}catch{return json({error:"Endereço salvo no pedido inválido."},409)}
+    const {results:items=[]}=await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.variant_id,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm
+      FROM order_items oi LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE oi.order_id=?`).bind(orderId).all();
+    if(!items.length)return json({error:"O pedido não possui itens para calcular o pacote."},409);
+    const allWeights=items.every(x=>Number.isFinite(Number(x.weight_grams))&&Number(x.weight_grams)>0);
+    const weightGrams=allWeights?items.reduce((sum,x)=>sum+Number(x.weight_grams)*Number(x.quantity),0):null;
+    const allDimensions=items.every(x=>[x.package_height_cm,x.package_width_cm,x.package_length_cm].every(v=>Number.isFinite(Number(v))&&Number(v)>0));
+    let packageDimensions=null,dimensionNote="As dimensões não puderam ser calculadas com segurança: confira o cadastro logístico dos produtos e informe a embalagem manualmente.";
+    if(allDimensions){
+      const first=items[0],sameFootprint=items.every(x=>
+        Math.abs(Number(x.package_width_cm)-Number(first.package_width_cm))<0.01 &&
+        Math.abs(Number(x.package_length_cm)-Number(first.package_length_cm))<0.01);
+      if(sameFootprint){
+        packageDimensions={widthCm:Number(first.package_width_cm),lengthCm:Number(first.package_length_cm),
+          heightCm:items.reduce((sum,x)=>sum+Number(x.package_height_cm)*Number(x.quantity),0)};
+        dimensionNote="Dimensões estimadas pela soma vertical dos itens com a mesma base. Confira a embalagem física antes de comprar a etiqueta.";
+      }else if(items.length===1){
+        packageDimensions={widthCm:Number(first.package_width_cm),lengthCm:Number(first.package_length_cm),heightCm:Number(first.package_height_cm)};
+        dimensionNote="Dimensões copiadas do cadastro do produto. Confira a embalagem física antes de comprar a etiqueta.";
+      }
+    }
+    const cepCandidates=[address.postalCode,address.postal_code,address.zipCode,address.zip_code,address.cep,address.zip,address.zipcode,address.address?.postalCode,address.destination?.postalCode,address.shipping?.postalCode];
+    const postalCode=cepCandidates.map(v=>String(v||"").replace(/\\D/g,"")).find(v=>v.length===8)||"";
+    return json({order:{id:order.id,order_number:order.order_number,payment_status:order.payment_status,shipping_method:order.shipping_method,shipping_service_id:order.shipping_service_id},
+      customer:{name:order.name,email:order.email,phone:order.phone},address:{...address,postalCode:postalCode||address.postalCode||""},
+      package:{weightKg:weightGrams===null?null:Number((weightGrams/1000).toFixed(3)),...packageDimensions},
+      items:items.map(x=>({name:x.product_name_snapshot,quantity:Number(x.quantity),weightGrams:x.weight_grams??null})),
+      notes:[!allWeights?"Peso incompleto no cadastro de um ou mais produtos.":null,!packageDimensions?dimensionNote:dimensionNote].filter(Boolean)});
+  }
+
   if (path === "admin/shipping/eligible-orders" && method === "GET") {
     if (!await requirePermission(env,user,"shipments","view")) return json({error:"Permissão insuficiente."},403);
     const orderColumns=await env.DB.prepare("PRAGMA table_info(orders)").all();
@@ -1225,9 +1325,15 @@ async function route(request, env) {
     const items=await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.unit_price_cents FROM order_items oi WHERE oi.order_id=?`).bind(orderId).all();
     if(!items.results?.length) return json({error:"Pedido sem itens para declaração de conteúdo."},409);
     const shipmentId=existing?.id||randomId();
-    try { if(existing) await env.DB.prepare("UPDATE shipments SET carrier='Melhor Envio',status='creating',service_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='creation_error'").bind(serviceId,shipmentId).run(); else await env.DB.prepare("INSERT INTO shipments(id,order_id,carrier,status,service_id,updated_at) VALUES(?,?,?,'creating',?,CURRENT_TIMESTAMP)").bind(shipmentId,orderId,'Melhor Envio',serviceId).run(); }
-    catch { return json({error:"Não foi possível reservar a criação da etiqueta. Atualize a lista de envios."},409); }
-    const from={name:text(env.MELHORENVIO_FROM_NAME,160),email:text(env.MELHORENVIO_FROM_EMAIL,190),phone:String(env.MELHORENVIO_FROM_PHONE).replace(/\D/g,''),company_document:String(env.MELHORENVIO_FROM_CNPJ).replace(/\D/g,''),state_register:text(env.MELHORENVIO_FROM_STATE_REGISTER,40),address:text(env.MELHORENVIO_FROM_ADDRESS,180),number:text(env.MELHORENVIO_FROM_NUMBER,30),district:text(env.MELHORENVIO_FROM_DISTRICT,100),city:text(env.MELHORENVIO_FROM_CITY,100),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE).replace(/\D/g,''),state_abbr:text(env.MELHORENVIO_FROM_STATE_ABBR,2).toUpperCase()};
+    try {
+      if(existing){
+        const claim=await env.DB.prepare("UPDATE shipments SET carrier='Melhor Envio',status='creating',service_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='creation_error' AND provider_order_id IS NULL").bind(serviceId,shipmentId).run();
+        if(!claim.meta?.changes) return json({error:"Outro operador já iniciou a criação desta etiqueta. Atualize a lista de envios."},409);
+      }else{
+        await env.DB.prepare("INSERT INTO shipments(id,order_id,carrier,status,service_id,updated_at) VALUES(?,?,?,'creating',?,CURRENT_TIMESTAMP)").bind(shipmentId,orderId,'Melhor Envio',serviceId).run();
+      }
+    }catch { return json({error:"Não foi possível reservar a criação da etiqueta. Atualize a lista de envios."},409); }
+    const from={name:text(env.MELHORENVIO_FROM_NAME,160),email:text(env.MELHORENVIO_FROM_EMAIL,190),phone:String(env.MELHORENVIO_FROM_PHONE).replace(/\D/g,''),company_document:String(env.MELHORENVIO_FROM_CNPJ).replace(/\D/g,''),state_register:text(env.MELHORENVIO_FROM_STATE_REGISTER,40),address:text(env.MELHORENVIO_FROM_ADDRESS,180),number:text(env.MELHORENVIO_FROM_NUMBER,30),complement:text(env.MELHORENVIO_FROM_COMPLEMENT,120),district:text(env.MELHORENVIO_FROM_DISTRICT,100),city:text(env.MELHORENVIO_FROM_CITY,100),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE).replace(/\D/g,''),state_abbr:text(env.MELHORENVIO_FROM_STATE_ABBR,2).toUpperCase()};
     const to={name:text(address.recipient||order.name,160),email:text(order.email,190),phone:String(order.phone||'').replace(/\D/g,''),address:text(address.street,180),number:text(address.number,30),complement:text(address.complement,120),district:text(address.district,100),city:text(address.city,100),postal_code:String(address.postalCode||address.postal_code||'').replace(/\D/g,''),country_id:'BR',state_abbr:text(address.state,2).toUpperCase(),...(document.length===11?{document}:{company_document:document})};
     const products=items.results.map(x=>({name:text(x.product_name_snapshot,180),quantity:String(x.quantity),unitary_value:(Number(x.unit_price_cents)/100).toFixed(2)}));
     const payload={service:serviceId,from,to,products,volumes:[{height,width,length,weight}],options:{platform:'WOG COMPUTER',reminder:`Pedido ${order.order_number}`,insurance_value:Number(order.subtotal_cents)/100,receipt:false,own_hand:false,reverse:false,invoice:{key:invoiceKey},tags:[{tag:order.order_number,url:`${new URL(request.url).origin}/admin/`}]}};
@@ -1239,9 +1345,17 @@ async function route(request, env) {
       await audit(env,user.id,'shipment.label.cart','shipment',shipmentId,{orderNumber:order.order_number,providerOrderId:providerId},request);
       return json({ok:true,shipmentId,providerOrderId:providerId,message:'Etiqueta inserida no carrinho do Melhor Envio. Prossiga para comprar com o saldo da carteira Sandbox.'},201);
     } catch(error) {
-      await env.DB.prepare("UPDATE shipments SET status='creation_error',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(shipmentId).run();
+      const definiteRejection=[400,403,422].includes(Number(error?.providerHttpStatus));
+      const nextStatus=definiteRejection?'creation_error':'creation_unknown';
+      // Uma falha de rede ou erro interno pode ocorrer depois de o Melhor Envio
+      // criar a etiqueta. Não liberar nova tentativa sem conferir o carrinho remoto.
+      await env.DB.prepare("UPDATE shipments SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='creating' AND provider_order_id IS NULL")
+        .bind(nextStatus,shipmentId).run();
       console.error('[WOG] Falha ao inserir etiqueta no carrinho:',error?.message||error);
-      return json({error:error?.message||'Não foi possível inserir o envio no carrinho do Melhor Envio.'},502);
+      const safeMessage=definiteRejection
+        ?(error?.message||'O Melhor Envio recusou a criação da etiqueta. Corrija os dados e tente novamente.')
+        :'Não foi possível confirmar se o Melhor Envio criou a etiqueta. O pedido foi bloqueado para nova tentativa até a conferência do carrinho remoto, evitando duplicidade.';
+      return json({error:safeMessage,status:nextStatus},502);
     }
   }
 
@@ -1254,16 +1368,29 @@ async function route(request, env) {
     try {
       let result;
       if(action==='checkout') {
-        if(!['in_cart','checkout_error'].includes(shipment.status)) return json({error:'A etiqueta não está aguardando compra.'},409);
+        const claim=await env.DB.prepare("UPDATE shipments SET status='checkout_processing',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('in_cart','checkout_error')").bind(shipmentId).run();
+        if(!claim.meta?.changes) return json({error:'A compra já foi iniciada ou o estado do envio mudou. Atualize a lista antes de continuar.'},409);
         result=await meApi(env,'shipment/checkout',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id]})});
-        const state=String(result?.purchase?.orders?.[0]?.status||result?.orders?.[0]?.status||result?.status||'purchased');
-        await env.DB.prepare("UPDATE shipments SET status='purchased',provider_order_status=?,label_purchased_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(state,shipmentId).run();
+        const responseOrders=[
+          ...(Array.isArray(result?.purchase?.orders)?result.purchase.orders:[]),
+          ...(Array.isArray(result?.orders)?result.orders:[]),
+          ...(Array.isArray(result?.data?.orders)?result.data.orders:[])
+        ];
+        const matched=responseOrders.find(item=>String(item?.id||item?.order_id||'')===shipment.provider_order_id)||null;
+        const providerState=String(matched?.status||'').toLowerCase();
+        const confirmed=['released','paid','purchased'].includes(providerState);
+        const nextStatus=confirmed?'purchased':'checkout_pending_confirmation';
+        await env.DB.prepare("UPDATE shipments SET status=?,provider_order_status=COALESCE(NULLIF(? ,''),provider_order_status),label_purchased_at=CASE WHEN ?=1 THEN COALESCE(label_purchased_at,CURRENT_TIMESTAMP) ELSE label_purchased_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='checkout_processing'")
+          .bind(nextStatus,providerState,confirmed?1:0,shipmentId).run();
+        const current=await env.DB.prepare("SELECT status FROM shipments WHERE id=?").bind(shipmentId).first();
+        await audit(env,user.id,'shipment.checkout','shipment',shipmentId,{providerOrderId:shipment.provider_order_id,status:current?.status||nextStatus,providerStatus:providerState||null},request);
+        return json({ok:true,result,status:current?.status||nextStatus,message:current?.status==='purchased'?'Compra da etiqueta confirmada.': 'Solicitação aceita. Aguardando confirmação do pagamento pelo Melhor Envio; a geração será liberada automaticamente após o evento order.released.'});
       } else if(action==='generate') {
-        if(shipment.status!=='purchased') return json({error:shipment.status==='generating'||shipment.status==='generated'?'A geração já foi solicitada. Aguarde a atualização do Melhor Envio antes de tentar novamente.':'Compre a etiqueta antes de solicitar a geração.'},409);
+        const claim=await env.DB.prepare("UPDATE shipments SET status='generating',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='purchased'").bind(shipmentId).run();
+        if(!claim.meta?.changes) return json({error:shipment.status==='generating'||shipment.status==='generated'?'A geração já foi solicitada. Aguarde o evento de confirmação do Melhor Envio.':'Compre a etiqueta antes de solicitar a geração.'},409);
         result=await meApi(env,'shipment/generate',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id]})});
-        await env.DB.prepare("UPDATE shipments SET status='generating',provider_order_status='generating',label_generated_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(shipmentId).run();
       } else if(action==='print') {
-        if(!['generating','generated','printed','posted','delivered'].includes(shipment.status)) return json({error:'A etiqueta precisa estar gerada antes da impressão. Aguarde o processamento e tente novamente.'},409);
+        if(!['generated','printed','received','posted','delivered'].includes(shipment.status)) return json({error:'A etiqueta precisa ter a geração confirmada pelo Melhor Envio antes da impressão. Aguarde o evento de geração.'},409);
         result=await meApi(env,'shipment/print',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id],mode:'private'})});
         const labelUrl=String(result?.url||result?.data?.url||result?.[0]?.url||'');
         if(!labelUrl||!/^https:\/\//i.test(labelUrl)) throw new Error('O Melhor Envio ainda não disponibilizou o link privado da etiqueta. Aguarde alguns instantes e tente novamente.');
@@ -1273,22 +1400,36 @@ async function route(request, env) {
         const detail=result?.[shipment.provider_order_id]||result?.data?.[shipment.provider_order_id]||result?.orders?.[0]||result?.[0]||result||{};
         const tracking=String(detail?.tracking||detail?.tracking_code||detail?.codigo_rastreio||'');
         const providerStatus=String(detail?.status||detail?.shipment_status||'');
-        const normalized=providerStatus.toLowerCase();
-        const status=normalized.includes('delivered')||normalized.includes('entregue')?'delivered':normalized.includes('posted')||normalized.includes('postado')||normalized.includes('shipped')?'posted':normalized.includes('released')?'released':normalized.includes('undelivered')?'undelivered':normalized.includes('suspended')?'suspended':normalized.includes('pending')?'pending':shipment.status;
+        const nextStatus=meLocalShipmentStatus(providerStatus)||shipment.status;
+        const status=meShipmentStatusIsStale(shipment.status,nextStatus)?shipment.status:nextStatus;
         const trackingUrl=String(detail?.tracking_url||detail?.url||'');
-        await env.DB.prepare("UPDATE shipments SET tracking_code=COALESCE(NULLIF(? ,''),tracking_code),tracking_url=COALESCE(NULLIF(? ,''),tracking_url),provider_order_status=?,status=?,shipped_at=CASE WHEN ?='posted' AND shipped_at IS NULL THEN CURRENT_TIMESTAMP ELSE shipped_at END,delivered_at=CASE WHEN ?='delivered' AND delivered_at IS NULL THEN CURRENT_TIMESTAMP ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-          .bind(tracking,trackingUrl,providerStatus,status,status,status,shipmentId).run();
-        await env.DB.prepare("UPDATE orders SET shipping_status=?,status=CASE WHEN ?='delivered' THEN 'delivered' WHEN ?='posted' AND payment_status='paid' THEN 'shipped' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-          .bind(status,status,status,shipment.order_id).run();
-        if((tracking&&tracking!==shipment.tracking_code)||(providerStatus&&providerStatus!==shipment.provider_order_status)) await env.DB.prepare("INSERT INTO tracking_events(id,shipment_id,status,description,occurred_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP)")
-          .bind(randomId(),shipmentId,status,text(providerStatus||'Atualização de rastreamento',240)).run();
+        const trackingUpdate=await env.DB.prepare("UPDATE shipments SET tracking_code=COALESCE(NULLIF(? ,''),tracking_code),tracking_url=COALESCE(NULLIF(? ,''),tracking_url),provider_order_status=CASE WHEN ?=? THEN ? ELSE provider_order_status END,status=?,shipped_at=CASE WHEN ?='posted' AND shipped_at IS NULL THEN CURRENT_TIMESTAMP ELSE shipped_at END,delivered_at=CASE WHEN ?='delivered' AND delivered_at IS NULL THEN CURRENT_TIMESTAMP ELSE delivered_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?")
+          .bind(tracking,trackingUrl,status,nextStatus,providerStatus,status,status,status,shipmentId,shipment.status).run();
+        if(trackingUpdate.meta?.changes&&(status!==shipment.status||(tracking&&tracking!==shipment.tracking_code)||(providerStatus&&providerStatus!==shipment.provider_order_status))){
+          await env.DB.prepare("UPDATE orders SET shipping_status=?,status=CASE WHEN ?='delivered' THEN 'delivered' WHEN ?='posted' AND payment_status='paid' THEN 'shipped' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+            .bind(status,status,status,shipment.order_id).run();
+          await env.DB.prepare("INSERT INTO tracking_events(id,shipment_id,status,description,occurred_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP)")
+            .bind(randomId(),shipmentId,status,text(providerStatus||'Atualização de rastreamento',240)).run();
+        }
       }
       await audit(env,user.id,`shipment.${action}`,'shipment',shipmentId,{providerOrderId:shipment.provider_order_id},request);
       return json({ok:true,result,message:action==='checkout'?'Compra da etiqueta solicitada.':action==='generate'?'Geração solicitada; aguarde o processamento antes de imprimir.':action==='print'?'Etiqueta pronta para impressão.':'Rastreamento atualizado.'});
     } catch(error) {
-      if(action==='checkout') await env.DB.prepare("UPDATE shipments SET status='checkout_error',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(shipmentId).run();
+      if(action==='checkout'){
+        const definiteRejection=[400,403,422].includes(Number(error?.providerHttpStatus));
+        const nextStatus=definiteRejection?'checkout_error':'checkout_unknown';
+        await env.DB.prepare("UPDATE shipments SET status=?,provider_order_status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='checkout_processing'")
+          .bind(nextStatus,definiteRejection?'checkout_rejected':'checkout_outcome_unknown',shipmentId).run();
+      }
+      if(action==='generate'&&[400,403,422].includes(Number(error?.providerHttpStatus))){
+        await env.DB.prepare("UPDATE shipments SET status='purchased',provider_order_status='released',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='generating'").bind(shipmentId).run();
+      }
+      await audit(env,user.id,`shipment.${action}.error`,'shipment',shipmentId,{providerOrderId:shipment.provider_order_id,httpStatus:error?.providerHttpStatus||null,statusAfterFailure:action==='checkout'&&[400,403,422].includes(Number(error?.providerHttpStatus))?'checkout_error':action==='checkout'?'checkout_unknown':action==='generate'&&[400,403,422].includes(Number(error?.providerHttpStatus))?'purchased':'generating'},request);
       console.error(`[WOG] Melhor Envio ${action}:`,error?.message||error);
-      return json({error:error?.message||'Falha na operação do Melhor Envio.'},502);
+      const safeMessage=action==='checkout'&&![400,403,422].includes(Number(error?.providerHttpStatus))
+        ?'Não foi possível confirmar a resposta da compra. O envio foi bloqueado para nova tentativa até a conferência no Melhor Envio, evitando cobrança duplicada.'
+        :error?.message||'Falha na operação do Melhor Envio.';
+      return json({error:safeMessage},502);
     }
   }
   if (path === "admin/inventory" && method === "GET") {
@@ -1514,6 +1655,314 @@ async function route(request, env) {
     const {results=[]}=await env.DB.prepare(`SELECT a.id,a.action,a.entity_type,a.entity_id,a.details_json,a.created_at,u.email,u.full_name
       FROM audit_logs a LEFT JOIN admin_users u ON u.id=a.actor_user_id ORDER BY a.created_at DESC LIMIT ?`).bind(limit).all();
     return json({logs:results});
+  }
+
+
+
+  // V5.2.0 — Estoque: movimentações auditadas e saldo disponível protegido.
+  if(path==="admin/inventory" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"products","view")) return json({error:"Permissão insuficiente."},403);
+    const q=text(url.searchParams.get("q"),120), like="%"+q+"%";
+    const {results=[]}=await env.DB.prepare(`SELECT v.id AS variant_id,v.sku,v.variant_name,v.stock_quantity,v.reserved_quantity,v.minimum_stock,
+      p.id AS product_id,p.name AS product_name,p.status AS product_status
+      FROM product_variants v JOIN products p ON p.id=v.product_id
+      WHERE (?='' OR p.name LIKE ? OR v.sku LIKE ?) ORDER BY p.name,v.sku LIMIT 500`).bind(q,like,like).all();
+    return json({items:results,lowStock:results.filter(x=>Number(x.stock_quantity)-Number(x.reserved_quantity)<=Number(x.minimum_stock))});
+  }
+  if(path==="admin/inventory/movements" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"products","view")) return json({error:"Permissão insuficiente."},403);
+    const variantId=text(url.searchParams.get("variantId"),80);
+    const {results=[]}=await env.DB.prepare(`SELECT m.id,m.variant_id,m.movement_type,m.quantity,m.reason,m.reference_id,m.created_at,
+      v.sku,p.name AS product_name FROM inventory_movements m JOIN product_variants v ON v.id=m.variant_id
+      JOIN products p ON p.id=v.product_id WHERE (?='' OR m.variant_id=?) ORDER BY m.created_at DESC LIMIT 300`).bind(variantId,variantId).all();
+    return json({movements:results});
+  }
+  if(path==="admin/inventory/movements" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"products","update")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), variantId=text(body?.variantId,80), type=["entrada","venda","cancelamento","devolucao","ajuste","perda"].includes(body?.movementType)?body.movementType:null;
+    const quantity=Math.floor(Number(body?.quantity)), reason=text(body?.reason,240);
+    if(!variantId||!type||!Number.isSafeInteger(quantity)||quantity<=0||!reason) return json({error:"Informe produto/variante, tipo, quantidade positiva e justificativa."},400);
+    const sign=type==="entrada"||type==="cancelamento"||type==="devolucao"?1:type==="ajuste"?(body.direction==="increase"?1:-1):-1;
+    const variant=await env.DB.prepare("SELECT id,stock_quantity,reserved_quantity FROM product_variants WHERE id=?").bind(variantId).first();
+    if(!variant)return json({error:"Variante não encontrada."},404);
+    if(sign<0 && Number(variant.stock_quantity)-Number(variant.reserved_quantity)<quantity) return json({error:"Saldo disponível insuficiente para esta saída."},409);
+    const movementId=randomId();
+    const update=await env.DB.prepare("UPDATE product_variants SET stock_quantity=stock_quantity+? WHERE id=? AND stock_quantity+?>=reserved_quantity")
+      .bind(sign*quantity,variantId,sign*quantity).run();
+    if(!update.meta?.changes)return json({error:"Movimentação não permitida: o saldo ficaria abaixo da quantidade reservada."},409);
+    try{
+      await env.DB.prepare("INSERT INTO inventory_movements(variant_id,movement_type,quantity,reason,reference_id) VALUES(?,?,?,?,?)")
+        .bind(variantId,type,sign*quantity,reason,text(body.referenceId,100)||movementId).run();
+      await audit(env,user.id,"inventory.movement.create","product_variant",variantId,{movementType:type,quantity:sign*quantity,reason},request);
+    }catch(error){
+      await env.DB.prepare("UPDATE product_variants SET stock_quantity=? WHERE id=?").bind(variant.stock_quantity,variantId).run();
+      throw error;
+    }
+    return json({ok:true,movementId,stockQuantity:Number(variant.stock_quantity)+sign*quantity},201);
+  }
+
+  // V5.2.0 — Relacionamento fornecedor/produto e ordens de compra.
+  if(path==="admin/supplier-products" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
+    const supplierId=text(url.searchParams.get("supplierId"),80);
+    const {results=[]}=await env.DB.prepare(`SELECT sp.*,s.name AS supplier_name,p.name AS product_name,v.sku
+      FROM supplier_products sp JOIN suppliers s ON s.id=sp.supplier_id JOIN products p ON p.id=sp.product_id
+      LEFT JOIN product_variants v ON v.id=sp.variant_id WHERE (?='' OR sp.supplier_id=?) ORDER BY s.name,p.name LIMIT 500`).bind(supplierId,supplierId).all();
+    return json({items:results});
+  }
+  if(path==="admin/supplier-products" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), supplierId=text(body?.supplierId,80), productId=text(body?.productId,80), variantId=text(body?.variantId,80)||null;
+    const cost=Math.round(Number(body?.unitCostCents)), lead=Math.floor(Number(body?.leadTimeDays||0));
+    if(!supplierId||!productId||!Number.isSafeInteger(cost)||cost<0||!Number.isSafeInteger(lead)||lead<0) return json({error:"Informe fornecedor, produto, custo e prazo válidos."},400);
+    const supplier=await env.DB.prepare("SELECT id FROM suppliers WHERE id=? AND status='active'").bind(supplierId).first();
+    const product=await env.DB.prepare("SELECT id FROM products WHERE id=?").bind(productId).first();
+    const variant=variantId?await env.DB.prepare("SELECT id,product_id FROM product_variants WHERE id=?").bind(variantId).first():null;
+    if(!supplier||!product||(variantId&&(!variant||variant.product_id!==productId)))return json({error:"Fornecedor, produto ou variante inválidos/inativos."},400);
+    const id=randomId();
+    await env.DB.prepare("INSERT INTO supplier_products(id,supplier_id,product_id,variant_id,supplier_sku,unit_cost_cents,lead_time_days,is_preferred) VALUES(?,?,?,?,?,?,?,?)")
+      .bind(id,supplierId,productId,variantId,text(body.supplierSku,100),cost,lead,body.isPreferred?1:0).run();
+    await audit(env,user.id,"supplier.product.link","supplier_product",id,{supplierId,productId,variantId},request);
+    return json({ok:true,id},201);
+  }
+  if(path==="admin/purchase-orders" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare(`SELECT po.*,s.name AS supplier_name,
+      (SELECT COUNT(*) FROM purchase_order_items i WHERE i.purchase_order_id=po.id) AS item_count
+      FROM purchase_orders po JOIN suppliers s ON s.id=po.supplier_id ORDER BY po.created_at DESC LIMIT 300`).all();
+    return json({purchaseOrders:results});
+  }
+  const purchaseDetailMatch=path.match(/^admin\/purchase-orders\/([a-f0-9-]+)$/i);
+  if(purchaseDetailMatch && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"suppliers","view"))return json({error:"Permissão insuficiente."},403);
+    const order=await env.DB.prepare("SELECT po.*,s.name AS supplier_name FROM purchase_orders po JOIN suppliers s ON s.id=po.supplier_id WHERE po.id=?").bind(purchaseDetailMatch[1]).first();
+    if(!order)return json({error:"Ordem de compra não encontrada."},404);
+    const {results=[]}=await env.DB.prepare("SELECT id,variant_id,description_snapshot,sku_snapshot,quantity_ordered,quantity_received,unit_cost_cents,total_cents FROM purchase_order_items WHERE purchase_order_id=?").bind(order.id).all();
+    return json({purchaseOrder:order,items:results});
+  }
+  if(path==="admin/purchase-orders" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), supplierId=text(body?.supplierId,80), items=Array.isArray(body?.items)?body.items.slice(0,100):[];
+    if(!supplierId||!items.length)return json({error:"Selecione o fornecedor e ao menos um item."},400);
+    const supplier=await env.DB.prepare("SELECT id FROM suppliers WHERE id=? AND status='active'").bind(supplierId).first();
+    if(!supplier)return json({error:"Fornecedor inexistente ou inativo."},400);
+    let total=0;const normalized=[];
+    for(const item of items){
+      const variantId=text(item?.variantId,80), qty=Math.floor(Number(item?.quantity)), unit=Math.round(Number(item?.unitCostCents));
+      if(!variantId||!Number.isSafeInteger(qty)||qty<=0||!Number.isSafeInteger(unit)||unit<0)return json({error:"Item de compra com quantidade ou custo inválido."},400);
+      const variant=await env.DB.prepare("SELECT v.id,v.product_id,v.sku,p.name FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.id=?").bind(variantId).first();
+      if(!variant)return json({error:"Uma das variantes selecionadas não existe."},400);
+      const line=qty*unit;if(!Number.isSafeInteger(line)||!Number.isSafeInteger(total+line))return json({error:"Valor total da compra excede o limite permitido."},400);
+      total+=line;normalized.push({variant,...{quantity:qty,unit,line}});
+    }
+    const id=randomId(), orderNumber="OC-"+new Date().toISOString().replace(/[-:TZ.]/g,"").slice(0,14)+"-"+id.slice(0,6).toUpperCase();
+    const statements=[env.DB.prepare("INSERT INTO purchase_orders(id,order_number,supplier_id,status,expected_date,subtotal_cents,notes,created_by) VALUES(?,?,?,'draft',?,?,?,?)").bind(id,orderNumber,supplierId,text(body.expectedDate,10)||null,total,text(body.notes,1000),user.id)];
+    for(const x of normalized)statements.push(env.DB.prepare("INSERT INTO purchase_order_items(id,purchase_order_id,product_id,variant_id,description_snapshot,sku_snapshot,quantity_ordered,unit_cost_cents,total_cents) VALUES(?,?,?,?,?,?,?,?,?)").bind(randomId(),id,x.variant.product_id,x.variant.id,x.variant.name,x.variant.sku,x.quantity,x.unit,x.line));
+    await env.DB.batch(statements);await audit(env,user.id,"purchase_order.create","purchase_order",id,{orderNumber,supplierId,totalCents:total,itemCount:normalized.length},request);
+    return json({ok:true,id,orderNumber,totalCents:total},201);
+  }
+  const purchaseMatch=path.match(/^admin\/purchase-orders\/([a-f0-9-]+)\/(order|receive|cancel)$/i);
+  if(purchaseMatch && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    const id=purchaseMatch[1], action=purchaseMatch[2], order=await env.DB.prepare("SELECT id,status FROM purchase_orders WHERE id=?").bind(id).first();
+    if(!order)return json({error:"Ordem de compra não encontrada."},404);
+    if(action==="order"){
+      if(order.status!=="draft")return json({error:"Somente ordens em rascunho podem ser enviadas."},409);
+      await env.DB.prepare("UPDATE purchase_orders SET status='ordered',ordered_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
+    }else if(action==="cancel"){
+      if(["received","cancelled"].includes(order.status))return json({error:"Esta ordem não pode ser cancelada."},409);
+      await env.DB.prepare("UPDATE purchase_orders SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
+    }else{
+      if(!["ordered","partially_received"].includes(order.status))return json({error:"A ordem precisa estar enviada para receber mercadoria."},409);
+      const body=await requireBody(request), receipts=Array.isArray(body?.items)?body.items:[];
+      if(!receipts.length)return json({error:"Informe as quantidades recebidas por item."},400);
+      const statements=[], receivedTotal=await env.DB.prepare("SELECT COUNT(*) AS n FROM purchase_order_items WHERE purchase_order_id=?").bind(id).first();
+      if(receipts.length>Number(receivedTotal?.n||0))return json({error:"Itens recebidos inválidos."},400);
+      for(const receipt of receipts){
+        const itemId=text(receipt?.itemId,80), qty=Math.floor(Number(receipt?.quantity));
+        if(!itemId||!Number.isSafeInteger(qty)||qty<=0)return json({error:"Quantidade recebida inválida."},400);
+        const item=await env.DB.prepare("SELECT id,variant_id,quantity_ordered,quantity_received FROM purchase_order_items WHERE id=? AND purchase_order_id=?").bind(itemId,id).first();
+        if(!item||qty>Number(item.quantity_ordered)-Number(item.quantity_received))return json({error:"Quantidade recebida excede o saldo da ordem."},409);
+        statements.push(env.DB.prepare("UPDATE purchase_order_items SET quantity_received=quantity_received+? WHERE id=?").bind(qty,itemId));
+        statements.push(env.DB.prepare("UPDATE product_variants SET stock_quantity=stock_quantity+? WHERE id=?").bind(qty,item.variant_id));
+        statements.push(env.DB.prepare("INSERT INTO inventory_movements(variant_id,movement_type,quantity,reason,reference_id) VALUES(?,'entrada',?,'Recebimento de ordem de compra',?)").bind(item.variant_id,qty,id));
+      }
+      await env.DB.batch(statements);
+      const remaining=await env.DB.prepare("SELECT SUM(quantity_ordered-quantity_received) AS pending FROM purchase_order_items WHERE purchase_order_id=?").bind(id).first();
+      const status=Number(remaining?.pending||0)===0?"received":"partially_received";
+      await env.DB.prepare("UPDATE purchase_orders SET status=?,received_at=CASE WHEN ?='received' THEN CURRENT_TIMESTAMP ELSE received_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(status,status,id).run();
+    }
+    await audit(env,user.id,"purchase_order."+action,"purchase_order",id,{},request);
+    return json({ok:true});
+  }
+
+  // V5.2.0 — Gestão de parceiros e ciclo de entregas (sem liberar cadastro público).
+  if(path==="admin/partners" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"partners","view"))return json({error:"Permissão insuficiente."},403);
+    const q=text(url.searchParams.get("q"),120), status=text(url.searchParams.get("status"),40), like="%"+q+"%";
+    const {results=[]}=await env.DB.prepare("SELECT id,partner_category,person_type,full_name,company_name,email,phone,city,state,status,registration_source,created_at FROM partners WHERE (?='' OR full_name LIKE ? OR company_name LIKE ? OR email LIKE ? OR phone LIKE ?) AND (?='' OR status=?) ORDER BY created_at DESC LIMIT 500").bind(q,like,like,like,like,status,status).all();
+    return json({partners:results});
+  }
+  if(path==="admin/partners" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"partners","manage"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), category=["transport_company","motoboy","taxi","private_driver","supplier","service_provider"].includes(body?.partnerCategory)?body.partnerCategory:null;
+    const personType=["individual","company"].includes(body?.personType)?body.personType:null, name=text(body?.fullName,180), email=text(body?.email,190).toLowerCase(), phone=text(body?.phone,40);
+    if(!category||!personType||!name||!/^\S+@\S+\.\S+$/.test(email)||!phone)return json({error:"Informe categoria, tipo, nome, e-mail e telefone válidos."},400);
+    const id=randomId();await env.DB.prepare("INSERT INTO partners(id,partner_category,person_type,full_name,company_name,email,phone,city,state,status,registration_source) VALUES(?,?,?,?,?,?,?,?,?,'pending_review','admin')").bind(id,category,personType,name,text(body.companyName,180),email,phone,text(body.city,100),text(body.state,2).toUpperCase()).run();
+    await audit(env,user.id,"partner.create","partner",id,{category,status:"pending_review"},request);
+    return json({ok:true,id},201);
+  }
+  const partnerMatch=path.match(/^admin\/partners\/([a-f0-9-]+)\/(approve|reject|suspend)$/i);
+  if(partnerMatch && method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"partners","review"))return json({error:"Permissão insuficiente."},403);
+    const id=partnerMatch[1],action=partnerMatch[2],body=await requireBody(request),partner=await env.DB.prepare("SELECT id,status FROM partners WHERE id=?").bind(id).first();
+    if(!partner)return json({error:"Parceiro não encontrado."},404);
+    if(action==="approve"){
+      const documents=await env.DB.prepare("SELECT COUNT(*) AS total,SUM(CASE WHEN status='approved' THEN 1 ELSE 0 END) AS approved FROM partner_documents WHERE partner_id=?").bind(id).first();
+      if(Number(documents?.total||0)===0||Number(documents?.approved||0)!==Number(documents?.total||0))return json({error:"A aprovação exige documentos cadastrados e todos aprovados pela análise administrativa."},409);
+      await env.DB.prepare("UPDATE partners SET status='approved',approved_at=CURRENT_TIMESTAMP,approved_by=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,id).run();
+    }else if(action==="reject"){
+      const reason=text(body?.reason,500);if(!reason)return json({error:"Informe o motivo da reprovação."},400);
+      await env.DB.prepare("UPDATE partners SET status='rejected',rejected_at=CURRENT_TIMESTAMP,rejected_by=?,rejection_reason=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,reason,id).run();
+    }else{
+      await env.DB.prepare("UPDATE partners SET status='suspended',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
+    }
+    await audit(env,user.id,"partner."+action,"partner",id,{previousStatus:partner.status},request);
+    return json({ok:true});
+  }
+
+  // V5.2.0 — Contas financeiras e painel de caixa gerencial.
+  if(path==="admin/finance/accounts" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"finance","view"))return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare("SELECT id,name,account_type,opening_balance_cents,active FROM financial_accounts ORDER BY name").all();
+    return json({accounts:results});
+  }
+  if(path==="admin/finance/accounts" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"finance","manage"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),name=text(body?.name,120),type=["cash","bank","payment_gateway","wallet","other"].includes(body?.accountType)?body.accountType:null,balance=Math.round(Number(body?.openingBalanceCents||0));
+    if(!name||!type||!Number.isSafeInteger(balance))return json({error:"Informe nome, tipo e saldo inicial válido."},400);
+    const id=randomId();await env.DB.prepare("INSERT INTO financial_accounts(id,name,account_type,opening_balance_cents) VALUES(?,?,?,?)").bind(id,name,type,balance).run();
+    await audit(env,user.id,"finance.account.create","financial_account",id,{name,type},request);return json({ok:true,id},201);
+  }
+
+  // V5.2.0 — Fornecedores: operações reais protegidas por permissão e auditoria.
+  if(path==="admin/suppliers" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
+    const q=text(url.searchParams.get("q"),120), like="%"+q+"%";
+    const {results=[]}=await env.DB.prepare("SELECT id,supplier_type,name,legal_name,trade_name,contact_name,email,phone,city,state,status,created_at,updated_at FROM suppliers WHERE (?='' OR name LIKE ? OR legal_name LIKE ? OR trade_name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 500").bind(q,like,like,like,like,like).all();
+    return json({suppliers:results});
+  }
+  if(path==="admin/suppliers" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), name=text(body?.name,180), supplierType=["individual","company"].includes(body?.supplierType)?body.supplierType:null;
+    const email=text(body?.email,190).toLowerCase(), phone=text(body?.phone,40);
+    if(!name||!supplierType||(!email&&!phone)) return json({error:"Informe nome, tipo e ao menos um contato (e-mail ou telefone)."},400);
+    const id=randomId(), status=["active","inactive","blocked"].includes(body?.status)?body.status:"pending";
+    try{
+      await env.DB.prepare("INSERT INTO suppliers(id,supplier_type,name,legal_name,trade_name,contact_name,email,phone,postal_code,street,number,complement,district,city,state,status,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id,supplierType,name,text(body.legalName,180),text(body.tradeName,180),text(body.contactName,160),email,phone,text(body.postalCode,9),text(body.street,180),text(body.number,30),text(body.complement,100),text(body.district,100),text(body.city,100),text(body.state,2).toUpperCase(),status,text(body.notes,2000)).run();
+      await audit(env,user.id,"supplier.create","supplier",id,{name,status},request);
+      return json({ok:true,id},201);
+    }catch(error){return json({error:"Não foi possível cadastrar o fornecedor. Verifique os dados e tente novamente."},400)}
+  }
+  const supplierMatch=path.match(/^admin\/suppliers\/([a-f0-9-]+)$/i);
+  if(supplierMatch && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
+    const supplier=await env.DB.prepare("SELECT id,supplier_type,name,legal_name,trade_name,contact_name,email,phone,postal_code,street,number,complement,district,city,state,status,notes,created_at,updated_at FROM suppliers WHERE id=?").bind(supplierMatch[1]).first();
+    if(!supplier)return json({error:"Fornecedor não encontrado."},404);
+    return json({supplier});
+  }
+  if(supplierMatch && method==="PUT"){
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    const id=supplierMatch[1], body=await requireBody(request), name=text(body?.name,180), supplierType=["individual","company"].includes(body?.supplierType)?body.supplierType:null;
+    if(!name||!supplierType) return json({error:"Informe nome e tipo de fornecedor."},400);
+    const status=["pending","active","inactive","blocked"].includes(body.status)?body.status:"pending";
+    const result=await env.DB.prepare("UPDATE suppliers SET supplier_type=?,name=?,legal_name=?,trade_name=?,contact_name=?,email=?,phone=?,postal_code=?,street=?,number=?,complement=?,district=?,city=?,state=?,status=?,notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(supplierType,name,text(body.legalName,180),text(body.tradeName,180),text(body.contactName,160),text(body.email,190).toLowerCase(),text(body.phone,40),text(body.postalCode,9),text(body.street,180),text(body.number,30),text(body.complement,100),text(body.district,100),text(body.city,100),text(body.state,2).toUpperCase(),status,text(body.notes,2000),id).run();
+    if(!result.meta?.changes)return json({error:"Fornecedor não encontrado."},404);
+    await audit(env,user.id,"supplier.update","supplier",id,{name,status},request);
+    return json({ok:true});
+  }
+  if(supplierMatch && method==="DELETE"){
+    if(!await requireBusinessPermission(env,user,"suppliers","manage")) return json({error:"Permissão insuficiente."},403);
+    const result=await env.DB.prepare("UPDATE suppliers SET status='inactive',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(supplierMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"Fornecedor não encontrado."},404);
+    await audit(env,user.id,"supplier.deactivate","supplier",supplierMatch[1],{},request);
+    return json({ok:true});
+  }
+
+  // V5.2.0 — Financeiro gerencial. Não duplica transações de gateways.
+  if(path==="admin/finance/transactions" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"finance","view")) return json({error:"Permissão insuficiente."},403);
+    const q=text(url.searchParams.get("q"),120), like="%"+q+"%", type=text(url.searchParams.get("type"),20);
+    const {results=[]}=await env.DB.prepare("SELECT t.id,t.account_id,t.order_id,t.transaction_type,t.category,t.description,t.amount_cents,t.due_date,t.paid_at,t.status,t.external_reference,t.created_at,a.name AS account_name,o.order_number FROM financial_transactions t LEFT JOIN financial_accounts a ON a.id=t.account_id LEFT JOIN orders o ON o.id=t.order_id WHERE (?='' OR t.description LIKE ? OR t.category LIKE ? OR t.external_reference LIKE ? OR o.order_number LIKE ?) AND (?='' OR t.transaction_type=?) ORDER BY CASE WHEN t.status='pending' THEN 0 WHEN t.status='overdue' THEN 1 ELSE 2 END,t.due_date ASC,t.created_at DESC LIMIT 500").bind(q,like,like,like,like,type,type).all();
+    const totals=await env.DB.prepare("SELECT transaction_type,status,COUNT(*) AS quantity,COALESCE(SUM(amount_cents),0) AS amount_cents FROM financial_transactions GROUP BY transaction_type,status").all();
+    const accounts=await env.DB.prepare("SELECT id,name,account_type,opening_balance_cents,active FROM financial_accounts WHERE active=1 ORDER BY name").all();
+    return json({transactions:results,totals:totals.results||[],accounts:accounts.results||[]});
+  }
+  if(path==="admin/finance/transactions" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"finance","manage")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), type=["receivable","payable"].includes(body?.transactionType)?body.transactionType:null;
+    const category=text(body?.category,80), description=text(body?.description,240), amount=Math.round(Number(body?.amountCents));
+    const dueDate=text(body?.dueDate,10), accountId=text(body?.accountId,80)||null;
+    if(!type||!category||!description||!Number.isSafeInteger(amount)||amount<=0||!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return json({error:"Informe tipo, categoria, descrição, valor positivo e vencimento válido."},400);
+    if(accountId && !await env.DB.prepare("SELECT id FROM financial_accounts WHERE id=? AND active=1").bind(accountId).first()) return json({error:"Conta financeira não encontrada ou inativa."},400);
+    const id=randomId();
+    await env.DB.prepare("INSERT INTO financial_transactions(id,account_id,transaction_type,category,description,amount_cents,due_date,status,external_reference,created_by) VALUES(?,?,?,?,?,?,?,'pending',?,?)")
+      .bind(id,accountId,type,category,description,amount,dueDate,text(body.externalReference,160)||null,user.id).run();
+    await audit(env,user.id,"finance.transaction.create","financial_transaction",id,{type,amountCents:amount,dueDate},request);
+    return json({ok:true,id},201);
+  }
+  const financeMatch=path.match(/^admin\/finance\/transactions\/([a-f0-9-]+)$/i);
+  if(financeMatch && method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"finance","manage")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), status=["paid","cancelled"].includes(body?.status)?body.status:null;
+    if(!status)return json({error:"Status financeiro inválido. Utilize baixa ou cancelamento."},400);
+    const reason=text(body?.reason,500);
+    if(status==="cancelled"&&!reason)return json({error:"Informe o motivo do cancelamento."},400);
+    const current=await env.DB.prepare("SELECT id,status FROM financial_transactions WHERE id=?").bind(financeMatch[1]).first();
+    if(!current)return json({error:"Lançamento não encontrado."},404);
+    if(!["pending","overdue"].includes(current.status))return json({error:"Lançamentos baixados ou cancelados não podem ser reabertos ou alterados."},409);
+    const result=await env.DB.prepare("UPDATE financial_transactions SET status=?,paid_at=CASE WHEN ?='paid' THEN CURRENT_TIMESTAMP ELSE NULL END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('pending','overdue')")
+      .bind(status,status,financeMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"O lançamento foi alterado por outra operação. Atualize a tela."},409);
+    await audit(env,user.id,"finance.transaction.status","financial_transaction",financeMatch[1],{status,reason},request);
+    return json({ok:true});
+  }
+
+  // V5.2.0 — Cadastro de transportadoras e regras de frete local.
+  if(path==="admin/carriers" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"carriers","view")) return json({error:"Permissão insuficiente."},403);
+    const q=text(url.searchParams.get("q"),120), like="%"+q+"%";
+    const {results=[]}=await env.DB.prepare("SELECT id,name,contact_name,email,phone,service_regions_json,status,contract_reference,created_at FROM carriers WHERE (?='' OR name LIKE ? OR contact_name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 500").bind(q,like,like,like,like).all();
+    return json({carriers:results});
+  }
+  if(path==="admin/carriers" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"carriers","manage")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), name=text(body?.name,180);
+    if(!name)return json({error:"Informe o nome da transportadora."},400);
+    const regions=Array.isArray(body.serviceRegions)?body.serviceRegions.map(x=>text(x,100)).filter(Boolean).slice(0,30):[];
+    const id=randomId(), status=["active","inactive","blocked"].includes(body.status)?body.status:"pending";
+    await env.DB.prepare("INSERT INTO carriers(id,name,contact_name,email,phone,service_regions_json,status,contract_reference,notes) VALUES(?,?,?,?,?,?,?,?,?)")
+      .bind(id,name,text(body.contactName,160),text(body.email,190).toLowerCase(),text(body.phone,40),JSON.stringify(regions),status,text(body.contractReference,120),text(body.notes,2000)).run();
+    await audit(env,user.id,"carrier.create","carrier",id,{name,status},request);
+    return json({ok:true,id},201);
+  }
+  if(path==="admin/freight/rates" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"freight","view")) return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare("SELECT id,name,city,state,delivery_mode,base_price_cents,per_km_cents,minimum_price_cents,price_per_kg_cents,active,valid_from,valid_until FROM freight_rate_tables ORDER BY state,city,delivery_mode").all();
+    return json({rates:results});
+  }
+  if(path==="admin/freight/rates" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"freight","manage")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request), name=text(body?.name,160), city=text(body?.city,100), state=text(body?.state,2).toUpperCase(), mode=["taxi","motoboy","private_driver","carrier"].includes(body?.deliveryMode)?body.deliveryMode:null;
+    const base=Math.round(Number(body?.basePriceCents||0)), perKm=Math.round(Number(body?.perKmCents||0)), minimum=Math.round(Number(body?.minimumPriceCents||0)), perKg=Math.round(Number(body?.pricePerKgCents||0));
+    if(!name||!city||state.length!==2||!mode||[base,perKm,minimum,perKg].some(n=>!Number.isSafeInteger(n)||n<0))return json({error:"Informe região, modalidade e valores válidos em centavos."},400);
+    const id=randomId();
+    await env.DB.prepare("INSERT INTO freight_rate_tables(id,name,city,state,delivery_mode,base_price_cents,per_km_cents,minimum_price_cents,price_per_kg_cents,active) VALUES(?,?,?,?,?,?,?,?,?,1)")
+      .bind(id,name,city,state,mode,base,perKm,minimum,perKg).run();
+    await audit(env,user.id,"freight.rate.create","freight_rate_table",id,{city,state,mode,minimum},request);
+    return json({ok:true,id},201);
   }
 
   return json({error:"Rota não encontrada."},404);
