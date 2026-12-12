@@ -418,9 +418,13 @@ async function meOAuthTokenRequest(env,payload) {
   return data;
 }
 async function getMelhorEnvioAccessToken(env) {
-  // Compatibilidade temporária com o token Sandbox anterior; OAuth é preferencial.
+  // No Sandbox, permite priorizar o token de teste gerado no painel do Melhor Envio.
+  // Se não houver token direto configurado, mantém o fluxo OAuth com tokens criptografados no D1.
+  const directToken=String(env.MELHORENVIO_TOKEN||"").trim();
+  if(directToken) return directToken;
+
   const row=await meTokenRow(env).catch(()=>null);
-  if(!row) return env.MELHORENVIO_TOKEN||null;
+  if(!row) return null;
   const expiry=Date.parse(row.expires_at||"");
   if(Number.isFinite(expiry)&&expiry>Date.now()+5*60*1000) return meDecrypt(env,row.access_token_enc);
   const refresh=await meDecrypt(env,row.refresh_token_enc);
