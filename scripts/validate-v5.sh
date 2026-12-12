@@ -195,6 +195,7 @@ echo 'Painel legado e V5.2.0: estados logísticos e bloqueios de ação sincroni
 
 
 # V5.2.2 — Melhor Envio: distinção fiscal NF-e/DC-e e impressão DACE.
+grep -q 'function isValidCpfCnpj' 'functions/api/[[path]].js'
 grep -q "documentType==='commercial'" 'functions/api/[[path]].js'
 grep -q "documentType==='non_commercial'" 'functions/api/[[path]].js'
 grep -q "options.invoice={key:invoiceKey}" 'functions/api/[[path]].js'
