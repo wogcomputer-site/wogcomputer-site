@@ -49,3 +49,17 @@ A recuperação:
 - não inventa nem escolhe serviço quando a tarifa atual diverge ou há mais de uma correspondência.
 
 A ação é compatível com o pedido de homologação antigo que ficou sem o serviço gravado. Para novas compras, o checkout V5.1.0 já persiste o identificador do serviço selecionado.
+
+
+## Proteção operacional complementar — revisão V5.2.0
+
+- A compra da etiqueta utiliza uma transição atômica para `checkout_processing`, impedindo duplo clique ou duas requisições concorrentes.
+- Uma resposta HTTP aceita sem confirmação explícita do pedido permanece em `checkout_pending_confirmation`; a geração só é liberada após o evento autenticado `order.released` ou consulta de status que confirme `released`.
+- Falha de rede/timeout na compra vira `checkout_unknown`, sem botão para repetir a compra. A ação administrativa disponível é verificar o status remoto.
+- Somente rejeições HTTP inequívocas (400, 403 ou 422) voltam para `checkout_error`, permitindo correção e nova tentativa.
+- A geração também é protegida por transição atômica. Falha ambígua permanece em `generating`, impedindo nova solicitação até confirmação pelo webhook/rastreamento.
+- Impressão somente é liberada após o status `generated` ou posterior.
+- Webhooks e consultas manuais não permitem regressão de status quando eventos chegam fora de ordem; estados cancelados permanecem encerrados.
+- Falhas ambíguas ao inserir no carrinho viram `creation_unknown`; não se repete o POST sem conferir o carrinho remoto.
+
+O Sandbox é de simulação. O ciclo de status do Sandbox avança automaticamente e deve ser observado por webhook/rastreamento; não representa uma postagem real. Consulte a documentação oficial de [webhooks](https://docs.melhorenvio.com.br/docs/webhooks) e [Sandbox](https://docs.melhorenvio.com.br/docs/sandbox).

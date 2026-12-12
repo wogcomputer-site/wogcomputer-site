@@ -452,6 +452,7 @@ function meShipmentRank(status){
   })[String(status||"").toLowerCase()]??-1;
 }
 function meShipmentStatusIsStale(currentStatus,nextStatus){
+  if(currentStatus==="cancelled"&&nextStatus!=="cancelled") return true;
   if(nextStatus==="cancelled") return currentStatus==="delivered";
   const currentRank=meShipmentRank(currentStatus),nextRank=meShipmentRank(nextStatus);
   return currentRank>=0&&nextRank>=0&&nextRank<currentRank;
@@ -1336,9 +1337,17 @@ async function route(request, env) {
       await audit(env,user.id,'shipment.label.cart','shipment',shipmentId,{orderNumber:order.order_number,providerOrderId:providerId},request);
       return json({ok:true,shipmentId,providerOrderId:providerId,message:'Etiqueta inserida no carrinho do Melhor Envio. Prossiga para comprar com o saldo da carteira Sandbox.'},201);
     } catch(error) {
-      await env.DB.prepare("UPDATE shipments SET status='creation_error',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(shipmentId).run();
+      const definiteRejection=[400,403,422].includes(Number(error?.providerHttpStatus));
+      const nextStatus=definiteRejection?'creation_error':'creation_unknown';
+      // Uma falha de rede ou erro interno pode ocorrer depois de o Melhor Envio
+      // criar a etiqueta. Não liberar nova tentativa sem conferir o carrinho remoto.
+      await env.DB.prepare("UPDATE shipments SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='creating' AND provider_order_id IS NULL")
+        .bind(nextStatus,shipmentId).run();
       console.error('[WOG] Falha ao inserir etiqueta no carrinho:',error?.message||error);
-      return json({error:error?.message||'Não foi possível inserir o envio no carrinho do Melhor Envio.'},502);
+      const safeMessage=definiteRejection
+        ?(error?.message||'O Melhor Envio recusou a criação da etiqueta. Corrija os dados e tente novamente.')
+        :'Não foi possível confirmar se o Melhor Envio criou a etiqueta. O pedido foi bloqueado para nova tentativa até a conferência do carrinho remoto, evitando duplicidade.';
+      return json({error:safeMessage,status:nextStatus},502);
     }
   }
 

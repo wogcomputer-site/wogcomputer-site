@@ -173,5 +173,10 @@ grep -q 'checkout_unknown' 'admin/modules-v520.js'
 echo 'Melhor Envio: checkout atômico, confirmação por webhook e proteção contra eventos fora de ordem: OK'
 
 grep -q "!\['generated','printed','received','posted','delivered'\].includes(shipment.status)" 'functions/api/[[path]].js'
-grep -q "shipment.checkout.error" 'functions/api/[[path]].js'
+grep -q 'shipment.${action}.error' 'functions/api/[[path]].js'
 echo 'Melhor Envio: auditoria das falhas e impressão somente após geração confirmada: OK'
+
+grep -q "creation_unknown" 'functions/api/[[path]].js'
+grep -q "creation_unknown" 'admin/modules-v520.js'
+grep -q "provider_order_id IS NULL" 'functions/api/[[path]].js'
+echo 'Melhor Envio: falhas ambíguas no carrinho bloqueiam repetição potencialmente duplicada: OK'
