@@ -439,7 +439,7 @@ function meLocalShipmentStatus(providerStatus){
   const status=String(providerStatus||"").toLowerCase();
   return ({
     created:"creating",pending:"in_cart",released:"purchased",generated:"generated",
-    received:"received",posted:"posted",delivered:"delivered",cancelled:"cancelled",
+    received:"received",posted:"posted",delivered:"delivered",paid:"purchased",purchased:"purchased",cancelled:"cancelled",
     undelivered:"undelivered",paused:"paused",suspended:"suspended"
   })[status]||null;
 }
@@ -1366,13 +1366,14 @@ async function route(request, env) {
         await env.DB.prepare("UPDATE shipments SET status=?,provider_order_status=COALESCE(NULLIF(? ,''),provider_order_status),label_purchased_at=CASE WHEN ?=1 THEN COALESCE(label_purchased_at,CURRENT_TIMESTAMP) ELSE label_purchased_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='checkout_processing'")
           .bind(nextStatus,providerState,confirmed?1:0,shipmentId).run();
         const current=await env.DB.prepare("SELECT status FROM shipments WHERE id=?").bind(shipmentId).first();
+        await audit(env,user.id,'shipment.checkout','shipment',shipmentId,{providerOrderId:shipment.provider_order_id,status:current?.status||nextStatus,providerStatus:providerState||null},request);
         return json({ok:true,result,status:current?.status||nextStatus,message:current?.status==='purchased'?'Compra da etiqueta confirmada.': 'Solicitação aceita. Aguardando confirmação do pagamento pelo Melhor Envio; a geração será liberada automaticamente após o evento order.released.'});
       } else if(action==='generate') {
         const claim=await env.DB.prepare("UPDATE shipments SET status='generating',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='purchased'").bind(shipmentId).run();
         if(!claim.meta?.changes) return json({error:shipment.status==='generating'||shipment.status==='generated'?'A geração já foi solicitada. Aguarde o evento de confirmação do Melhor Envio.':'Compre a etiqueta antes de solicitar a geração.'},409);
         result=await meApi(env,'shipment/generate',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id]})});
       } else if(action==='print') {
-        if(!['generating','generated','printed','posted','delivered'].includes(shipment.status)) return json({error:'A etiqueta precisa estar gerada antes da impressão. Aguarde o processamento e tente novamente.'},409);
+        if(!['generated','printed','received','posted','delivered'].includes(shipment.status)) return json({error:'A etiqueta precisa ter a geração confirmada pelo Melhor Envio antes da impressão. Aguarde o evento de geração.'},409);
         result=await meApi(env,'shipment/print',{method:'POST',body:JSON.stringify({orders:[shipment.provider_order_id],mode:'private'})});
         const labelUrl=String(result?.url||result?.data?.url||result?.[0]?.url||'');
         if(!labelUrl||!/^https:\/\//i.test(labelUrl)) throw new Error('O Melhor Envio ainda não disponibilizou o link privado da etiqueta. Aguarde alguns instantes e tente novamente.');
@@ -1406,6 +1407,7 @@ async function route(request, env) {
       if(action==='generate'&&[400,403,422].includes(Number(error?.providerHttpStatus))){
         await env.DB.prepare("UPDATE shipments SET status='purchased',provider_order_status='released',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='generating'").bind(shipmentId).run();
       }
+      await audit(env,user.id,`shipment.${action}.error`,'shipment',shipmentId,{providerOrderId:shipment.provider_order_id,httpStatus:error?.providerHttpStatus||null,statusAfterFailure:action==='checkout'&&[400,403,422].includes(Number(error?.providerHttpStatus))?'checkout_error':action==='checkout'?'checkout_unknown':action==='generate'&&[400,403,422].includes(Number(error?.providerHttpStatus))?'purchased':'generating'},request);
       console.error(`[WOG] Melhor Envio ${action}:`,error?.message||error);
       const safeMessage=action==='checkout'&&![400,403,422].includes(Number(error?.providerHttpStatus))
         ?'Não foi possível confirmar a resposta da compra. O envio foi bloqueado para nova tentativa até a conferência no Melhor Envio, evitando cobrança duplicada.'

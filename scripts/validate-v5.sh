@@ -171,3 +171,7 @@ grep -q 'order.released' 'functions/api/[[path]].js'
 grep -q 'checkout_pending_confirmation' 'admin/modules-v520.js'
 grep -q 'checkout_unknown' 'admin/modules-v520.js'
 echo 'Melhor Envio: checkout atômico, confirmação por webhook e proteção contra eventos fora de ordem: OK'
+
+grep -q "!\['generated','printed','received','posted','delivered'\].includes(shipment.status)" 'functions/api/[[path]].js'
+grep -q "shipment.checkout.error" 'functions/api/[[path]].js'
+echo 'Melhor Envio: auditoria das falhas e impressão somente após geração confirmada: OK'
