@@ -1456,7 +1456,7 @@ async function route(request, env) {
       } else if(action==='dace') {
         if(!['generated','printed','received','posted','delivered'].includes(shipment.status))
           return json({error:'A DACE só pode ser solicitada após a geração confirmada do envio.'},409);
-        result=await meApi(`imprimir/dace/pdf/${encodeURIComponent(shipment.provider_order_id)}`,{method:'GET'});
+        result=await meApi(env,`imprimir/dace/pdf/${encodeURIComponent(shipment.provider_order_id)}`,{method:'GET'});
         const daceUrl=String(result?.url||result?.data?.url||result?.link||'');
         let validDaceUrl=false; try{validDaceUrl=new URL(daceUrl).protocol==='https:';}catch{}
         if(!validDaceUrl)
