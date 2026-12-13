@@ -1343,7 +1343,6 @@ async function route(request, env) {
     const height=Number(body.heightCm),width=Number(body.widthCm),length=Number(body.lengthCm),weight=Number(body.weightKg);
     if(!orderId||!Number.isInteger(serviceId)||serviceId<=0) return json({error:"Selecione o pedido e informe o código do serviço cotado."},400);
     if(!['commercial','non_commercial'].includes(documentType)) return json({error:"Selecione o tipo fiscal do envio."},400);
-    if(!isValidCpfCnpj(document)) return json({error:"Informe CPF/CNPJ verdadeiro do destinatário com dígitos verificadores válidos. Não utilize dados fictícios."},400);
     if(documentType==='commercial' && invoiceKey.length!==44) return json({error:"Envio comercial exige a chave verdadeira da NF-e com 44 dígitos. Sem NF-e, não classifique uma venda como DC-e."},400);
     if(documentType==='non_commercial' && invoiceKey) return json({error:"Para DC-e, não informe chave de NF-e."},400);
     if(documentType==='non_commercial' && !nonCommercialConfirmed) return json({error:"Confirme que a operação é realmente não comercial e elegível à DC-e."},400);
