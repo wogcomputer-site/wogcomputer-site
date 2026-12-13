@@ -791,6 +791,15 @@ async function route(request, env) {
     if(!env.MP_ACCESS_TOKEN)return json({error:"Pagamento ainda não configurado. O administrador deve cadastrar as credenciais do Mercado Pago."},503);
     const customer=body.customer||{}, name=text(customer.name,160), email=text(customer.email,190).toLowerCase(), phone=text(customer.phone,30);
     if(!name||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!phone)return json({error:"Informe nome, e-mail e telefone válidos."},400);
+    const recipientDocument=String(customer.document||"").replace(/\D/g,"");
+    const recipientDocumentType=recipientDocument.length===11?"cpf":recipientDocument.length===14?"cnpj":"";
+    if(body.shipping?.method==="melhor_envio"&&!isValidCpfCnpj(recipientDocument))
+      return json({error:"Informe um CPF ou CNPJ válido do destinatário para a entrega pelo Melhor Envio."},400);
+    let recipientDocumentEnc=null;
+    if(recipientDocument){
+      try{recipientDocumentEnc=await meEncrypt(env,recipientDocument)}
+      catch(error){console.error("[WOG] Falha ao proteger documento fiscal:",error?.message||error);return json({error:"Não foi possível proteger os dados fiscais. O pedido não foi criado; contate a administração."},503)}
+    }
     const method=["pix","credit_card","debit_card","boleto"].includes(body.paymentMethod)?body.paymentMethod:"pix";
     const paymentSetting=await env.DB.prepare("SELECT value_json FROM store_settings WHERE key='payment_methods'").first();
     let enabledMethods={pix:true,credit_card:true,debit_card:true,boleto:true};
@@ -845,8 +854,8 @@ async function route(request, env) {
       : env.DB.prepare("INSERT INTO customers(id,name,email,phone) VALUES(?,?,?,?)").bind(customerId,name,email,phone);
     const statements=[
       customerStatement,
-      env.DB.prepare(`INSERT INTO orders(id,customer_id,order_number,status,subtotal_cents,shipping_cents,total_cents,payment_status,shipping_method,shipping_address_json,shipping_service_id)
-        VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}),shippingMethod==='melhor_envio'?Number(body.shipping.serviceId):null)
+      env.DB.prepare(`INSERT INTO orders(id,customer_id,order_number,status,subtotal_cents,shipping_cents,total_cents,payment_status,shipping_method,shipping_address_json,shipping_service_id,recipient_document_enc,recipient_document_type)
+        VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?,?,?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}),shippingMethod==='melhor_envio'?Number(body.shipping.serviceId):null,recipientDocumentEnc,recipientDocumentType)
     ];
     if(shippingMethod==='melhor_envio'&&address){
       const postalCode=text(address.postalCode||address.postal_code,9).replace(/\\D/g,"");
@@ -1092,6 +1101,14 @@ async function route(request, env) {
     if(type==="order"){
       const order=await env.DB.prepare("SELECT o.*,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.id=? LIMIT 1").bind(id).first();
       if(!order)return json({error:"Pedido não encontrado."},404);
+      let fiscalDocumentMasked=null;
+      if(order.recipient_document_enc){
+        try{const digits=await meDecrypt(env,order.recipient_document_enc);fiscalDocumentMasked=digits.length===11?digits.replace(/^(\d{3})\d{6}(\d{2})$/,"$1.***.***-$2"):digits.replace(/^(\d{2})\d{8}(\d{4})$/,"$1.****.****/$2");}
+        catch{fiscalDocumentMasked="Documento salvo, mas indisponível para leitura segura";}
+      }
+      delete order.recipient_document_enc;
+      order.recipient_document_masked=fiscalDocumentMasked;
+      order.recipient_document_type=order.recipient_document_type||null;
       const [items,payments,shipments,addresses]=await Promise.all([
         env.DB.prepare("SELECT oi.*,v.sku,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm,(SELECT image_url FROM product_images pi WHERE pi.product_id=v.product_id ORDER BY sort_order LIMIT 1) AS image_url FROM order_items oi LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE oi.order_id=? ORDER BY oi.rowid").bind(id).all(),
         env.DB.prepare("SELECT * FROM payments WHERE order_id=? ORDER BY created_at DESC").bind(id).all(),
@@ -1333,9 +1350,16 @@ async function route(request, env) {
     if(documentType==='non_commercial' && String(env.MELHORENVIO_FROM_NON_TAXPAYER_ICMS||'').toLowerCase()!=='true')
       return json({error:"DC-e bloqueada: o remetente PJ ainda não foi confirmado como não contribuinte de ICMS. Valide o enquadramento cadastral com a contabilidade antes de habilitar MELHORENVIO_FROM_NON_TAXPAYER_ICMS=true no Preview."},409);
     if(![height,width,length,weight].every(v=>Number.isFinite(v)&&v>0)) return json({error:"Informe altura, largura, comprimento (cm) e peso (kg) válidos do pacote."},400);
-    const order=await env.DB.prepare(`SELECT o.id,o.order_number,o.payment_status,o.shipping_method,o.shipping_address_json,o.shipping_service_id,o.subtotal_cents,c.name,c.email,c.phone
+    const order=await env.DB.prepare(`SELECT o.id,o.order_number,o.payment_status,o.shipping_method,o.shipping_address_json,o.shipping_service_id,o.subtotal_cents,o.recipient_document_enc,o.recipient_document_type,c.name,c.email,c.phone
       FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=?`).bind(orderId).first();
     if(!order||order.payment_status!=='paid'||order.shipping_method!=='melhor_envio') return json({error:"Somente pedidos pagos com frete Melhor Envio podem gerar etiqueta."},409);
+    let storedRecipientDocument="";
+    if(order.recipient_document_enc){
+      try{storedRecipientDocument=await meDecrypt(env,order.recipient_document_enc)}
+      catch(error){console.error("[WOG] Falha ao descriptografar documento do destinatário:",error?.message||error);return json({error:"Não foi possível ler com segurança o documento fiscal salvo no pedido. Não prossiga com a etiqueta."},503)}
+    }
+    const effectiveDocument=storedRecipientDocument||document;
+    if(!isValidCpfCnpj(effectiveDocument)) return json({error:"O pedido não possui CPF/CNPJ válido do destinatário. Atualize os dados fiscais do pedido antes de emitir a etiqueta."},409);
     if(!Number.isInteger(Number(order.shipping_service_id))||Number(order.shipping_service_id)!==serviceId) return json({error:"O serviço informado não corresponde ao serviço de frete salvo na compra. Atualize o pedido e utilize o serviço originalmente cotado."},409);
     const address=JSON.parse(order.shipping_address_json||'{}');
     if(!address.street||!address.number||!address.district||!address.city||!address.state||String(address.postalCode||address.postal_code||'').replace(/\D/g,'').length!==8)
@@ -1361,7 +1385,7 @@ async function route(request, env) {
       }
     }catch { return json({error:"Não foi possível reservar a criação da etiqueta. Atualize a lista de envios."},409); }
     const from={name:text(env.MELHORENVIO_FROM_NAME,160),email:text(env.MELHORENVIO_FROM_EMAIL,190),phone:String(env.MELHORENVIO_FROM_PHONE).replace(/\D/g,''),company_document:String(env.MELHORENVIO_FROM_CNPJ).replace(/\D/g,''),state_register:documentType==='non_commercial'?'ISENTO':text(env.MELHORENVIO_FROM_STATE_REGISTER,40),address:text(env.MELHORENVIO_FROM_ADDRESS,180),number:text(env.MELHORENVIO_FROM_NUMBER,30),complement:text(env.MELHORENVIO_FROM_COMPLEMENT,120),district:text(env.MELHORENVIO_FROM_DISTRICT,100),city:text(env.MELHORENVIO_FROM_CITY,100),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE).replace(/\D/g,''),state_abbr:text(env.MELHORENVIO_FROM_STATE_ABBR,2).toUpperCase()};
-    const to={name:text(address.recipient||order.name,160),email:text(order.email,190),phone:String(order.phone||'').replace(/\D/g,''),address:text(address.street,180),number:text(address.number,30),complement:text(address.complement,120),district:text(address.district,100),city:text(address.city,100),postal_code:String(address.postalCode||address.postal_code||'').replace(/\D/g,''),country_id:'BR',state_abbr:text(address.state,2).toUpperCase(),...(document.length===11?{document}:{company_document:document})};
+    const to={name:text(address.recipient||order.name,160),email:text(order.email,190),phone:String(order.phone||'').replace(/\D/g,''),address:text(address.street,180),number:text(address.number,30),complement:text(address.complement,120),district:text(address.district,100),city:text(address.city,100),postal_code:String(address.postalCode||address.postal_code||'').replace(/\D/g,''),country_id:'BR',state_abbr:text(address.state,2).toUpperCase(),...(effectiveDocument.length===11?{document:effectiveDocument}:{company_document:effectiveDocument})};
     const products=items.results.map(x=>({name:text(x.product_name_snapshot,180),quantity:String(x.quantity),unitary_value:(Number(x.unit_price_cents)/100).toFixed(2)}));
     const options={platform:'WOG COMPUTER',reminder:`Pedido ${order.order_number}`,insurance_value:Number(order.subtotal_cents)/100,receipt:false,own_hand:false,reverse:false,tags:[{tag:order.order_number,url:`${new URL(request.url).origin}/admin/`}]};
     if(documentType==='commercial') options.invoice={key:invoiceKey};
