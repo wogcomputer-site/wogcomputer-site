@@ -394,6 +394,23 @@ async function meDecrypt(env,value) {
   const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytesFromB64(ivText)},await meCryptoKey(env),bytesFromB64(dataText));
   return new TextDecoder().decode(plain);
 }
+async function wogPiiCryptoKey(env) {
+  let bytes;
+  try { bytes=bytesFromB64(String(env.WOG_PII_ENCRYPTION_KEY||"")); } catch {}
+  if(!bytes||bytes.length!==32) throw new Error("WOG_PII_ENCRYPTION_KEY deve conter 32 bytes em Base64URL.");
+  return crypto.subtle.importKey("raw",bytes,{name:"AES-GCM"},false,["encrypt","decrypt"]);
+}
+async function wogPiiEncrypt(env,value) {
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},await wogPiiCryptoKey(env),enc.encode(String(value)));
+  return `${b64FromBytes(iv)}.${b64FromBytes(cipher)}`;
+}
+async function wogPiiDecrypt(env,value) {
+  const [ivText,dataText]=String(value||"").split(".");
+  if(!ivText||!dataText) throw new Error("Documento fiscal criptografado inválido.");
+  const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytesFromB64(ivText)},await wogPiiCryptoKey(env),bytesFromB64(dataText));
+  return new TextDecoder().decode(plain);
+}
 async function meTokenRow(env) {
   return env.DB.prepare("SELECT access_token_enc,refresh_token_enc,expires_at FROM integration_credentials WHERE provider='melhor_envio' AND environment='sandbox'").first();
 }
@@ -796,8 +813,8 @@ async function route(request, env) {
     if(body.shipping?.method==="melhor_envio"&&!isValidCpfCnpj(recipientDocument))
       return json({error:"Informe um CPF ou CNPJ válido do destinatário para a entrega pelo Melhor Envio."},400);
     let recipientDocumentEnc=null;
-    if(recipientDocument){
-      try{recipientDocumentEnc=await meEncrypt(env,recipientDocument)}
+    if(recipientDocument&&body.shipping?.method==="melhor_envio"){
+      try{recipientDocumentEnc=await wogPiiEncrypt(env,recipientDocument)}
       catch(error){console.error("[WOG] Falha ao proteger documento fiscal:",error?.message||error);return json({error:"Não foi possível proteger os dados fiscais. O pedido não foi criado; contate a administração."},503)}
     }
     const method=["pix","credit_card","debit_card","boleto"].includes(body.paymentMethod)?body.paymentMethod:"pix";
@@ -1103,7 +1120,7 @@ async function route(request, env) {
       if(!order)return json({error:"Pedido não encontrado."},404);
       let fiscalDocumentMasked=null;
       if(order.recipient_document_enc){
-        try{const digits=await meDecrypt(env,order.recipient_document_enc);fiscalDocumentMasked=digits.length===11?digits.replace(/^(\d{3})\d{6}(\d{2})$/,"$1.***.***-$2"):digits.replace(/^(\d{2})\d{8}(\d{4})$/,"$1.****.****/$2");}
+        try{const digits=await wogPiiDecrypt(env,order.recipient_document_enc);fiscalDocumentMasked=digits.length===11?digits.replace(/^(\d{3})\d{6}(\d{2})$/,"$1.***.***-$2"):digits.replace(/^(\d{2})\d{8}(\d{4})$/,"$1.****.****/$2");}
         catch{fiscalDocumentMasked="Documento salvo, mas indisponível para leitura segura";}
       }
       delete order.recipient_document_enc;
@@ -1354,7 +1371,7 @@ async function route(request, env) {
     if(!order||order.payment_status!=='paid'||order.shipping_method!=='melhor_envio') return json({error:"Somente pedidos pagos com frete Melhor Envio podem gerar etiqueta."},409);
     let storedRecipientDocument="";
     if(order.recipient_document_enc){
-      try{storedRecipientDocument=await meDecrypt(env,order.recipient_document_enc)}
+      try{storedRecipientDocument=await wogPiiDecrypt(env,order.recipient_document_enc)}
       catch(error){console.error("[WOG] Falha ao descriptografar documento do destinatário:",error?.message||error);return json({error:"Não foi possível ler com segurança o documento fiscal salvo no pedido. Não prossiga com a etiqueta."},503)}
     }
     const effectiveDocument=storedRecipientDocument||document;
