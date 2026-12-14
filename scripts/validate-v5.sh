@@ -64,6 +64,7 @@ assert db.execute("select minimum_price_cents from freight_rate_tables where id=
 freight_columns={r[1] for r in db.execute('pragma table_info(freight_rate_tables)')}
 assert {'calculation_method','fixed_price_cents','configured_distance_km','carrier_id','service_label','checkout_enabled'} <= freight_columns
 assert 'freight_quote_id' in {r[1] for r in db.execute('pragma table_info(orders)')}
+assert 'expires_at' in {r[1] for r in db.execute('pragma table_info(freight_quotes)')}
 assert db.execute("select checkout_enabled from freight_rate_tables where id='v520-vitoria-taxi'").fetchone()[0] == 0
 print('Flexible freight rules migration 0010: OK')
 assert db.execute("select count(*) from permissions where module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
