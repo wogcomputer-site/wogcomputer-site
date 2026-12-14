@@ -38,6 +38,9 @@ ALTER TABLE freight_rate_tables
 ALTER TABLE orders
   ADD COLUMN freight_quote_id TEXT REFERENCES freight_quotes(id);
 
+ALTER TABLE freight_quotes
+  ADD COLUMN expires_at TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_freight_rates_checkout
   ON freight_rate_tables(active,checkout_enabled,state,city,delivery_mode);
 
