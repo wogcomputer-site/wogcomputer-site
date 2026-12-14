@@ -7,7 +7,7 @@
 
 ## Histórico remoto confirmado em 13/12/2026
 
-A consulta executada no Cloudflare D1 Studio retornou nove registros. A coluna `id` é a sequência interna de aplicação do Wrangler; o prefixo numérico dentro de `name` é parte do nome do arquivo. São identificadores diferentes e não devem ser confundidos.
+A consulta executada no Cloudflare D1 Studio retornou dez registros, conforme captura enviada em 14/12/2026. A coluna `id` é a sequência interna de aplicação do Wrangler; o prefixo numérico dentro de `name` é parte do nome do arquivo. São identificadores diferentes e não devem ser confundidos.
 
 | ID remoto | Nome exato registrado | Interpretação |
 |---:|---|---|
@@ -19,7 +19,7 @@ A consulta executada no Cloudflare D1 Studio retornou nove registros. A coluna `
 | 6 | `0006_shipping_label_workflow.sql` | Fluxo de etiquetas |
 | 7 | `0005_melhor_envio_oauth_shipments.sql` | OAuth e remessas Melhor Envio |
 | 8 | `0007_repair_shipment_label_fields.sql` | Reparo legado de campos de remessa |
-| 9 | `0008_business_management_v5_2.sql` | Gestão empresarial V5.2 |
+| 9 | `0008_business_management_v5_2.sql` | Gestão empresarial V5.2 |\n| 10 | `0009_recipient_fiscal_data.sql` | Dados fiscais criptografados do destinatário |
 
 ### Atenção aos prefixos repetidos
 
@@ -47,9 +47,9 @@ O código usa esses campos no checkout, na ficha administrativa do pedido e na p
 
 ### Divergência encontrada durante a homologação
 
-Em 13/12/2026, os dois campos foram adicionados manualmente pelo D1 Studio com dois comandos `ALTER TABLE`. A captura posterior confirmou que ambos aparecem em `PRAGMA table_info(orders)`. Entretanto, a consulta a `d1_migrations` ainda mostrava somente os nove registros até a migration 0008. Portanto, **o schema contém os campos, mas o histórico ainda não registra a migration 0009**.
+Em 13/12/2026, os dois campos foram adicionados manualmente pelo D1 Studio com dois comandos `ALTER TABLE`. A captura posterior confirmou que ambos aparecem em `PRAGMA table_info(orders)`. A captura posterior do histórico `d1_migrations` mostrou o registro 10 com o nome `0009_recipient_fiscal_data.sql`, aplicado em 13/12/2026. Portanto, **a migration 0009 está registrada e não deve ser reaplicada**.
 
-O arquivo 0009 não pode ser aplicado enquanto as colunas já existirem, pois o SQLite retornará erro de coluna duplicada. Não executar `wrangler d1 migrations apply` antes da reconciliação abaixo.
+Não remover as colunas e não executar novamente a migration 0009. A estrutura e o histórico estão reconciliados conforme a captura.
 
 ### Reconciliação segura
 
@@ -97,3 +97,22 @@ npx wrangler d1 migrations apply wogcomputer-v5-homologacao --remote --config wr
 - Não executar DROP, ALTER ou migrations em Production.
 - Não alterar Secrets, bindings ou dados financeiros de Production.
 - Não usar etiqueta Sandbox para postagem real.
+
+
+## Migration 0010 — regras flexíveis de frete local (V5.2.4)
+
+Arquivo: `database/migrations-v5/0010_flexible_freight_rules.sql`.
+
+A migration é aditiva e foi criada na branch de homologação. Ela acrescenta à tabela `freight_rate_tables`:
+- `calculation_method`: modelo de cálculo (fixo, por distância, por peso, base + distância, base + peso, base + distância + peso ou por região);
+- `fixed_price_cents`: tarifa fixa em centavos;
+- `configured_distance_km`: distância configurada pelo administrador para a região/faixa;
+- `carrier_id`: vínculo opcional com uma transportadora cadastrada;
+- `service_label`: nome exibido no checkout;
+- `checkout_enabled`: ativação explícita no checkout, com padrão 0.
+
+Também acrescenta `orders.freight_quote_id` para vincular a cotação escolhida ao pedido.
+
+**Segurança:** as regras existentes permanecem desativadas para checkout até revisão e ativação explícita. A distância não deve ser aceita do navegador como dado confiável. O backend deverá buscar a regra no D1, validar região e calcular o valor novamente no checkout.
+
+**Status:** arquivo criado e incluído no validador isolado; ainda não aplicado ao D1 remoto de homologação nem ao D1 de produção. A próxima etapa é implementar e testar as rotas de cotação local e a interface administrativa antes de aplicar a migration no Preview.
