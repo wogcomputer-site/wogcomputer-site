@@ -9,6 +9,7 @@ on:
       - wog-5.2.3-homologacao
   pull_request:
     branches:
+      - main
       - wog-5.1.0-homologacao
       - wog-5.2.2-homologacao
       - wog-5.2.3-homologacao
