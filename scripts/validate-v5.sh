@@ -112,7 +112,11 @@ grep -q 'As integrações Melhor Envio e Mercado Envios estão desativadas' 'fun
 grep -q 'Entrega local — táxi, motoboy ou transportadora' 'loja/checkout/index.html'
 grep -q 'product-edit-icon' 'admin/index.html'
 grep -q 'admin/shipments/create-label' 'functions/api/[[path]].js'
-grep -q 'await loadShipments();msg("v520ShipmentMsg"' 'admin/modules-v520.js'
+grep -q 'Atualizar entregas' 'admin/modules-v520.js'
+if grep -q 'v520OpenShipmentOps' 'admin/modules-v520.js'; then
+  echo 'ERRO: atalho para compra de etiqueta externa ainda está no painel.' >&2
+  exit 1
+fi
 grep -q 'No carrinho do Melhor Envio' 'admin/modules-v520.js'
 grep -q 'Etiqueta comprada' 'admin/modules-v520.js'
 grep -q 'shipment/checkout' 'functions/api/[[path]].js'
