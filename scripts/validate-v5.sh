@@ -19,7 +19,7 @@ from pathlib import Path
 root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
-files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
+files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
 for file in files:
     # A migration 0008 atualiza os Superadministradores já existentes no D1.
     # Simula esse estado real antes de aplicar a nova migration no banco isolado.
@@ -57,8 +57,13 @@ shipment_cols={r[1] for r in db.execute('pragma table_info(shipments)')}
 assert {'provider_order_id','provider_order_status','service_id','tracking_url','label_purchased_at','label_generated_at','label_printed_at','updated_at'} <= shipment_cols
 assert 'shipping_service_id' in {r[1] for r in db.execute('pragma table_info(orders)')}
 order_columns={r[1] for r in db.execute('pragma table_info(orders)')}
-assert {'recipient_document_enc','recipient_document_type'} <= order_columns
+assert {'recipient_document_enc','recipient_document_type','freight_quote_id'} <= order_columns
 print('Recipient fiscal data migration 0009: OK')
+freight_columns={r[1] for r in db.execute('pragma table_info(freight_rate_tables)')}
+assert {'calculation_method','fixed_price_cents','configured_distance_km','carrier_id','service_label','checkout_enabled'} <= freight_columns
+assert 'expires_at' in {r[1] for r in db.execute('pragma table_info(freight_quotes)')}
+assert db.execute("select checkout_enabled from freight_rate_tables where id='v520-vitoria-taxi'").fetchone()[0] == 0
+print('Flexible local freight migration 0010: OK')
 assert db.execute("select count(*) from sqlite_master where type='table' and name in ('suppliers','partners','partner_applications','partner_documents','partner_credentials','partner_vehicles','carriers','freight_rate_tables','freight_quotes','delivery_assignments','dispatch_documents','financial_accounts','financial_transactions','supplier_products','purchase_orders','purchase_order_items')").fetchone()[0] == 16
 assert db.execute("select minimum_price_cents from freight_rate_tables where id='v520-vitoria-taxi'").fetchone()[0] == 2000
 assert db.execute("select count(*) from permissions where module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
@@ -100,6 +105,11 @@ grep -q 'sandbox.melhorenvio.com.br' 'functions/api/[[path]].js'
 grep -q 'admin/melhor-envio/connect' 'functions/api/[[path]].js'
 grep -q 'melhor-envio/oauth/callback' 'functions/api/[[path]].js'
 grep -q 'integration_credentials' 'functions/api/[[path]].js'
+grep -q 'store/shipping/local-quote' 'functions/api/[[path]].js'
+grep -q 'checkout_enabled=1' 'functions/api/[[path]].js'
+grep -q 'freight_quote_id' 'functions/api/[[path]].js'
+grep -q 'As integrações Melhor Envio e Mercado Envios estão desativadas' 'functions/api/[[path]].js'
+grep -q 'Entrega local — táxi, motoboy ou transportadora' 'loja/checkout/index.html'
 grep -q 'product-edit-icon' 'admin/index.html'
 grep -q 'admin/shipments/create-label' 'functions/api/[[path]].js'
 grep -q 'await loadShipments();msg("v520ShipmentMsg"' 'admin/modules-v520.js'
