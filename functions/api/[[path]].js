@@ -962,6 +962,10 @@ async function route(request, env) {
     } else if(body.shipping?.method==="pickup"){shippingMethod="retirada";} else return json({error:"Selecione retirada ou uma entrega local habilitada."},400);
     if(["taxi","motoboy","private_driver","carrier"].includes(shippingMethod)&&(!address||!text(address.street,180)||!text(address.number,30)||!text(address.district,100)||!text(address.city,100)||!text(address.state,2)))
       return json({error:"Endereço de entrega incompleto."},400);
+    if(selectedFreightQuote){
+      const quoteClaim=await env.DB.prepare("UPDATE freight_quotes SET status='selected' WHERE id=? AND status='quoted' AND expires_at>CURRENT_TIMESTAMP").bind(selectedFreightQuote.id).run();
+      if(!quoteClaim.meta?.changes)return json({error:"Esta cotação já foi utilizada ou expirou. Faça uma nova cotação."},409);
+    }
     const orderId=randomId(),orderNumber=`WOG-${new Date().toISOString().slice(2,10).replace(/-/g,"")}-${crypto.randomUUID().slice(0,6).toUpperCase()}`;
     const total=subtotal+shipping;
     // CRM V5.2.0: reutiliza a ficha pelo e-mail normalizado para evitar duplicar o comprador.
@@ -983,7 +987,7 @@ async function route(request, env) {
         .bind(randomId(),customerId,name,postalCode,text(address.street,180),text(address.number,30),text(address.complement,120),text(address.district,100),text(address.city,100),text(address.state,2),customerId,customerId,postalCode,text(address.street,180),text(address.number,30)));
     }
     if(selectedFreightQuote){
-      statements.push(env.DB.prepare("UPDATE freight_quotes SET order_id=?,status='selected' WHERE id=? AND status='quoted' AND expires_at>CURRENT_TIMESTAMP").bind(orderId,selectedFreightQuote.id));
+      statements.push(env.DB.prepare("UPDATE freight_quotes SET order_id=? WHERE id=? AND status='selected'").bind(orderId,selectedFreightQuote.id));
       statements.push(env.DB.prepare("INSERT INTO delivery_assignments(id,order_id,carrier_id,freight_quote_id,status) VALUES(?,?,?,?,'pending')")
         .bind(randomId(),orderId,selectedFreightQuote.carrier_id||null,selectedFreightQuote.id));
     }
