@@ -224,6 +224,7 @@ grep -q "imprimir/dace/pdf/" 'functions/api/[[path]].js'
 grep -q "MELHORENVIO_FROM_NON_TAXPAYER_ICMS" 'functions/api/[[path]].js'
 grep -q 'labelDocumentType' 'admin/index.html'
 grep -q 'labelNonCommercialConfirmed' 'admin/index.html'
-grep -q 'Imprimir DACE (DC-e)' 'admin/index.html'
+# A tela de emissão/impressão externa está oculta nesta versão; o código fiscal fica preservado.
+grep -q "if(false&&view==='shipments')" 'admin/index.html'
 grep -q 'DC-e é somente para operação genuinamente não comercial' 'IMPLEMENTACAO-V5.2.2-HOMOLOGACAO.md'
 echo 'Melhor Envio: fluxo fiscal NF-e/DC-e, bloqueio de elegibilidade e impressão DACE: referências OK'
