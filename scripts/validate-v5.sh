@@ -204,11 +204,15 @@ grep -q 'concurrent_update' 'functions/api/[[path]].js'
 grep -q 'claim.meta?.changes' 'functions/api/[[path]].js'
 echo 'Melhor Envio/OAuth: reserva atômica e controle de concorrência em callback, etiqueta e rastreamento: OK'
 
-grep -q "checkout_pending_confirmation:'Aguardando confirmação do Melhor Envio'" 'admin/index.html'
-grep -q "creation_unknown:'Criação sem confirmação" 'admin/index.html'
-grep -q "!\['generated','printed','received','posted','delivered'\].includes(x.status)" 'admin/index.html'
-grep -q 'checkout_pending_confirmation' 'admin/modules-v520.js'
-echo 'Painel legado e V5.2.0: estados logísticos e bloqueios de ação sincronizados: OK'
+# Nesta publicação, a tela de operações de etiquetas fica oculta e as rotas externas
+# retornam HTTP 410. O histórico de código/migrations é preservado para a branch futura.
+grep -q 'const disabledExternalShipping =' 'functions/api/[[path]].js'
+grep -q 'path === "melhor-envio/oauth/callback"' 'functions/api/[[path]].js'
+grep -q 'path.startsWith("mercado-envios/")' 'functions/api/[[path]].js'
+grep -q 'path === "admin/shipments/create-label"' 'functions/api/[[path]].js'
+grep -q 'if (disabledExternalShipping)' 'functions/api/[[path]].js'
+grep -q "if(false&&view==='shipments')" 'admin/index.html'
+echo 'Melhor Envio/Mercado Envios: rotas externas bloqueadas e tela de etiquetas oculta: OK'
 
 
 # V5.2.2 — Melhor Envio: distinção fiscal NF-e/DC-e e impressão DACE.
