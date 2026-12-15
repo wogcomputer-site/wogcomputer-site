@@ -199,7 +199,7 @@ grep -q "provider_order_id IS NULL" 'functions/api/[[path]].js'
 echo 'Melhor Envio: falhas ambíguas no carrinho bloqueiam repetição potencialmente duplicada: OK'
 
 grep -q 'stateClaim.meta?.changes' 'functions/api/[[path]].js'
-grep -q 'status=\?' 'functions/api/[[path]].js'
+grep -Fq 'status=?' 'functions/api/[[path]].js'
 grep -q 'concurrent_update' 'functions/api/[[path]].js'
 grep -q 'claim.meta?.changes' 'functions/api/[[path]].js'
 echo 'Melhor Envio/OAuth: reserva atômica e controle de concorrência em callback, etiqueta e rastreamento: OK'
