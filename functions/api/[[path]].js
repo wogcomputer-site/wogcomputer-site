@@ -504,7 +504,10 @@ async function route(request, env) {
   const disabledExternalShipping =
     path === "melhor-envio/oauth/callback" ||
     path === "melhor-envio/webhook" ||
+    path.startsWith("mercado-envios/") ||
+    path.startsWith("admin/mercado-envios/") ||
     path === "store/shipping/quote" ||
+    path === "admin/shipments/create-label" ||
     path.startsWith("admin/melhor-envio/") ||
     path === "admin/shipping/eligible-orders" ||
     path === "admin/shipping/reconcile-service" ||
