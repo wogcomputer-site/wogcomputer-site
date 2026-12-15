@@ -2130,17 +2130,23 @@ async function route(request, env) {
   }
   if(path==="admin/freight/rates" && method==="GET"){
     if(!await requireBusinessPermission(env,user,"freight","view")) return json({error:"Permissão insuficiente."},403);
-    const {results=[]}=await env.DB.prepare("SELECT id,name,city,state,delivery_mode,base_price_cents,per_km_cents,minimum_price_cents,price_per_kg_cents,active,valid_from,valid_until FROM freight_rate_tables ORDER BY state,city,delivery_mode").all();
+    const {results=[]}=await env.DB.prepare("SELECT id,name,city,state,delivery_mode,postal_prefix,base_price_cents,per_km_cents,minimum_price_cents,price_per_kg_cents,active,valid_from,valid_until,calculation_method,fixed_price_cents,configured_distance_km,carrier_id,service_label,checkout_enabled FROM freight_rate_tables ORDER BY state,city,delivery_mode").all();
     return json({rates:results});
   }
   if(path==="admin/freight/rates" && method==="POST"){
     if(!await requireBusinessPermission(env,user,"freight","manage")) return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request), name=text(body?.name,160), city=text(body?.city,100), state=text(body?.state,2).toUpperCase(), mode=["taxi","motoboy","private_driver","carrier"].includes(body?.deliveryMode)?body.deliveryMode:null;
-    const base=Math.round(Number(body?.basePriceCents||0)), perKm=Math.round(Number(body?.perKmCents||0)), minimum=Math.round(Number(body?.minimumPriceCents||0)), perKg=Math.round(Number(body?.pricePerKgCents||0));
-    if(!name||!city||state.length!==2||!mode||[base,perKm,minimum,perKg].some(n=>!Number.isSafeInteger(n)||n<0))return json({error:"Informe região, modalidade e valores válidos em centavos."},400);
+    const base=Math.round(Number(body?.basePriceCents||0)), perKm=Math.round(Number(body?.perKmCents||0)), minimum=Math.round(Number(body?.minimumPriceCents||0)), perKg=Math.round(Number(body?.pricePerKgCents||0)), fixed=Math.round(Number(body?.fixedPriceCents||0));
+    const calculationMethod=["fixed","per_distance","per_weight","base_distance","base_weight","base_distance_weight","zone"].includes(body?.calculationMethod)?body.calculationMethod:"base_distance_weight";
+    const distance=body?.configuredDistanceKm===""||body?.configuredDistanceKm==null?null:Number(body.configuredDistanceKm);
+    const carrierId=text(body?.carrierId,80)||null, serviceLabel=text(body?.serviceLabel,120)||null, postalPrefix=text(body?.postalPrefix,8).replace(/\D/g,"")||null;
+    const checkoutEnabled=body?.checkoutEnabled===true||body?.checkoutEnabled===1?1:0;
+    if(!name||!city||state.length!==2||!mode||[base,perKm,minimum,perKg,fixed].some(n=>!Number.isSafeInteger(n)||n<0)|| (distance!==null&&(!Number.isFinite(distance)||distance<0)) || (postalPrefix&&postalPrefix.length!==5&&postalPrefix.length!==8))
+      return json({error:"Informe região, modalidade e valores válidos para a regra de frete."},400);
+    if(carrierId){const carrier=await env.DB.prepare("SELECT id,status FROM carriers WHERE id=?").bind(carrierId).first();if(!carrier||carrier.status!=="active")return json({error:"A transportadora vinculada precisa estar cadastrada e ativa."},400);}
     const id=randomId();
-    await env.DB.prepare("INSERT INTO freight_rate_tables(id,name,city,state,delivery_mode,base_price_cents,per_km_cents,minimum_price_cents,price_per_kg_cents,active) VALUES(?,?,?,?,?,?,?,?,?,1)")
-      .bind(id,name,city,state,mode,base,perKm,minimum,perKg).run();
+    await env.DB.prepare("INSERT INTO freight_rate_tables(id,name,city,state,delivery_mode,postal_prefix,base_price_cents,per_km_cents,minimum_price_cents,price_per_kg_cents,active,calculation_method,fixed_price_cents,configured_distance_km,carrier_id,service_label,checkout_enabled) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)")
+      .bind(id,name,city,state,mode,postalPrefix,base,perKm,minimum,perKg,calculationMethod,fixed,distance,carrierId,serviceLabel,checkoutEnabled).run();
     await audit(env,user.id,"freight.rate.create","freight_rate_table",id,{city,state,mode,minimum},request);
     return json({ok:true,id},201);
   }
