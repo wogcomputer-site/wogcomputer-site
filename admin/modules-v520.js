@@ -99,9 +99,6 @@
       if(event.target.closest("#v520CustomerReload"))loadCustomers();
       if(event.target.closest("#v520InventoryReload"))loadInventory();
       if(event.target.closest("#v520ShipmentReload"))loadShipments();
-      if(event.target.closest("#v520OpenShipmentOps")){showLegacy("orders");requestAnimationFrame(()=>document.querySelector('#opsNav [data-view="shipments"]')?.click());}
-      const shipmentAction=event.target.closest("[data-v520-shipment-action]");
-      if(shipmentAction){shipmentAction.disabled=true;try{const result=await api("admin/shipments/"+shipmentAction.dataset.id+"/"+shipmentAction.dataset.v520ShipmentAction,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});await loadShipments();msg("v520ShipmentMsg",result.message||"Ação de envio concluída.");}catch(e){msg("v520ShipmentMsg",e.message,true);shipmentAction.disabled=false}}
       if(event.target.closest("[data-v520-audit]"))loadAudit();
       if(event.target.closest("#v520SupplierReload"))loadSuppliers();
       if(event.target.closest("#v520FinanceReload"))loadFinance();
