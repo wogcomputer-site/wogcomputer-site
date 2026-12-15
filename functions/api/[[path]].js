@@ -916,7 +916,7 @@ async function route(request, env) {
       if(!quoteId||postalCode.length!==8||!city||state.length!==2||!text(suppliedAddress.street,180)||!text(suppliedAddress.number,30)||!text(suppliedAddress.district,100))
         return json({error:"Selecione uma cotação válida e informe o endereço completo de entrega."},400);
       selectedFreightQuote=await env.DB.prepare(`SELECT q.id,q.rate_table_id,q.final_price_cents,q.weight_grams,q.destination_postal_code,q.destination_city,
-        r.delivery_mode,r.carrier_id,c.name AS carrier_name,r.active,r.checkout_enabled,r.valid_from,r.valid_until,r.calculation_method,r.fixed_price_cents,
+        r.delivery_mode,r.carrier_id,c.name AS carrier_name,r.city AS rate_city,r.state AS rate_state,r.active,r.checkout_enabled,r.valid_from,r.valid_until,r.calculation_method,r.fixed_price_cents,
         r.configured_distance_km,r.base_price_cents,r.per_km_cents,r.minimum_price_cents,r.price_per_kg_cents
         FROM freight_quotes q JOIN freight_rate_tables r ON r.id=q.rate_table_id LEFT JOIN carriers c ON c.id=r.carrier_id
         WHERE q.id=? AND q.status='quoted' AND q.provider_type='local' AND q.expires_at>CURRENT_TIMESTAMP
@@ -924,7 +924,7 @@ async function route(request, env) {
           AND (r.valid_from IS NULL OR r.valid_from='' OR date(r.valid_from)<=date('now'))
           AND (r.valid_until IS NULL OR r.valid_until='' OR date(r.valid_until)>=date('now'))`).bind(quoteId).first();
       if(!selectedFreightQuote)return json({error:"A cotação de entrega expirou ou foi desativada. Faça uma nova cotação."},409);
-      if(selectedFreightQuote.destination_postal_code!==postalCode||String(selectedFreightQuote.destination_city||"").toLowerCase()!==city.toLowerCase())
+      if(selectedFreightQuote.destination_postal_code!==postalCode||String(selectedFreightQuote.destination_city||"").toLowerCase()!==city.toLowerCase()||String(selectedFreightQuote.rate_state||"").toUpperCase()!==state)
         return json({error:"O endereço informado não corresponde à cotação selecionada. Calcule novamente o frete."},409);
       const totalWeightGrams=normalized.reduce((sum,v)=>sum+Number(v.weight_grams||0)*v.quantity,0);
       if(totalWeightGrams!==Number(selectedFreightQuote.weight_grams))return json({error:"O peso do carrinho mudou. Calcule novamente o frete."},409);
