@@ -500,6 +500,19 @@ async function route(request, env) {
   const path = url.pathname.replace(/^\/api\/?/, "").replace(/^\/+|\/+$/g, "");
   const method = request.method.toUpperCase();
 
+  // V5.2.3 de produção: integrações externas de frete ficam desativadas.
+  const disabledExternalShipping =
+    path === "melhor-envio/oauth/callback" ||
+    path === "melhor-envio/webhook" ||
+    path === "store/shipping/quote" ||
+    path.startsWith("admin/melhor-envio/") ||
+    path === "admin/shipping/eligible-orders" ||
+    path === "admin/shipping/reconcile-service" ||
+    path === "admin/shipping/order-details" ||
+    /^admin\/shipments\/[^/]+\/(checkout|generate|print|tracking|dace)$/i.test(path);
+  if (disabledExternalShipping)
+    return json({error:"As integrações Melhor Envio e Mercado Envios estão desativadas nesta versão. Utilize as modalidades de entrega local disponíveis."},410);
+
   // Callback OAuth2 público: state de uso único, tokens criptografados no D1.
   if(path==="melhor-envio/oauth/callback" && method==="GET"){
     const code=url.searchParams.get("code"), state=url.searchParams.get("state"), oauthError=url.searchParams.get("error");
@@ -666,7 +679,60 @@ async function route(request, env) {
     catch{return json({error:"Falha ao processar notificação."},500);}
   }
 
-  // Cotação Melhor Envio; o servidor consulta novamente no checkout antes de criar o pedido.
+  // Cotação de entrega local. A tarifa e o valor são calculados exclusivamente no servidor.
+  if (path === "store/shipping/local-quote" && method === "POST") {
+    const body=await requireBody(request);
+    if(!body)return json({error:"Dados da cotação inválidos."},400);
+    const city=text(body.city,100), state=text(body.state,2).toUpperCase();
+    const postalCode=text(body.postalCode,9).replace(/\D/g,"");
+    if(!city||state.length!==2||postalCode.length!==8)
+      return json({error:"Informe CEP, cidade e UF válidos para consultar a entrega local."},400);
+    const items=Array.isArray(body.items)?body.items.slice(0,30):[];
+    if(!items.length)return json({error:"Informe os produtos para cotação."},400);
+    const ids=items.map(x=>text(x?.variantId,80));
+    if(ids.some(x=>!x)||new Set(ids).size!==ids.length)
+      return json({error:"Itens inválidos ou repetidos para cotação."},400);
+    const variants=await env.DB.prepare(`SELECT id,weight_grams FROM product_variants WHERE id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all();
+    if((variants.results||[]).length!==ids.length)return json({error:"Um ou mais produtos não foram encontrados para cotação."},400);
+    let totalWeightGrams=0;
+    for(const item of items){
+      const v=variants.results.find(x=>x.id===item.variantId),qty=Math.max(1,Math.min(20,Math.floor(Number(item.quantity)||0)));
+      const grams=Number(v?.weight_grams||0);
+      if(!Number.isFinite(grams)||grams<=0)return json({error:"Há produto sem peso cadastrado. Atualize o cadastro antes de cotar a entrega."},409);
+      totalWeightGrams+=grams*qty;
+    }
+    const rates=await env.DB.prepare(`SELECT r.*,c.name AS carrier_name,c.status AS carrier_status
+      FROM freight_rate_tables r LEFT JOIN carriers c ON c.id=r.carrier_id
+      WHERE r.active=1 AND r.checkout_enabled=1 AND lower(r.city)=lower(?) AND upper(r.state)=?
+        AND (r.valid_from IS NULL OR r.valid_from='' OR date(r.valid_from)<=date('now'))
+        AND (r.valid_until IS NULL OR r.valid_until='' OR date(r.valid_until)>=date('now'))
+        AND (r.postal_prefix IS NULL OR r.postal_prefix='' OR ? LIKE r.postal_prefix || '%')
+        AND (r.carrier_id IS NULL OR c.status='active')
+      ORDER BY r.minimum_price_cents,r.name`).bind(city,state,postalCode).all();
+    const quotes=[];
+    for(const rate of rates.results||[]){
+      const calcMethod=String(rate.calculation_method||"base_distance_weight"),kg=Math.ceil(totalWeightGrams/1000),distance=Number(rate.configured_distance_km||0);
+      const base=Number(rate.base_price_cents||0),perKm=Number(rate.per_km_cents||0),perKg=Number(rate.price_per_kg_cents||0),fixed=Number(rate.fixed_price_cents||0);
+      if(["per_distance","base_distance","base_distance_weight"].includes(calcMethod)&&perKm>0&&distance<=0)continue;
+      let calculated=calcMethod==="fixed"||calcMethod==="zone"?fixed||base:
+        calcMethod==="per_distance"?perKm*distance:
+        calcMethod==="per_weight"?perKg*kg:
+        calcMethod==="base_distance"?base+perKm*distance:
+        calcMethod==="base_weight"?base+perKg*kg:base+perKm*distance+perKg*kg;
+      const price=Math.max(Number(rate.minimum_price_cents||0),Math.round(calculated));
+      if(!Number.isSafeInteger(price)||price<0)continue;
+      const quoteId=randomId();
+      await env.DB.prepare(`INSERT INTO freight_quotes
+        (id,rate_table_id,provider_type,destination_postal_code,destination_city,weight_grams,calculated_price_cents,final_price_cents,status,expires_at)
+        VALUES(?,?,'local',?,?,?,?,?,'quoted',datetime('now','+15 minutes'))`)
+        .bind(quoteId,rate.id,postalCode,city,totalWeightGrams,price,price).run();
+      quotes.push({id:quoteId,rateName:rate.name,carrier:rate.carrier_name||({taxi:"Táxi",motoboy:"Motoboy",private_driver:"Motorista particular",carrier:"Transportadora"}[rate.delivery_mode]||"Entrega local"),serviceLabel:rate.service_label||rate.name,deliveryMode:rate.delivery_mode,price_cents:price,expiresInMinutes:15});
+    }
+    if(!quotes.length)return json({error:"Não há tarifas locais ativas para esta região. Cadastre e habilite uma regra de frete no painel administrativo."},404);
+    return json({quotes});
+  }
+
+  // Cotação Melhor Envio — preservada no código, mas bloqueada pelo controle de versão acima.
   if (path === "store/shipping/quote" && method === "POST") {
     const melhorEnvioUrl = getMelhorEnvioSandboxUrl(env);
     const originCep = String(env.MELHORENVIO_FROM_POSTAL_CODE || "").replace(/\D/g, "");
@@ -812,6 +878,8 @@ async function route(request, env) {
     const recipientDocumentType=recipientDocument.length===11?"cpf":recipientDocument.length===14?"cnpj":"";
     if(body.shipping?.method==="melhor_envio"&&!isValidCpfCnpj(recipientDocument))
       return json({error:"Informe um CPF ou CNPJ válido do destinatário para a entrega pelo Melhor Envio."},400);
+    if(["melhor_envio","mercado_envios","mercado_envio"].includes(String(body.shipping?.method||"")))
+      return json({error:"Esta integração de frete está desativada nesta versão. Selecione retirada ou entrega local."},410);
     let recipientDocumentEnc=null;
     if(recipientDocument&&body.shipping?.method==="melhor_envio"){
       try{recipientDocumentEnc=await wogPiiEncrypt(env,recipientDocument)}
@@ -826,7 +894,7 @@ async function route(request, env) {
     if(!items.length)return json({error:"Carrinho vazio."},400);
     const ids=items.map(x=>text(x.variantId,80));
     if(ids.some(x=>!x)||new Set(ids).size!==ids.length)return json({error:"Itens inválidos ou repetidos."},400);
-    const variants=await env.DB.prepare(`SELECT v.id,v.product_id,v.sku,v.price_cents,v.stock_quantity,v.reserved_quantity,v.is_active,
+    const variants=await env.DB.prepare(`SELECT v.id,v.product_id,v.sku,v.price_cents,v.stock_quantity,v.reserved_quantity,v.is_active,v.weight_grams,
       p.name,p.status FROM product_variants v JOIN products p ON p.id=v.product_id
       WHERE v.id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all();
     if((variants.results||[]).length!==items.length)return json({error:"Um ou mais produtos não estão disponíveis."},409);
@@ -837,8 +905,40 @@ async function route(request, env) {
         return json({error:`${v?.name||"Um produto"} está indisponível ou sem estoque suficiente.`},409);
       subtotal+=v.price_cents*qty;normalized.push({...v,quantity:qty,total:v.price_cents*qty});
     }
-    let shipping=0,shippingMethod="pickup",address=null;
-    if(body.shipping?.method==="melhor_envio"){
+    let shipping=0,shippingMethod="pickup",address=null,selectedFreightQuote=null;
+    if(body.shipping?.method==="local"){
+      const quoteId=text(body.shipping.quoteId,80),suppliedAddress=body.shipping.address||{};
+      const postalCode=text(suppliedAddress.postalCode||suppliedAddress.postal_code,9).replace(/\D/g,"");
+      const city=text(suppliedAddress.city,100),state=text(suppliedAddress.state,2).toUpperCase();
+      if(!quoteId||postalCode.length!==8||!city||state.length!==2||!text(suppliedAddress.street,180)||!text(suppliedAddress.number,30)||!text(suppliedAddress.district,100))
+        return json({error:"Selecione uma cotação válida e informe o endereço completo de entrega."},400);
+      selectedFreightQuote=await env.DB.prepare(`SELECT q.id,q.rate_table_id,q.final_price_cents,q.weight_grams,q.destination_postal_code,q.destination_city,
+        r.delivery_mode,r.carrier_id,r.active,r.checkout_enabled,r.valid_from,r.valid_until,r.calculation_method,r.fixed_price_cents,
+        r.configured_distance_km,r.base_price_cents,r.per_km_cents,r.minimum_price_cents,r.price_per_kg_cents
+        FROM freight_quotes q JOIN freight_rate_tables r ON r.id=q.rate_table_id LEFT JOIN carriers c ON c.id=r.carrier_id
+        WHERE q.id=? AND q.status='quoted' AND q.provider_type='local' AND q.expires_at>CURRENT_TIMESTAMP
+          AND r.active=1 AND r.checkout_enabled=1 AND (r.carrier_id IS NULL OR c.status='active')
+          AND (r.valid_from IS NULL OR r.valid_from='' OR date(r.valid_from)<=date('now'))
+          AND (r.valid_until IS NULL OR r.valid_until='' OR date(r.valid_until)>=date('now'))`).bind(quoteId).first();
+      if(!selectedFreightQuote)return json({error:"A cotação de entrega expirou ou foi desativada. Faça uma nova cotação."},409);
+      if(selectedFreightQuote.destination_postal_code!==postalCode||String(selectedFreightQuote.destination_city||"").toLowerCase()!==city.toLowerCase())
+        return json({error:"O endereço informado não corresponde à cotação selecionada. Calcule novamente o frete."},409);
+      const totalWeightGrams=normalized.reduce((sum,v)=>sum+Number(v.weight_grams||0)*v.quantity,0);
+      if(totalWeightGrams!==Number(selectedFreightQuote.weight_grams))return json({error:"O peso do carrinho mudou. Calcule novamente o frete."},409);
+      const rate=selectedFreightQuote,kg=Math.ceil(totalWeightGrams/1000),distance=Number(rate.configured_distance_km||0);
+      const base=Number(rate.base_price_cents||0),perKm=Number(rate.per_km_cents||0),perKg=Number(rate.price_per_kg_cents||0),fixed=Number(rate.fixed_price_cents||0);
+      const calcMethod=String(rate.calculation_method||"base_distance_weight");
+      if(["per_distance","base_distance","base_distance_weight"].includes(calcMethod)&&perKm>0&&distance<=0)
+        return json({error:"A regra de frete está sem distância configurada. Atualize a regra no painel."},409);
+      let recalculated=calcMethod==="fixed"||calcMethod==="zone"?fixed||base:
+        calcMethod==="per_distance"?perKm*distance:
+        calcMethod==="per_weight"?perKg*kg:
+        calcMethod==="base_distance"?base+perKm*distance:
+        calcMethod==="base_weight"?base+perKg*kg:base+perKm*distance+perKg*kg;
+      recalculated=Math.max(Number(rate.minimum_price_cents||0),Math.round(recalculated));
+      if(recalculated!==Number(rate.final_price_cents))return json({error:"A tarifa mudou desde a cotação. Calcule novamente o frete."},409);
+      shipping=recalculated;shippingMethod=String(rate.delivery_mode||"local");address={...suppliedAddress,postalCode};
+    } else if(body.shipping?.method==="melhor_envio"){
       const melhorEnvioUrl=getMelhorEnvioSandboxUrl(env);
       let melhorEnvioToken=null;
       try { melhorEnvioToken=await getMelhorEnvioAccessToken(env); } catch {
@@ -859,8 +959,9 @@ async function route(request, env) {
       const selected=(Array.isArray(quoteData)?quoteData:[]).find(x=>String(x.id)===String(body.shipping.serviceId)&&!x.error);
       if(!selected||!Number.isFinite(Number(selected.price)))return json({error:"Opção de frete inválida ou expirada. Faça nova cotação."},409);
       shipping=Math.round(Number(selected.custom_price??selected.price)*100);shippingMethod="melhor_envio";address={...(body.shipping.address||{}),postalCode:cep};
-    } else if(body.shipping?.method==="pickup"){shippingMethod="retirada";} else return json({error:"Selecione frete ou retirada na loja."},400);
-    if(shippingMethod==="melhor_envio"&&(!address||!text(address.street,180)||!text(address.number,30)||!text(address.district,100)||!text(address.city,100)||!text(address.state,2)))return json({error:"Endereço de entrega incompleto."},400);
+    } else if(body.shipping?.method==="pickup"){shippingMethod="retirada";} else return json({error:"Selecione retirada ou uma entrega local habilitada."},400);
+    if(["taxi","motoboy","private_driver","carrier"].includes(shippingMethod)&&(!address||!text(address.street,180)||!text(address.number,30)||!text(address.district,100)||!text(address.city,100)||!text(address.state,2)))
+      return json({error:"Endereço de entrega incompleto."},400);
     const orderId=randomId(),orderNumber=`WOG-${new Date().toISOString().slice(2,10).replace(/-/g,"")}-${crypto.randomUUID().slice(0,6).toUpperCase()}`;
     const total=subtotal+shipping;
     // CRM V5.2.0: reutiliza a ficha pelo e-mail normalizado para evitar duplicar o comprador.
@@ -871,15 +972,20 @@ async function route(request, env) {
       : env.DB.prepare("INSERT INTO customers(id,name,email,phone) VALUES(?,?,?,?)").bind(customerId,name,email,phone);
     const statements=[
       customerStatement,
-      env.DB.prepare(`INSERT INTO orders(id,customer_id,order_number,status,subtotal_cents,shipping_cents,total_cents,payment_status,shipping_method,shipping_address_json,shipping_service_id,recipient_document_enc,recipient_document_type)
-        VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?,?,?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}),shippingMethod==='melhor_envio'?Number(body.shipping.serviceId):null,recipientDocumentEnc,recipientDocumentType)
+      env.DB.prepare(`INSERT INTO orders(id,customer_id,order_number,status,subtotal_cents,shipping_cents,total_cents,payment_status,shipping_method,shipping_address_json,shipping_service_id,recipient_document_enc,recipient_document_type,freight_quote_id)
+        VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?,?,?,?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}),shippingMethod==='melhor_envio'?Number(body.shipping.serviceId):null,recipientDocumentEnc,recipientDocumentType,selectedFreightQuote?.id||null)
     ];
-    if(shippingMethod==='melhor_envio'&&address){
+    if(["taxi","motoboy","private_driver","carrier"].includes(shippingMethod)&&address){
       const postalCode=text(address.postalCode||address.postal_code,9).replace(/\\D/g,"");
       statements.push(env.DB.prepare(`INSERT INTO customer_addresses(id,customer_id,recipient,postal_code,street,number,complement,district,city,state,is_default)
         SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=?) THEN 0 ELSE 1 END
         WHERE NOT EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=? AND postal_code=? AND street=? AND number=?)`)
         .bind(randomId(),customerId,name,postalCode,text(address.street,180),text(address.number,30),text(address.complement,120),text(address.district,100),text(address.city,100),text(address.state,2),customerId,customerId,postalCode,text(address.street,180),text(address.number,30)));
+    }
+    if(selectedFreightQuote){
+      statements.push(env.DB.prepare("UPDATE freight_quotes SET order_id=?,status='selected' WHERE id=? AND status='quoted' AND expires_at>CURRENT_TIMESTAMP").bind(orderId,selectedFreightQuote.id));
+      statements.push(env.DB.prepare("INSERT INTO delivery_assignments(id,order_id,carrier_id,freight_quote_id,status) VALUES(?,?,?,?,'pending')")
+        .bind(randomId(),orderId,selectedFreightQuote.carrier_id||null,selectedFreightQuote.id));
     }
     for(const v of normalized){
       statements.push(env.DB.prepare("UPDATE product_variants SET reserved_quantity=reserved_quantity+? WHERE id=? AND (stock_quantity-reserved_quantity)>=?").bind(v.quantity,v.id,v.quantity));
