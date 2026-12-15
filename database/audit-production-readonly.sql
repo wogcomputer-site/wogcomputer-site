@@ -27,6 +27,4 @@ ORDER BY type, name;
 SELECT 'admin_users' AS tabela, COUNT(*) AS registros FROM admin_users
 UNION ALL SELECT 'categories', COUNT(*) FROM categories
 UNION ALL SELECT 'products', COUNT(*) FROM products
-UNION ALL SELECT 'product_variants', COUNT(*) FROM product_variants
-UNION ALL SELECT 'orders', COUNT(*) FROM orders
-UNION ALL SELECT 'payments', COUNT(*) FROM payments;
+UNION ALL SELECT 'product_variants', COUNT(*) FROM product_variants;
