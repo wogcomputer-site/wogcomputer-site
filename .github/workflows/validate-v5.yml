@@ -7,11 +7,14 @@ on:
       - wog-5.2.0-homologacao
       - wog-5.2.2-homologacao
       - wog-5.2.3-homologacao
+      - wog-erp-producao-v523
   pull_request:
     branches:
       - wog-5.1.0-homologacao
       - wog-5.2.2-homologacao
       - wog-5.2.3-homologacao
+      - wog-erp-producao-v523
+      - main
 
 permissions:
   contents: read
