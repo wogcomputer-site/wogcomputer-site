@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>https://wogcomputer.com.br/</loc>
-  </url>
+  <url><loc>https://wogcomputer.com.br/</loc></url>
+  <url><loc>https://wogcomputer.com.br/loja/</loc></url>
+  <url><loc>https://wogcomputer.com.br/empresa-de-ti-em-vitoria-es/</loc></url>
+  <url><loc>https://wogcomputer.com.br/servicos/infraestrutura-de-ti-empresarial/</loc></url>
+  <url><loc>https://wogcomputer.com.br/servicos/suporte-de-ti-empresarial/</loc></url>
+  <url><loc>https://wogcomputer.com.br/servicos/seguranca-da-informacao/</loc></url>
+  <url><loc>https://wogcomputer.com.br/servicos/backup-em-nuvem/</loc></url>
+  <url><loc>https://wogcomputer.com.br/servicos/manutencao-de-computadores-vitoria/</loc></url>
+  <url><loc>https://wogcomputer.com.br/conectividade/internet-tv-streaming/</loc></url>
 </urlset>
