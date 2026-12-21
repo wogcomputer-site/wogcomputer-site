@@ -56,3 +56,14 @@ CREATE TABLE IF NOT EXISTS customer_consent_events (
 );
 CREATE INDEX IF NOT EXISTS idx_customer_consent_events_account
   ON customer_consent_events(customer_account_id,channel,created_at);
+
+CREATE TABLE IF NOT EXISTS customer_password_resets (
+  id TEXT PRIMARY KEY,
+  customer_account_id TEXT NOT NULL REFERENCES customer_accounts(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_customer_password_resets_expiry
+  ON customer_password_resets(customer_account_id,expires_at,used_at);
