@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,follow">
+<title>Minha Conta | WOG COMPUTER</title>
+<meta name="description" content="Acesse sua conta WOG COMPUTER e gerencie seus dados e preferências de comunicação.">
+<style>
+:root{color-scheme:light;--navy:#10243a;--blue:#1769aa;--gold:#c99a43;--muted:#64748b;--line:#dce3eb}
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:var(--navy);font:16px/1.5 Arial,sans-serif}
+header{background:#fff;border-bottom:1px solid var(--line);padding:18px 5%;display:flex;align-items:center;justify-content:space-between}
+.brand{font-size:22px;font-weight:800;letter-spacing:.04em;color:var(--navy);text-decoration:none}.brand span{color:var(--gold)}
+header a.back{color:var(--blue);text-decoration:none;font-weight:700}
+main{max-width:980px;margin:42px auto;padding:0 18px}.intro{text-align:center;margin-bottom:26px}.intro h1{font-size:30px;margin:0 0 8px}.intro p{color:var(--muted);margin:0}
+.card{background:white;border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 35px #10243a0d;padding:28px;max-width:620px;margin:0 auto}
+.tabs{display:flex;gap:8px;margin-bottom:22px}.tabs button{flex:1;padding:12px;border:1px solid var(--line);background:#f7f9fc;border-radius:9px;font-weight:700;color:var(--navy);cursor:pointer}.tabs button.active{background:var(--navy);color:white;border-color:var(--navy)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}.field.full{grid-column:1/-1}label{font-size:14px;font-weight:700}input{width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}input:focus{outline:2px solid #b8d7f2;border-color:var(--blue)}
+.checks{background:#f7f9fc;border:1px solid var(--line);border-radius:10px;padding:14px;margin:10px 0 18px}.checks label{display:flex;align-items:flex-start;gap:10px;font-weight:400;margin:9px 0}.checks input{width:17px;height:17px;margin-top:2px}
+button.primary{width:100%;padding:14px;border:0;border-radius:9px;background:var(--gold);color:#172536;font-size:16px;font-weight:800;cursor:pointer}button:disabled{opacity:.6;cursor:wait}
+.note{font-size:12px;color:var(--muted);margin-top:14px}.message{padding:12px;border-radius:8px;margin:0 0 16px;display:none}.message.error{display:block;background:#fff0f0;color:#a11}.message.success{display:block;background:#effaf2;color:#176534}
+.hidden{display:none!important}.profile-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.profile-top h2{margin:0}.logout{border:1px solid var(--line);background:white;border-radius:8px;padding:9px 13px;cursor:pointer}
+@media(max-width:600px){main{margin:25px auto}.card{padding:20px}.grid{grid-template-columns:1fr}.field.full{grid-column:auto}.intro h1{font-size:25px}}
+</style></head>
+<body>
+<header><a class="brand" href="/">WOG <span>COMPUTER</span></a><a class="back" href="/loja/">Voltar à loja</a></header>
+<main>
+<div class="intro"><h1>Área do Cliente</h1><p>Acesse sua conta para acompanhar seu relacionamento com a WOG COMPUTER.</p></div>
+<section class="card" id="authCard">
+<div class="tabs"><button id="loginTab" class="active" type="button">Entrar</button><button id="registerTab" type="button">Criar conta</button></div>
+<div id="message" class="message" role="status" aria-live="polite"></div>
+<form id="loginForm">
+<div class="field"><label for="loginEmail">E-mail</label><input id="loginEmail" type="email" autocomplete="email" required></div>
+<div class="field"><label for="loginPassword">Senha</label><input id="loginPassword" type="password" autocomplete="current-password" required></div>
+<button class="primary" type="submit">Entrar na minha conta</button>
+</form>
+<form id="registerForm" class="hidden">
+<div class="grid">
+<div class="field full"><label for="name">Nome completo</label><input id="name" maxlength="160" autocomplete="name" required></div>
+<div class="field"><label for="email">E-mail</label><input id="email" type="email" maxlength="190" autocomplete="email" required></div>
+<div class="field"><label for="phone">WhatsApp / telefone</label><input id="phone" type="tel" maxlength="30" autocomplete="tel" required></div>
+<div class="field"><label for="birthDate">Data de nascimento</label><input id="birthDate" type="date" autocomplete="bday"></div>
+<div class="field"><label for="password">Crie uma senha</label><input id="password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></div>
+</div>
+<div class="checks">
+<strong>Comunicações e ofertas</strong>
+<p class="note">Escolha separadamente como deseja receber novidades e promoções. A autorização é opcional e pode ser alterada na sua conta.</p>
+<label><input id="emailConsent" type="checkbox"> Aceito receber novidades e ofertas da WOG COMPUTER por e-mail.</label>
+<label><input id="whatsappConsent" type="checkbox"> Aceito receber novidades e ofertas da WOG COMPUTER pelo WhatsApp.</label>
+</div>
+<label class="checks" style="display:block"><span><input id="privacyAccepted" type="checkbox" required style="width:17px;vertical-align:middle"> Li o aviso de privacidade e concordo com os termos de uso para criação da conta.</span></label>
+<button class="primary" type="submit">Criar minha conta</button>
+</form>
+<p class="note">Seus dados serão utilizados para administrar sua conta, pedidos e preferências. As mensagens promocionais só serão enviadas nos canais que você autorizar.</p>
+</section>
+<section class="card hidden" id="profileCard">
+<div class="profile-top"><h2>Meus dados</h2><button class="logout" id="logout" type="button">Sair</button></div>
+<div id="profileMessage" class="message" role="status" aria-live="polite"></div>
+<form id="profileForm">
+<div class="grid">
+<div class="field full"><label for="profileName">Nome completo</label><input id="profileName" required maxlength="160"></div>
+<div class="field"><label for="profileEmail">E-mail</label><input id="profileEmail" type="email" disabled></div>
+<div class="field"><label for="profilePhone">WhatsApp / telefone</label><input id="profilePhone" maxlength="30"></div>
+<div class="field full"><label for="profileBirth">Data de nascimento</label><input id="profileBirth" type="date"></div>
+</div>
+<div class="checks"><strong>Preferências de comunicação</strong>
+<label><input id="profileEmailConsent" type="checkbox"> Receber novidades e ofertas por e-mail.</label>
+<label><input id="profileWhatsappConsent" type="checkbox"> Receber novidades e ofertas pelo WhatsApp.</label>
+</div>
+<button class="primary" type="submit">Salvar alterações</button>
+</form>
+<p class="note">Você pode retirar sua autorização a qualquer momento desmarcando os canais acima.</p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id),api=(path,options={})=>fetch('/api/'+path,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(options.headers||{})},...options}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Não foi possível concluir a operação.');return d});
+function showMessage(el,msg,type='error'){el.textContent=msg;el.className='message '+type}
+function clearMessage(el){el.textContent='';el.className='message'}
+function setTab(tab){const login=tab==='login';$('loginTab').classList.toggle('active',login);$('registerTab').classList.toggle('active',!login);$('loginForm').classList.toggle('hidden',!login);$('registerForm').classList.toggle('hidden',login);clearMessage($('message'))}
+$('loginTab').onclick=()=>setTab('login');$('registerTab').onclick=()=>setTab('register');
+$('loginForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{await api('customer/account/login',{method:'POST',body:JSON.stringify({email:$('loginEmail').value,password:$('loginPassword').value})});await loadProfile()}catch(err){showMessage($('message'),err.message)}finally{b.disabled=false}};
+$('registerForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;if(!$('privacyAccepted').checked){showMessage($('message'),'É necessário aceitar o aviso de privacidade e os termos para criar a conta.');return}b.disabled=true;try{await api('customer/account/register',{method:'POST',body:JSON.stringify({name:$('name').value,email:$('email').value,phone:$('phone').value,birthDate:$('birthDate').value,password:$('password').value,emailMarketingConsent:$('emailConsent').checked,whatsappMarketingConsent:$('whatsappConsent').checked})});await loadProfile()}catch(err){showMessage($('message'),err.message)}finally{b.disabled=false}};
+async function loadProfile(){try{const d=await api('customer/account/profile');const c=d.customer;$('authCard').classList.add('hidden');$('profileCard').classList.remove('hidden');$('profileName').value=c.name||'';$('profileEmail').value=c.email||'';$('profilePhone').value=c.phone||'';$('profileBirth').value=c.birthDate||'';$('profileEmailConsent').checked=!!c.emailMarketingConsent;$('profileWhatsappConsent').checked=!!c.whatsappMarketingConsent}catch(e){$('authCard').classList.remove('hidden');$('profileCard').classList.add('hidden')}}
+$('profileForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{const d=await api('customer/account/profile',{method:'PUT',body:JSON.stringify({name:$('profileName').value,phone:$('profilePhone').value,birthDate:$('profileBirth').value,emailMarketingConsent:$('profileEmailConsent').checked,whatsappMarketingConsent:$('profileWhatsappConsent').checked})});showMessage($('profileMessage'),d.message,'success')}catch(err){showMessage($('profileMessage'),err.message)}finally{b.disabled=false}};
+$('logout').onclick=async()=>{try{await api('customer/account/logout',{method:'POST'})}finally{$('profileCard').classList.add('hidden');$('authCard').classList.remove('hidden');setTab('login')}};
+loadProfile();
+</script>
+</body></html>
