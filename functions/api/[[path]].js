@@ -712,8 +712,8 @@ async function route(request, env) {
     const name=text(body.name,160),email=text(body.email,190).toLowerCase(),
       phone=text(body.phone,30),password=String(body.password||""),
       birthDate=text(body.birthDate,10)||null;
-    if(!name||!/^\\S+@\\S+\\.\\S+$/.test(email)||!phone||password.length<10||password.length>128)
-      return json({error:"Informe nome, e-mail, telefone e senha com pelo menos 10 caracteres."},400);
+    if(!name||!/^\\S+@\\S+\\.\\S+$/.test(email)||!phone||password.length<10||password.length>128||body.privacyAccepted!==true)
+      return json({error:"Informe nome, e-mail, telefone, senha com pelo menos 10 caracteres e aceite os termos para criar a conta."},400);
     if(!validBirthDate(birthDate))return json({error:"Data de nascimento inválida."},400);
     const existingAccount=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=?").bind(email).first();
     if(existingAccount)return json({error:"Já existe uma conta com este e-mail. Faça login."},409);
