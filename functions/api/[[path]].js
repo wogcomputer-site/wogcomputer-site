@@ -655,6 +655,46 @@ async function route(request, env) {
   }
 
 
+
+  if(path==="customer/account/password-reset/request" && method==="POST"){
+    const body=await requireBody(request),email=text(body?.email,190).toLowerCase();
+    if(!email||!/^\\S+@\\S+\\.\\S+$/.test(email))return json({error:"Informe um e-mail válido."},400);
+    if(!env.RESEND_API_KEY||!env.WOG_EMAIL_FROM)
+      return json({error:"A recuperação automática ainda depende da configuração do serviço de envio de e-mails. Entre em contato com a WOG COMPUTER."},503);
+    const account=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=? AND status='active'").bind(email).first();
+    if(account){
+      const token=b64url(crypto.getRandomValues(new Uint8Array(32))),tokenHash=await sha256(token),id=randomId();
+      await env.DB.prepare("UPDATE customer_password_resets SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(account.id).run();
+      await env.DB.prepare("INSERT INTO customer_password_resets(id,customer_account_id,token_hash,expires_at) VALUES(?,?,?,datetime('now','+30 minutes'))")
+        .bind(id,account.id,tokenHash).run();
+      const link=new URL("/minha-conta/redefinir-senha/",request.url);link.searchParams.set("token",token);
+      const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{
+        "Authorization":`Bearer ${env.RESEND_API_KEY}`,"Content-Type":"application/json"
+      },body:JSON.stringify({from:env.WOG_EMAIL_FROM,to:[email],subject:"Redefinição de senha — WOG COMPUTER",
+        text:`Recebemos uma solicitação para redefinir a senha da sua conta WOG COMPUTER. Acesse o link em até 30 minutos: ${link.toString()} Se você não solicitou, ignore esta mensagem.`})});
+      if(!response.ok){
+        await env.DB.prepare("UPDATE customer_password_resets SET used_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
+        console.error("[WOG] Falha ao enviar redefinição de senha:",response.status);
+        return json({error:"Não foi possível enviar o e-mail de recuperação. Tente novamente mais tarde."},502);
+      }
+    }
+    return json({ok:true,message:"Se houver uma conta ativa com esse e-mail, enviaremos as instruções de recuperação."});
+  }
+  if(path==="customer/account/password-reset/confirm" && method==="POST"){
+    const body=await requireBody(request),token=text(body?.token,180),password=String(body?.password||"");
+    if(!token||password.length<10||password.length>128)return json({error:"Informe o código e uma nova senha com pelo menos 10 caracteres."},400);
+    const tokenHash=await sha256(token),row=await env.DB.prepare(`SELECT r.id,r.customer_account_id FROM customer_password_resets r
+      JOIN customer_accounts a ON a.id=r.customer_account_id
+      WHERE r.token_hash=? AND r.used_at IS NULL AND r.expires_at>CURRENT_TIMESTAMP AND a.status='active'`).bind(tokenHash).first();
+    if(!row)return json({error:"Link inválido ou expirado. Solicite uma nova recuperação."},400);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE customer_accounts SET password_hash=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(await passwordHash(password),row.customer_account_id),
+      env.DB.prepare("UPDATE customer_password_resets SET used_at=CURRENT_TIMESTAMP WHERE id=?").bind(row.id),
+      env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(row.customer_account_id)
+    ]);
+    return json({ok:true,message:"Senha redefinida. Entre novamente com sua nova senha."});
+  }
+
   // Área do Cliente — autenticação pública isolada das sessões administrativas.
   if(path==="customer/account/session" && method==="GET"){
     const customer=await currentCustomer(request,env);
@@ -1335,6 +1375,31 @@ async function route(request, env) {
     await audit(env,user.id,"order.status.update","order",orderMatch[1],{status},request);
     return json({ok:true});
   }
+
+  if(path==="admin/customers/marketing-audience" && method==="GET"){
+    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    const channel=["email","whatsapp"].includes(url.searchParams.get("channel"))?url.searchParams.get("channel"):"email";
+    const consentColumn=channel==="email"?"email_marketing_consent":"whatsapp_marketing_consent";
+    const contactColumn=channel==="email"?"a.email_normalized":"c.phone";
+    const {results=[]}=await env.DB.prepare(`SELECT a.customer_id,c.name,${contactColumn} AS contact,a.birth_date,
+      a.email_marketing_consent,a.whatsapp_marketing_consent
+      FROM customer_accounts a JOIN customers c ON c.id=a.customer_id
+      WHERE a.status='active' AND a.${consentColumn}=1
+      ORDER BY c.name LIMIT 1000`).all();
+    return json({channel,customers:results});
+  }
+  if(path==="admin/customers/birthdays" && method==="GET"){
+    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    const month=String(Number(url.searchParams.get("month")||new Date().getMonth()+1)).padStart(2,"0");
+    if(!/^(0[1-9]|1[0-2])$/.test(month))return json({error:"Mês inválido."},400);
+    const {results=[]}=await env.DB.prepare(`SELECT c.id,c.name,c.email,c.phone,a.birth_date,
+      a.email_marketing_consent,a.whatsapp_marketing_consent
+      FROM customer_accounts a JOIN customers c ON c.id=a.customer_id
+      WHERE a.status='active' AND strftime('%m',a.birth_date)=?
+      ORDER BY strftime('%d',a.birth_date),c.name`).bind(month).all();
+    return json({month,customers:results});
+  }
+
   if (path === "admin/customers" && method === "GET") {
     if (!await requirePermission(env,user,"customers","view")) return json({error:"Permissão insuficiente."},403);
     const q=String(url.searchParams.get("q")||"").trim().slice(0,120), like="%"+q+"%";
