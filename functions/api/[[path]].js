@@ -1381,10 +1381,11 @@ async function route(request, env) {
     const channel=["email","whatsapp"].includes(url.searchParams.get("channel"))?url.searchParams.get("channel"):"email";
     const consentColumn=channel==="email"?"email_marketing_consent":"whatsapp_marketing_consent";
     const contactColumn=channel==="email"?"a.email_normalized":"c.phone";
+    const verificationFilter=channel==="email"?"AND a.email_verified_at IS NOT NULL":"";
     const {results=[]}=await env.DB.prepare(`SELECT a.customer_id,c.name,${contactColumn} AS contact,a.birth_date,
       a.email_marketing_consent,a.whatsapp_marketing_consent
       FROM customer_accounts a JOIN customers c ON c.id=a.customer_id
-      WHERE a.status='active' AND a.${consentColumn}=1
+      WHERE a.status='active' AND a.${consentColumn}=1 ${verificationFilter}
       ORDER BY c.name LIMIT 1000`).all();
     return json({channel,customers:results});
   }
