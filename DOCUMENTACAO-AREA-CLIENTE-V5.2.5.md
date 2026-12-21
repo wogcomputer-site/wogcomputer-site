@@ -56,6 +56,8 @@ A área administrativa separa públicos com consentimento para e-mail e WhatsApp
 
 A data de nascimento é opcional. A lista de aniversariantes deve ser usada apenas para finalidades compatíveis e com os canais autorizados. Não exportar nem enviar mensagens a contatos sem autorização válida.
 
+**Verificação de e-mail ainda não está implementada.** Por segurança, o público de e-mail exclui contas sem `email_verified_at`; portanto, a lista de e-mail permanecerá vazia até a entrega do fluxo de verificação. A verificação do número de WhatsApp e a confirmação de opt-in em fluxo próprio também devem ser avaliadas antes de campanhas reais.
+
 ## Itens obrigatórios antes de homologar
 
 1. Auditar o D1 `wogcomputer-v5-homologacao` em modo somente leitura e conferir migrations aplicadas.
@@ -72,7 +74,7 @@ A data de nascimento é opcional. A lista de aniversariantes deve ser usada apen
 
 - Campanhas automáticas programadas.
 - Envio em massa de WhatsApp ou e-mail.
-- Verificação de endereço de e-mail por link.
+- Fluxo de verificação de endereço de e-mail por link (necessário antes de campanhas de e-mail).
 - Integração de login com redes sociais.
 - Painel completo de preferências de privacidade e solicitações LGPD.
 - Migração ou cópia de clientes entre bancos.
