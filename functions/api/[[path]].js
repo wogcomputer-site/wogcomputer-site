@@ -504,7 +504,7 @@ function customerCookie(value,maxAge){
 }
 function validBirthDate(value){
   if(!value)return true;
-  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return false;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
   const d=new Date(value+"T00:00:00Z");
   return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value&&value<new Date().toISOString().slice(0,10);
 }
@@ -698,7 +698,7 @@ async function route(request, env) {
 
   if(path==="customer/account/password-reset/request" && method==="POST"){
     const body=await requireBody(request),email=text(body?.email,190).toLowerCase();
-    if(!email||!/^\\S+@\\S+\\.\\S+$/.test(email))return json({error:"Informe um e-mail válido."},400);
+    if(!email||!/^\S+@\S+\.\S+$/.test(email))return json({error:"Informe um e-mail válido."},400);
     if(!env.RESEND_API_KEY||!env.WOG_EMAIL_FROM)
       return json({error:"A recuperação automática ainda depende da configuração do serviço de envio de e-mails. Entre em contato com a WOG COMPUTER."},503);
     const account=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=? AND status='active'").bind(email).first();
@@ -797,7 +797,7 @@ async function route(request, env) {
     const customer=await currentCustomer(request,env);
     if(!customer)return json({error:"Faça login para continuar."},401);
     const body=await requireBody(request),code=text(body?.code,6);
-    if(!/^\\d{6}$/.test(code))return json({error:"Informe o código de seis dígitos."},400);
+    if(!/^\d{6}$/.test(code))return json({error:"Informe o código de seis dígitos."},400);
     const row=await env.DB.prepare(`SELECT id,phone_e164,code_hash,attempts FROM customer_phone_verifications
       WHERE customer_account_id=? AND verified_at IS NULL AND expires_at>CURRENT_TIMESTAMP
       ORDER BY created_at DESC LIMIT 1`).bind(customer.account_id).first();
@@ -833,7 +833,7 @@ async function route(request, env) {
     const name=text(body.name,160),email=text(body.email,190).toLowerCase(),
       phone=text(body.phone,30),password=String(body.password||""),
       birthDate=text(body.birthDate,10)||null;
-    if(!name||!/^\\S+@\\S+\\.\\S+$/.test(email)||!phone||password.length<10||password.length>128||body.privacyAccepted!==true)
+    if(!name||!/^\S+@\S+\.\S+$/.test(email)||!phone||password.length<10||password.length>128||body.privacyAccepted!==true)
       return json({error:"Informe nome, e-mail, telefone, senha com pelo menos 10 caracteres e aceite os termos para criar a conta."},400);
     if(!validBirthDate(birthDate))return json({error:"Data de nascimento inválida."},400);
     const existingAccount=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=?").bind(email).first();
