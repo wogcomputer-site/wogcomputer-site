@@ -736,6 +736,20 @@ async function route(request, env) {
   }
 
 
+  if(path==="customer/account/email-verification/resend" && method==="POST"){
+    const body=await requireBody(request),email=text(body?.email,190).toLowerCase(),password=String(body?.password||"");
+    if(!email||!password)return json({error:"Informe e-mail e senha."},400);
+    if(!await customerLoginAllowed(env,request))return json({error:"Muitas tentativas. Aguarde 15 minutos."},429,{"retry-after":"900"});
+    const account=await env.DB.prepare("SELECT id,password_hash,status,email_verified_at FROM customer_accounts WHERE email_normalized=?").bind(email).first();
+    if(!account||account.status!=="active"||!await verifyPassword(password,account.password_hash)){
+      await customerRecordFailure(env,request);
+      return json({ok:true,message:"Se os dados corresponderem a uma conta pendente, enviaremos um novo link de confirmação."});
+    }
+    if(account.email_verified_at)return json({ok:true,message:"Este e-mail já está confirmado. Você pode entrar na sua conta."});
+    const result=await issueCustomerEmailVerification(env,account.id,email,request);
+    if(!result.sent)return json({error:result.configured?"Não foi possível enviar o e-mail. Tente novamente mais tarde.":"O serviço de envio de e-mail ainda não está configurado."},503);
+    return json({ok:true,message:"Novo link de confirmação enviado. Verifique sua caixa de entrada e spam."});
+  }
   if(path==="customer/account/email-verification/request" && method==="POST"){
     const customer=await currentCustomer(request,env);
     if(!customer)return json({error:"Faça login para continuar."},401);
@@ -766,9 +780,8 @@ async function route(request, env) {
     if(!phone)return json({error:"Atualize seu telefone com DDD e número válido antes de solicitar a confirmação."},400);
     const account=await env.DB.prepare("SELECT phone_verified_at FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
     if(account?.phone_verified_at)return json({ok:true,message:"Seu WhatsApp já está confirmado."});
-    const result=await sendCustomerWhatsAppOtp(env,phone,"000000");
-    if(!result.configured)return json({error:"A integração oficial do WhatsApp ainda não está configurada."},503);
-    if(!result.sent)return json({error:"Não foi possível enviar o código pelo WhatsApp. Confira a configuração do modelo aprovado na Meta."},502);
+    if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID||!env.WHATSAPP_AUTH_TEMPLATE||!env.WHATSAPP_GRAPH_VERSION)
+      return json({error:"A integração oficial do WhatsApp ainda não está configurada."},503);
     const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
     // O código é gerado e armazenado como hash antes do envio; o envio real ocorre abaixo.
     const hash=await sha256(customer.account_id+"|"+code);
