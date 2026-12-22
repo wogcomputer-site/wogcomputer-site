@@ -243,7 +243,7 @@ grep -q 'minha-conta/verificar-email' 'functions/api/[[path]].js'
 grep -q 'WHATSAPP_ACCESS_TOKEN' 'functions/api/[[path]].js'
 echo 'Customer email and WhatsApp verification endpoints: references OK'
 
-grep -Fq 'if(!/^\S+@\S+\.\S+$/.test(email))' 'functions/api/[[path]].js'
+grep -q 'normalizePhoneE164(phone)' 'functions/api/[[path]].js'
 grep -Fq 'if(!/^\d{6}$/.test(code))' 'functions/api/[[path]].js'
 grep -Fq 'email_verified_at' 'functions/api/[[path]].js'
 grep -Fq 'phone_verified_at' 'functions/api/[[path]].js'
