@@ -806,7 +806,7 @@ async function route(request, env) {
       ORDER BY created_at DESC LIMIT 1`).bind(customer.account_id).first();
     if(!row||row.attempts>=5)return json({error:"Código inválido ou expirado. Solicite outro código."},400);
     const hash=await sha256(customer.account_id+"|"+code);
-    if(hash!==row.code_hash){
+    if(!timingSafeEqual(hash,row.code_hash)){
       await env.DB.prepare("UPDATE customer_phone_verifications SET attempts=attempts+1 WHERE id=?").bind(row.id).run();
       return json({error:"Código incorreto. Confira e tente novamente."},400);
     }
