@@ -47,6 +47,19 @@ Migration 0011 cria `customer_accounts`, `customer_sessions`, `customer_auth_att
 
 **Não aplicar ainda em D1 remoto.** Antes de executar qualquer migration, conferir o histórico real de `d1_migrations`, a estrutura do banco de homologação e as migrations pendentes. A sequência existente tem dois arquivos históricos com prefixo 0005; preservar os nomes e registros. Não executar `wrangler d1 migrations apply` às cegas, pois pode aplicar outras migrations pendentes. Não tocar no D1 de produção `wogcomputer-loja-v4`.
 
+## Configuração necessária para recuperação e confirmação de contatos
+
+No ambiente Preview do Cloudflare Pages, configurar somente:
+- `RESEND_API_KEY` — Secret da API Resend.
+- `WOG_EMAIL_FROM` — variável com remetente verificado no Resend (ex.: nome e endereço de envio autorizado).
+- `WHATSAPP_ACCESS_TOKEN` — Secret de acesso à WhatsApp Cloud API.
+- `WHATSAPP_PHONE_NUMBER_ID` — identificador do número remetente habilitado na Cloud API.
+- `WHATSAPP_AUTH_TEMPLATE` — nome exato do template AUTHENTICATION aprovado para OTP.
+- `WHATSAPP_TEMPLATE_LANGUAGE` — opcional; padrão `pt_BR`.
+- `WHATSAPP_GRAPH_VERSION` — opcional; padrão `v27.0`.
+
+Não compartilhar tokens ou segredos no chat, no GitHub, em commits ou no código-fonte. Não cadastrar essas credenciais no ambiente Production nesta etapa. O template de autenticação deve estar aprovado na conta WhatsApp Business da WOG e o envio deve ser testado com números autorizados de homologação.
+
 ## Configuração necessária para recuperação por e-mail
 
 A recuperação automática usa a API Resend e depende destes Secrets no ambiente Preview:
@@ -61,7 +74,7 @@ A área administrativa separa públicos com consentimento para e-mail e WhatsApp
 
 A data de nascimento é opcional. A lista de aniversariantes deve ser usada apenas para finalidades compatíveis e com os canais autorizados. Não exportar nem enviar mensagens a contatos sem autorização válida.
 
-**Verificação de contatos implementada no código, ainda pendente de homologação real.** O cadastro cria a conta sem autenticar o cliente e envia link de confirmação de e-mail com validade de 24 horas quando o Resend está configurado. O login exige `email_verified_at`. O cliente pode solicitar reenvio com e-mail e senha. Para WhatsApp, foi implementado OTP de 6 dígitos com validade de 5 minutos, limite de 5 tentativas e intervalo de 60 segundos entre solicitações, usando template de autenticação aprovado da Meta. A lista de marketing por e-mail exige e-mail verificado; a lista de WhatsApp exige telefone verificado e consentimento daquele canal. A confirmação real depende de configurar e testar os Secrets e o template aprovado.
+**Verificação de contatos implementada no código, ainda pendente de homologação real.** O cadastro cria a conta sem autenticar o cliente e envia link de confirmação de e-mail com validade de 24 horas quando o Resend está configurado. O login exige `email_verified_at`. O cliente pode solicitar reenvio com e-mail e senha. Para WhatsApp, foi implementado OTP de 6 dígitos com validade de 5 minutos, limite de 5 tentativas e intervalo de 60 segundos entre solicitações, usando template de autenticação aprovado da Meta. A lista de marketing por e-mail exige e-mail verificado; a lista de WhatsApp exige telefone verificado e consentimento daquele canal. A confirmação real depende de configurar e testar os Secrets e o template aprovado. A integração usa a versão Graph API configurável por `WHATSAPP_GRAPH_VERSION`, com padrão `v27.0` no código atual, e idioma de template `pt_BR` por padrão.
 
 ## Itens obrigatórios antes de homologar
 
