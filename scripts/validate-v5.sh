@@ -5,7 +5,7 @@ node --check 'admin/modules-v520.js'
 python3 - <<'PYCODE'
 import re, subprocess
 from pathlib import Path
-for name in ['admin/index.html','loja/index.html','loja/checkout/index.html','minha-conta/index.html','minha-conta/recuperar-senha/index.html','minha-conta/redefinir-senha/index.html']:
+for name in ['admin/index.html','loja/index.html','loja/checkout/index.html','minha-conta/index.html','minha-conta/recuperar-senha/index.html','minha-conta/redefinir-senha/index.html','minha-conta/verificar-email/index.html']:
     html=Path(name).read_text(encoding='utf-8')
     for i,source in enumerate(re.findall(r'<script>(.*?)</script>',html,re.S)):
         tmp=Path('/tmp')/f'wog-v5-{Path(name).as_posix().replace("/","_")}-{i}.js'
@@ -19,7 +19,7 @@ from pathlib import Path
 root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
-files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
+files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
 for file in files:
     # A migration 0008 atualiza os Superadministradores já existentes no D1.
     # Simula esse estado real antes de aplicar a nova migration no banco isolado.
@@ -70,6 +70,9 @@ print('Flexible freight rules migration 0010: OK')
 assert db.execute("select count(*) from sqlite_master where type='table' and name in ('customer_accounts','customer_sessions','customer_auth_attempts','customer_consent_events','customer_password_resets')").fetchone()[0] == 5
 assert {'birth_date','email_marketing_consent','whatsapp_marketing_consent','email_consent_at','whatsapp_consent_at'} <= {r[1] for r in db.execute('pragma table_info(customer_accounts)')}
 print('Customer accounts, sessions, consent and password reset migration 0011: OK')
+assert 'phone_verified_at' in {r[1] for r in db.execute('pragma table_info(customer_accounts)')}
+assert db.execute("select count(*) from sqlite_master where type='table' and name in ('customer_email_verifications','customer_phone_verifications')").fetchone()[0] == 2
+print('Customer e-mail and WhatsApp verification migration 0012: OK')
 assert db.execute("select count(*) from permissions where module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
 assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id join permissions p on p.id=rp.permission_id where lower(r.name)='superadministrador' and p.module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
 assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id join permissions p on p.id=rp.permission_id where r.id='audit-system-role' and p.id like 'v520-%'").fetchone()[0] == 0
@@ -231,3 +234,11 @@ grep -q 'wog_customer' 'functions/api/[[path]].js'
 grep -q 'Minha conta' 'index.html'
 grep -q 'Minha conta' 'loja/index.html'
 echo 'Customer account, password recovery, consent and admin relationship views: references OK'
+
+grep -q 'customer/account/email-verification/confirm' 'functions/api/[[path]].js'
+grep -q 'customer/account/email-verification/resend' 'functions/api/[[path]].js'
+grep -q 'customer/account/phone-verification/request' 'functions/api/[[path]].js'
+grep -q 'customer/account/phone-verification/confirm' 'functions/api/[[path]].js'
+grep -q 'minha-conta/verificar-email' 'functions/api/[[path]].js'
+grep -q 'WHATSAPP_ACCESS_TOKEN' 'functions/api/[[path]].js'
+echo 'Customer email and WhatsApp verification endpoints: references OK'
