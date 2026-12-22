@@ -575,8 +575,9 @@ function normalizePhoneE164(value){
   return "+"+digits;
 }
 async function sendCustomerWhatsAppOtp(env,to,code){
-  if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID||!env.WHATSAPP_AUTH_TEMPLATE||!env.WHATSAPP_GRAPH_VERSION)return {configured:false};
-  const endpoint=`https://graph.facebook.com/${env.WHATSAPP_GRAPH_VERSION}/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
+  if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID||!env.WHATSAPP_AUTH_TEMPLATE)return {configured:false};
+  const graphVersion=String(env.WHATSAPP_GRAPH_VERSION||"v27.0");
+  const endpoint=`https://graph.facebook.com/${graphVersion}/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
   const response=await fetch(endpoint,{method:"POST",headers:{
     "Authorization":`Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,"Content-Type":"application/json"
   },body:JSON.stringify({messaging_product:"whatsapp",to:to.replace("+",""),type:"template",
@@ -782,7 +783,7 @@ async function route(request, env) {
     if(account?.phone_verified_at)return json({ok:true,message:"Seu WhatsApp já está confirmado."});
     const recent=await env.DB.prepare("SELECT created_at FROM customer_phone_verifications WHERE customer_account_id=? ORDER BY created_at DESC LIMIT 1").bind(customer.account_id).first();
     if(recent&&Date.now()-Date.parse(recent.created_at+"Z")<60000)return json({error:"Aguarde 1 minuto antes de solicitar outro código."},429);
-    if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID||!env.WHATSAPP_AUTH_TEMPLATE||!env.WHATSAPP_GRAPH_VERSION)
+    if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID||!env.WHATSAPP_AUTH_TEMPLATE)
       return json({error:"A integração oficial do WhatsApp ainda não está configurada."},503);
     const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
     // O código é gerado e armazenado como hash antes do envio; o envio real ocorre abaixo.
