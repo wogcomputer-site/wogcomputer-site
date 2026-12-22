@@ -904,15 +904,17 @@ async function route(request, env) {
     const name=text(body.name,160),phone=text(body.phone,30),birthDate=text(body.birthDate,10)||null;
     if(!name||!validBirthDate(birthDate))return json({error:"Confira o nome e a data de nascimento."},400);
     const emailConsent=body.emailMarketingConsent===true,whatsappConsent=body.whatsappMarketingConsent===true;
-    const before=await env.DB.prepare("SELECT email_marketing_consent,whatsapp_marketing_consent FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    const before=await env.DB.prepare("SELECT email_marketing_consent,whatsapp_marketing_consent,phone_verified_at FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    const phoneChanged=normalizePhoneE164(phone)!==normalizePhoneE164(customer.phone);
     await env.DB.batch([
       env.DB.prepare("UPDATE customers SET name=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,phone,customer.customer_id),
       env.DB.prepare(`UPDATE customer_accounts SET birth_date=?,email_marketing_consent=?,
         whatsapp_marketing_consent=?,email_consent_at=CASE WHEN email_marketing_consent<>? THEN ? ELSE email_consent_at END,
         whatsapp_consent_at=CASE WHEN whatsapp_marketing_consent<>? THEN ? ELSE whatsapp_consent_at END,
+        phone_verified_at=CASE WHEN ?=1 THEN NULL ELSE phone_verified_at END,
         updated_at=CURRENT_TIMESTAMP WHERE id=?`)
         .bind(birthDate,emailConsent?1:0,whatsappConsent?1:0,emailConsent?1:0,new Date().toISOString(),
-          whatsappConsent?1:0,new Date().toISOString(),customer.account_id)
+          whatsappConsent?1:0,new Date().toISOString(),phoneChanged?1:0,customer.account_id)
     ]);
     if(Number(before?.email_marketing_consent||0)!==(emailConsent?1:0))await recordCustomerConsent(env,customer.account_id,"email",emailConsent,request);
     if(Number(before?.whatsapp_marketing_consent||0)!==(whatsappConsent?1:0))await recordCustomerConsent(env,customer.account_id,"whatsapp",whatsappConsent,request);
