@@ -28,6 +28,11 @@ Públicas:
 - `GET|PUT /api/customer/account/profile`
 - `POST /api/customer/account/password-reset/request`
 - `POST /api/customer/account/password-reset/confirm`
+- `POST /api/customer/account/email-verification/resend`
+- `POST /api/customer/account/email-verification/request` (sessão autenticada)
+- `POST /api/customer/account/email-verification/confirm`
+- `POST /api/customer/account/phone-verification/request`
+- `POST /api/customer/account/phone-verification/confirm`
 
 Administrativas (exigem sessão e permissão `customers:view`):
 - `GET /api/admin/customers/birthdays?month=MM`
@@ -36,9 +41,9 @@ Administrativas (exigem sessão e permissão `customers:view`):
 
 ## Migration
 
-Novo arquivo aditivo: `database/migrations-v5/0011_customer_accounts_relationship.sql`.
+Arquivos aditivos: `database/migrations-v5/0011_customer_accounts_relationship.sql` e `database/migrations-v5/0012_customer_contact_verification.sql`.
 
-Cria `customer_accounts`, `customer_sessions`, `customer_auth_attempts`, `customer_consent_events` e `customer_password_resets`. Não renumera, remove nem modifica migrations antigas.
+Migration 0011 cria `customer_accounts`, `customer_sessions`, `customer_auth_attempts`, `customer_consent_events` e `customer_password_resets`. Migration 0012 adiciona `phone_verified_at` e as tabelas `customer_email_verifications` e `customer_phone_verifications`. Não renumera, remove nem modifica migrations antigas.
 
 **Não aplicar ainda em D1 remoto.** Antes de executar qualquer migration, conferir o histórico real de `d1_migrations`, a estrutura do banco de homologação e as migrations pendentes. A sequência existente tem dois arquivos históricos com prefixo 0005; preservar os nomes e registros. Não executar `wrangler d1 migrations apply` às cegas, pois pode aplicar outras migrations pendentes. Não tocar no D1 de produção `wogcomputer-loja-v4`.
 
@@ -56,25 +61,26 @@ A área administrativa separa públicos com consentimento para e-mail e WhatsApp
 
 A data de nascimento é opcional. A lista de aniversariantes deve ser usada apenas para finalidades compatíveis e com os canais autorizados. Não exportar nem enviar mensagens a contatos sem autorização válida.
 
-**Verificação de e-mail ainda não está implementada.** Por segurança, o público de e-mail exclui contas sem `email_verified_at`; portanto, a lista de e-mail permanecerá vazia até a entrega do fluxo de verificação. A verificação do número de WhatsApp e a confirmação de opt-in em fluxo próprio também devem ser avaliadas antes de campanhas reais.
+**Verificação de contatos implementada no código, ainda pendente de homologação real.** O cadastro cria a conta sem autenticar o cliente e envia link de confirmação de e-mail com validade de 24 horas quando o Resend está configurado. O login exige `email_verified_at`. O cliente pode solicitar reenvio com e-mail e senha. Para WhatsApp, foi implementado OTP de 6 dígitos com validade de 5 minutos, limite de 5 tentativas e intervalo de 60 segundos entre solicitações, usando template de autenticação aprovado da Meta. A lista de marketing por e-mail exige e-mail verificado; a lista de WhatsApp exige telefone verificado e consentimento daquele canal. A confirmação real depende de configurar e testar os Secrets e o template aprovado.
 
 ## Itens obrigatórios antes de homologar
 
 1. Auditar o D1 `wogcomputer-v5-homologacao` em modo somente leitura e conferir migrations aplicadas.
 2. Aplicar a migration 0011 somente depois da auditoria e com backup verificável da homologação.
 3. Configurar e validar Resend no Preview, incluindo domínio remetente e entrega.
-4. Testar cadastro novo, vinculação com cliente que já comprou, e-mail duplicado, login, logout, senha incorreta, bloqueio temporário, sessão expirada, atualização de perfil, retirada de consentimento e redefinição de senha.
-5. Verificar que aniversariantes e listas de marketing mostram somente contas ativas e autorizações válidas.
-6. Revisar Política de Privacidade e Termos de Uso com os dados empresariais, fornecedores e processos efetivos da WOG COMPUTER.
-7. Executar a suíte `scripts/validate-v5.sh` e corrigir todos os erros.
-8. Homologar no Preview com dados fictícios, nunca com disparo real de campanha.
-9. Só discutir produção após testes aprovados, backup e autorização expressa.
+4. Configurar Meta WhatsApp Cloud API no Preview, template de autenticação aprovado e número de teste; confirmar entrega e validação do OTP.
+5. Testar cadastro novo, vinculação com cliente que já comprou, e-mail duplicado, login, logout, senha incorreta, bloqueio temporário, sessão expirada, atualização de perfil, retirada de consentimento e redefinição de senha.
+6. Verificar que aniversariantes e listas de marketing mostram somente contas ativas e autorizações válidas.
+7. Revisar Política de Privacidade e Termos de Uso com os dados empresariais, fornecedores e processos efetivos da WOG COMPUTER.
+8. Executar a suíte `scripts/validate-v5.sh` e corrigir todos os erros.
+9. Homologar no Preview com dados fictícios, nunca com disparo real de campanha.
+10. Só discutir produção após testes aprovados, backup e autorização expressa.
 
 ## Fora do escopo desta entrega inicial
 
 - Campanhas automáticas programadas.
 - Envio em massa de WhatsApp ou e-mail.
-- Fluxo de verificação de endereço de e-mail por link (necessário antes de campanhas de e-mail).
+- Integração de envio de campanhas promocionais e automações (não incluída nesta fase).
 - Integração de login com redes sociais.
 - Painel completo de preferências de privacidade e solicitações LGPD.
 - Migração ou cópia de clientes entre bancos.
