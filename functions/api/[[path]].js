@@ -780,6 +780,8 @@ async function route(request, env) {
     if(!phone)return json({error:"Atualize seu telefone com DDD e número válido antes de solicitar a confirmação."},400);
     const account=await env.DB.prepare("SELECT phone_verified_at FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
     if(account?.phone_verified_at)return json({ok:true,message:"Seu WhatsApp já está confirmado."});
+    const recent=await env.DB.prepare("SELECT created_at FROM customer_phone_verifications WHERE customer_account_id=? ORDER BY created_at DESC LIMIT 1").bind(customer.account_id).first();
+    if(recent&&Date.now()-Date.parse(recent.created_at+"Z")<60000)return json({error:"Aguarde 1 minuto antes de solicitar outro código."},429);
     if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID||!env.WHATSAPP_AUTH_TEMPLATE||!env.WHATSAPP_GRAPH_VERSION)
       return json({error:"A integração oficial do WhatsApp ainda não está configurada."},503);
     const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
@@ -833,7 +835,7 @@ async function route(request, env) {
     const name=text(body.name,160),email=text(body.email,190).toLowerCase(),
       phone=text(body.phone,30),password=String(body.password||""),
       birthDate=text(body.birthDate,10)||null;
-    if(!name||!/^\S+@\S+\.\S+$/.test(email)||!phone||password.length<10||password.length>128||body.privacyAccepted!==true)
+    if(!name||!/^\S+@\S+\.\S+$/.test(email)||!normalizePhoneE164(phone)||password.length<10||password.length>128||body.privacyAccepted!==true)
       return json({error:"Informe nome, e-mail, telefone, senha com pelo menos 10 caracteres e aceite os termos para criar a conta."},400);
     if(!validBirthDate(birthDate))return json({error:"Data de nascimento inválida."},400);
     const existingAccount=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=?").bind(email).first();
@@ -902,7 +904,7 @@ async function route(request, env) {
     const body=await requireBody(request);
     if(!body)return json({error:"Dados inválidos."},400);
     const name=text(body.name,160),phone=text(body.phone,30),birthDate=text(body.birthDate,10)||null;
-    if(!name||!validBirthDate(birthDate))return json({error:"Confira o nome e a data de nascimento."},400);
+    if(!name||!normalizePhoneE164(phone)||!validBirthDate(birthDate))return json({error:"Confira o nome, telefone com DDD e data de nascimento."},400);
     const emailConsent=body.emailMarketingConsent===true,whatsappConsent=body.whatsappMarketingConsent===true;
     const before=await env.DB.prepare("SELECT email_marketing_consent,whatsapp_marketing_consent,phone_verified_at FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
     const phoneChanged=normalizePhoneE164(phone)!==normalizePhoneE164(customer.phone);
