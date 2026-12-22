@@ -531,7 +531,7 @@ async function currentCustomer(request,env){
     .find(x=>x.startsWith(`${CUSTOMER_COOKIE}=`))?.slice(CUSTOMER_COOKIE.length+1);
   if(!raw||raw.length<32)return null;
   return await env.DB.prepare(`SELECT a.id AS account_id,a.customer_id,a.email_normalized AS email,
-      a.birth_date,a.email_marketing_consent,a.whatsapp_marketing_consent,
+      a.birth_date,a.phone_verified_at,a.email_marketing_consent,a.whatsapp_marketing_consent,
       c.name,c.phone,c.status AS customer_status,s.id AS session_id
     FROM customer_sessions s JOIN customer_accounts a ON a.id=s.customer_account_id
     JOIN customers c ON c.id=a.customer_id
@@ -547,6 +547,46 @@ async function createCustomerSession(env,accountId){
     .bind(accountId).run();
   return token;
 }
+
+async function sendCustomerEmail(env,{to,subject,text,html}){
+  if(!env.RESEND_API_KEY||!env.WOG_EMAIL_FROM)return {configured:false};
+  const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{
+    "Authorization":`Bearer ${env.RESEND_API_KEY}`,"Content-Type":"application/json"
+  },body:JSON.stringify({from:env.WOG_EMAIL_FROM,to:[to],subject,text,html})});
+  if(!response.ok){const detail=await response.text().catch(()=> "");console.error("[WOG] Resend:",response.status,detail.slice(0,300));return {configured:true,sent:false};}
+  return {configured:true,sent:true};
+}
+async function issueCustomerEmailVerification(env,accountId,email,request){
+  await env.DB.prepare("UPDATE customer_email_verifications SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(accountId).run();
+  const token=b64url(crypto.getRandomValues(new Uint8Array(32))),id=randomId();
+  await env.DB.prepare("INSERT INTO customer_email_verifications(id,customer_account_id,token_hash,expires_at) VALUES(?,?,?,datetime('now','+24 hours'))")
+    .bind(id,accountId,await sha256(token)).run();
+  const link=new URL("/minha-conta/verificar-email/",request.url);link.searchParams.set("token",token);
+  const result=await sendCustomerEmail(env,{to:email,subject:"Confirme seu e-mail — WOG COMPUTER",
+    text:`Para confirmar seu endereço de e-mail, acesse este link em até 24 horas: ${link.toString()} Se você não criou uma conta na WOG COMPUTER, ignore esta mensagem.`,
+    html:`<div style="font-family:Arial,sans-serif;line-height:1.6;color:#10243a"><h2>Confirme seu e-mail</h2><p>Para ativar o acesso à sua conta WOG COMPUTER, confirme seu endereço de e-mail.</p><p><a href="${link.toString()}" style="display:inline-block;padding:12px 20px;background:#c99a43;color:#172536;text-decoration:none;font-weight:bold;border-radius:6px">Confirmar meu e-mail</a></p><p>O link expira em 24 horas. Se você não criou esta conta, ignore esta mensagem.</p></div>`});
+  return result;
+}
+function normalizePhoneE164(value){
+  let digits=String(value||"").replace(/\\D/g,"");
+  if(digits.startsWith("00"))digits=digits.slice(2);
+  if(digits.length===10||digits.length===11)digits="55"+digits;
+  if(digits.length<12||digits.length>15||!digits.startsWith("55"))return null;
+  return "+"+digits;
+}
+async function sendCustomerWhatsAppOtp(env,to,code){
+  if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID||!env.WHATSAPP_AUTH_TEMPLATE||!env.WHATSAPP_GRAPH_VERSION)return {configured:false};
+  const endpoint=`https://graph.facebook.com/${env.WHATSAPP_GRAPH_VERSION}/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
+  const response=await fetch(endpoint,{method:"POST",headers:{
+    "Authorization":`Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,"Content-Type":"application/json"
+  },body:JSON.stringify({messaging_product:"whatsapp",to:to.replace("+",""),type:"template",
+    template:{name:env.WHATSAPP_AUTH_TEMPLATE,language:{code:env.WHATSAPP_TEMPLATE_LANGUAGE||"pt_BR"},
+      components:[{type:"body",parameters:[{type:"text",text:code}]},
+        {type:"button",sub_type:"url",index:"0",parameters:[{type:"text",text:code}]}]}})});
+  if(!response.ok){const detail=await response.text().catch(()=> "");console.error("[WOG] WhatsApp Cloud API:",response.status,detail.slice(0,300));return {configured:true,sent:false};}
+  return {configured:true,sent:true};
+}
+
 async function recordCustomerConsent(env,accountId,channel,given,request){
   await env.DB.prepare("INSERT INTO customer_consent_events(id,customer_account_id,channel,consent_given,source,notice_version,ip_hash) VALUES(?,?,?,?,?,?,?)")
     .bind(randomId(),accountId,channel,given?1:0,"customer-account",CUSTOMER_PRIVACY_VERSION,await customerIpHash(request)).run();
@@ -695,13 +735,81 @@ async function route(request, env) {
     return json({ok:true,message:"Senha redefinida. Entre novamente com sua nova senha."});
   }
 
+
+  if(path==="customer/account/email-verification/request" && method==="POST"){
+    const customer=await currentCustomer(request,env);
+    if(!customer)return json({error:"Faça login para continuar."},401);
+    const account=await env.DB.prepare("SELECT email_verified_at FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    if(account?.email_verified_at)return json({ok:true,message:"Seu e-mail já está confirmado."});
+    const result=await issueCustomerEmailVerification(env,customer.account_id,customer.email,request);
+    if(!result.sent)return json({error:result.configured?"Não foi possível enviar o e-mail. Tente novamente mais tarde.":"O envio de e-mail ainda não está configurado."},503);
+    return json({ok:true,message:"Enviamos um novo link de confirmação para seu e-mail."});
+  }
+  if(path==="customer/account/email-verification/confirm" && method==="POST"){
+    const body=await requireBody(request),token=text(body?.token,180);
+    if(!token)return json({error:"Link de confirmação inválido."},400);
+    const tokenHash=await sha256(token);
+    const row=await env.DB.prepare(`SELECT v.id,v.customer_account_id FROM customer_email_verifications v
+      JOIN customer_accounts a ON a.id=v.customer_account_id
+      WHERE v.token_hash=? AND v.used_at IS NULL AND v.expires_at>CURRENT_TIMESTAMP AND a.status='active'`).bind(tokenHash).first();
+    if(!row)return json({error:"O link é inválido ou expirou. Solicite outro e-mail de confirmação."},400);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE customer_accounts SET email_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(row.customer_account_id),
+      env.DB.prepare("UPDATE customer_email_verifications SET used_at=CURRENT_TIMESTAMP WHERE id=?").bind(row.id)
+    ]);
+    return json({ok:true,message:"E-mail confirmado com sucesso. Agora você já pode entrar na sua conta."});
+  }
+  if(path==="customer/account/phone-verification/request" && method==="POST"){
+    const customer=await currentCustomer(request,env);
+    if(!customer)return json({error:"Faça login para continuar."},401);
+    const phone=normalizePhoneE164(customer.phone);
+    if(!phone)return json({error:"Atualize seu telefone com DDD e número válido antes de solicitar a confirmação."},400);
+    const account=await env.DB.prepare("SELECT phone_verified_at FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    if(account?.phone_verified_at)return json({ok:true,message:"Seu WhatsApp já está confirmado."});
+    const result=await sendCustomerWhatsAppOtp(env,phone,"000000");
+    if(!result.configured)return json({error:"A integração oficial do WhatsApp ainda não está configurada."},503);
+    if(!result.sent)return json({error:"Não foi possível enviar o código pelo WhatsApp. Confira a configuração do modelo aprovado na Meta."},502);
+    const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
+    // O código é gerado e armazenado como hash antes do envio; o envio real ocorre abaixo.
+    const hash=await sha256(customer.account_id+"|"+code);
+    await env.DB.prepare("UPDATE customer_phone_verifications SET verified_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND verified_at IS NULL").bind(customer.account_id).run();
+    const id=randomId();
+    await env.DB.prepare("INSERT INTO customer_phone_verifications(id,customer_account_id,phone_e164,code_hash,expires_at) VALUES(?,?,?,?,datetime('now','+5 minutes'))")
+      .bind(id,customer.account_id,phone,hash).run();
+    const sent=await sendCustomerWhatsAppOtp(env,phone,code);
+    if(!sent.sent){await env.DB.prepare("UPDATE customer_phone_verifications SET verified_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();return json({error:"Falha no envio do código pelo WhatsApp."},502);}
+    return json({ok:true,message:"Código enviado pelo WhatsApp. Ele expira em 5 minutos."});
+  }
+  if(path==="customer/account/phone-verification/confirm" && method==="POST"){
+    const customer=await currentCustomer(request,env);
+    if(!customer)return json({error:"Faça login para continuar."},401);
+    const body=await requireBody(request),code=text(body?.code,6);
+    if(!/^\\d{6}$/.test(code))return json({error:"Informe o código de seis dígitos."},400);
+    const row=await env.DB.prepare(`SELECT id,phone_e164,code_hash,attempts FROM customer_phone_verifications
+      WHERE customer_account_id=? AND verified_at IS NULL AND expires_at>CURRENT_TIMESTAMP
+      ORDER BY created_at DESC LIMIT 1`).bind(customer.account_id).first();
+    if(!row||row.attempts>=5)return json({error:"Código inválido ou expirado. Solicite outro código."},400);
+    const hash=await sha256(customer.account_id+"|"+code);
+    if(hash!==row.code_hash){
+      await env.DB.prepare("UPDATE customer_phone_verifications SET attempts=attempts+1 WHERE id=?").bind(row.id).run();
+      return json({error:"Código incorreto. Confira e tente novamente."},400);
+    }
+    const currentPhone=normalizePhoneE164(customer.phone);
+    if(currentPhone!==row.phone_e164)return json({error:"O telefone foi alterado. Solicite um novo código."},409);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE customer_phone_verifications SET verified_at=CURRENT_TIMESTAMP WHERE id=?").bind(row.id),
+      env.DB.prepare("UPDATE customer_accounts SET phone_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(customer.account_id)
+    ]);
+    return json({ok:true,message:"Número de WhatsApp confirmado com sucesso."});
+  }
+
   // Área do Cliente — autenticação pública isolada das sessões administrativas.
   if(path==="customer/account/session" && method==="GET"){
     const customer=await currentCustomer(request,env);
     if(!customer)return json({authenticated:false});
     return json({authenticated:true,customer:{
       name:customer.name,email:customer.email,phone:customer.phone||"",
-      birthDate:customer.birth_date||"",
+      birthDate:customer.birth_date||"",phoneVerified:!!customer.phone_verified_at,
       emailMarketingConsent:!!customer.email_marketing_consent,
       whatsappMarketingConsent:!!customer.whatsapp_marketing_consent
     }});
@@ -731,8 +839,8 @@ async function route(request, env) {
       }
       await env.DB.prepare(`INSERT INTO customer_accounts
         (id,customer_id,email_normalized,password_hash,birth_date,email_marketing_consent,
-         whatsapp_marketing_consent,email_consent_at,whatsapp_consent_at,privacy_notice_version,terms_version)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+         whatsapp_marketing_consent,email_consent_at,whatsapp_consent_at,privacy_notice_version,terms_version,email_verified_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)`)
         .bind(accountId,customerId,email,await passwordHash(password),birthDate,emailConsent?1:0,
           whatsappConsent?1:0,emailConsent?new Date().toISOString():null,
           whatsappConsent?new Date().toISOString():null,CUSTOMER_PRIVACY_VERSION,CUSTOMER_TERMS_VERSION).run();
@@ -742,17 +850,22 @@ async function route(request, env) {
       console.error("[WOG] Cadastro de cliente:",error?.message||error);
       return json({error:"Não foi possível concluir o cadastro. Confira os dados ou tente novamente."},409);
     }
-    const token=await createCustomerSession(env,accountId);
-    return json({ok:true,message:"Conta criada com sucesso.",customer:{name,email,phone,birthDate}},
-      201,{"set-cookie":customerCookie(token,CUSTOMER_SESSION_DAYS*86400)});
+    const verification=await issueCustomerEmailVerification(env,accountId,email,request);
+    return json({ok:true,verificationSent:verification.sent,
+      message:verification.sent?"Cadastro recebido. Confirme seu e-mail pelo link que enviamos antes de entrar.":"Cadastro recebido, mas o envio de confirmação ainda não está configurado. A WOG deverá configurar o serviço de e-mail e você poderá solicitar um novo link.",
+      customer:{name,email,phone,birthDate}},201);
   }
   if(path==="customer/account/login" && method==="POST"){
     const body=await requireBody(request);
     if(!body)return json({error:"Dados inválidos."},400);
     if(!await customerLoginAllowed(env,request))return json({error:"Muitas tentativas. Aguarde 15 minutos."},429,{"retry-after":"900"});
     const email=text(body.email,190).toLowerCase(),password=String(body.password||"");
-    const account=await env.DB.prepare("SELECT id,password_hash,status FROM customer_accounts WHERE email_normalized=?").bind(email).first();
-    if(!account||account.status!=="active"||!await verifyPassword(password,account.password_hash)){
+    const account=await env.DB.prepare("SELECT id,password_hash,status,email_verified_at FROM customer_accounts WHERE email_normalized=?").bind(email).first();
+    if(account&&account.status==="active"&&!account.email_verified_at&&await verifyPassword(password,account.password_hash)){
+      await customerRecordFailure(env,request);
+      return json({error:"Confirme seu endereço de e-mail pelo link enviado antes de entrar. Se necessário, solicite um novo link."},403);
+    }
+    if(!account||account.status!=="active"||!account.email_verified_at||!await verifyPassword(password,account.password_hash)){
       await customerRecordFailure(env,request);
       return json({error:"E-mail ou senha inválidos."},401);
     }
@@ -769,7 +882,7 @@ async function route(request, env) {
     const customer=await currentCustomer(request,env);
     if(!customer)return json({error:"Faça login para continuar."},401);
     if(method==="GET")return json({customer:{
-      name:customer.name,email:customer.email,phone:customer.phone||"",birthDate:customer.birth_date||"",
+      name:customer.name,email:customer.email,phone:customer.phone||"",birthDate:customer.birth_date||"",phoneVerified:!!customer.phone_verified_at,
       emailMarketingConsent:!!customer.email_marketing_consent,
       whatsappMarketingConsent:!!customer.whatsapp_marketing_consent
     }});
@@ -1381,7 +1494,7 @@ async function route(request, env) {
     const channel=["email","whatsapp"].includes(url.searchParams.get("channel"))?url.searchParams.get("channel"):"email";
     const consentColumn=channel==="email"?"email_marketing_consent":"whatsapp_marketing_consent";
     const contactColumn=channel==="email"?"a.email_normalized":"c.phone";
-    const verificationFilter=channel==="email"?"AND a.email_verified_at IS NOT NULL":"";
+    const verificationFilter=channel==="email"?"AND a.email_verified_at IS NOT NULL":"AND a.phone_verified_at IS NOT NULL";
     const {results=[]}=await env.DB.prepare(`SELECT a.customer_id,c.name,${contactColumn} AS contact,a.birth_date,
       a.email_marketing_consent,a.whatsapp_marketing_consent
       FROM customer_accounts a JOIN customers c ON c.id=a.customer_id
