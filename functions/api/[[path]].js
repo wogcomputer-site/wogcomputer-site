@@ -599,6 +599,41 @@ async function route(request, env) {
   const path = url.pathname.replace(/^\/api\/?/, "").replace(/^\/+|\/+$/g, "");
   const method = request.method.toUpperCase();
 
+  // Webhook oficial WhatsApp Business Platform.
+  if(path==="whatsapp/webhook" && method==="GET"){
+    const verifyToken=String(env.WHATSAPP_WEBHOOK_VERIFY_TOKEN||"");
+    const mode=url.searchParams.get("hub.mode")||"";
+    const supplied=url.searchParams.get("hub.verify_token")||"";
+    const challenge=url.searchParams.get("hub.challenge")||"";
+    if(!verifyToken||mode!=="subscribe"||!challenge||!timingSafeEqual(supplied,verifyToken))
+      return new Response("Webhook verification failed.",{status:403,headers:{"content-type":"text/plain; charset=utf-8"}});
+    return new Response(challenge,{status:200,headers:{"content-type":"text/plain; charset=utf-8","cache-control":"no-store"}});
+  }
+  if(path==="whatsapp/webhook" && method==="POST"){
+    const appSecret=String(env.META_APP_SECRET||"");
+    if(!appSecret)return json({error:"Webhook WhatsApp não configurado."},503);
+    const raw=await request.text();
+    if(raw.length>1000000)return json({error:"Payload excede o limite permitido."},413);
+    const signature=String(request.headers.get("x-hub-signature-256")||"");
+    const supplied=signature.startsWith("sha256=")?signature.slice(7):"";
+    const expected=await hmacHex(appSecret,raw);
+    if(!supplied||!timingSafeEqual(supplied.toLowerCase(),expected))
+      return json({error:"Assinatura do webhook inválida."},401);
+    let payload;
+    try{payload=JSON.parse(raw)}catch{return json({error:"Payload JSON inválido."},400)}
+    if(payload?.object!=="whatsapp_business_account"||!Array.isArray(payload?.entry))
+      return json({error:"Evento WhatsApp inválido."},400);
+    const eventId=await sha256(raw);
+    const wabaId=text(payload.entry[0]?.id,80)||null;
+    const changes=payload.entry.flatMap(entry=>Array.isArray(entry?.changes)?entry.changes:[]);
+    const eventTypes=[...new Set(changes.map(change=>text(change?.field,80)).filter(Boolean))].join(",");
+    const phoneNumberId=text(changes.find(change=>change?.value?.metadata?.phone_number_id)?.value?.metadata?.phone_number_id,80)||null;
+    await env.DB.prepare(`INSERT OR IGNORE INTO whatsapp_webhook_events
+      (id,waba_id,phone_number_id,event_type,payload_json) VALUES(?,?,?,?,?)`)
+      .bind(eventId,wabaId,phoneNumberId,eventTypes||"unknown",raw).run();
+    return json({received:true});
+  }
+
   // Callback OAuth2 público: state de uso único, tokens criptografados no D1.
   if(path==="melhor-envio/oauth/callback" && method==="GET"){
     const code=url.searchParams.get("code"), state=url.searchParams.get("state"), oauthError=url.searchParams.get("error");
@@ -666,7 +701,8 @@ async function route(request, env) {
   // Todas as demais mutações continuam protegidas por validação de mesma origem.
   const isMercadoPagoWebhook = path === "payments/mercadopago/webhook" && method === "POST";
   const isMelhorEnvioWebhook = path === "melhor-envio/webhook" && method === "POST";
-  if (["POST","PUT","PATCH","DELETE"].includes(method) && !isMercadoPagoWebhook && !isMelhorEnvioWebhook && !sameOrigin(request))
+  const isWhatsAppWebhook = path === "whatsapp/webhook" && method === "POST";
+  if (["POST","PUT","PATCH","DELETE"].includes(method) && !isMercadoPagoWebhook && !isMelhorEnvioWebhook && !isWhatsAppWebhook && !sameOrigin(request))
     return json({ error: "Origem da solicitação não autorizada." }, 403);
 
   if (path === "admin/status" && method === "GET") {
