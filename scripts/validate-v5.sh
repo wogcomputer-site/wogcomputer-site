@@ -5,7 +5,7 @@ node --check 'admin/modules-v520.js'
 python3 - <<'PYCODE'
 import re, subprocess
 from pathlib import Path
-for name in ['admin/index.html','loja/index.html','loja/checkout/index.html','minha-conta/index.html','minha-conta/recuperar-senha/index.html','minha-conta/redefinir-senha/index.html','minha-conta/verificar-email/index.html']:
+for name in ['admin/index.html','admin/crm/index.html','loja/index.html','loja/checkout/index.html','minha-conta/index.html','minha-conta/recuperar-senha/index.html','minha-conta/redefinir-senha/index.html','minha-conta/verificar-email/index.html']:
     html=Path(name).read_text(encoding='utf-8')
     for i,source in enumerate(re.findall(r'<script>(.*?)</script>',html,re.S)):
         tmp=Path('/tmp')/f'wog-v5-{Path(name).as_posix().replace("/","_")}-{i}.js'
@@ -19,7 +19,7 @@ from pathlib import Path
 root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
-files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
+files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
 for file in files:
     # A migration 0008 atualiza os Superadministradores já existentes no D1.
     # Simula esse estado real antes de aplicar a nova migration no banco isolado.
@@ -77,6 +77,12 @@ assert db.execute("select count(*) from sqlite_master where type='table' and nam
 webhook_cols={r[1] for r in db.execute('pragma table_info(whatsapp_webhook_events)')}
 assert {'id','waba_id','phone_number_id','event_type','payload_json','received_at','processed_at','processing_status','processing_error'} <= webhook_cols
 print('WhatsApp webhook durable event storage migration 0013: OK')
+assert db.execute("select count(*) from sqlite_master where type='table' and name in ('crm_contacts','crm_conversations','crm_messages','crm_pipeline_stages','crm_leads')").fetchone()[0] == 5
+assert db.execute("select count(*) from crm_pipeline_stages where is_active=1").fetchone()[0] == 6
+assert {'phone_e164','display_name','last_inbound_at'} <= {r[1] for r in db.execute('pragma table_info(crm_contacts)')}
+assert {'window_expires_at','unread_count','assigned_user_id'} <= {r[1] for r in db.execute('pragma table_info(crm_conversations)')}
+assert {'provider_message_id','direction','status','delivered_at','read_at'} <= {r[1] for r in db.execute('pragma table_info(crm_messages)')}
+print('CRM Omnichannel migration 0014: OK')
 assert db.execute("select count(*) from permissions where module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
 assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id join permissions p on p.id=rp.permission_id where lower(r.name)='superadministrador' and p.module in ('partners','suppliers','carriers','freight','dispatch','finance')").fetchone()[0] == 13
 assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id join permissions p on p.id=rp.permission_id where r.id='audit-system-role' and p.id like 'v520-%'").fetchone()[0] == 0
