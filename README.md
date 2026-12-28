@@ -53,3 +53,16 @@ A documentação anterior da V5.1.0 foi preservada em [README-HISTORICO-V5.1.0.m
 ## Identificação da versão
 
 O painel administrativo e o CRM devem exibir explicitamente **ERP V5.2.5**. A versão institucional do site público segue seu versionamento próprio e não deve ser confundida com a versão do ERP.
+
+
+## Experiência de comércio V5.2.5
+
+A branch de integração também inclui a evolução do carrinho persistente D1, identificação do cliente na vitrine, mesclagem de carrinho visitante/conta, checkout pré-preenchido para cliente autenticado, favoritos e autoatendimento de pedidos.
+
+- Carrinho: GET|PUT|DELETE /api/store/cart
+- Pedidos: GET /api/customer/orders e /api/customer/orders/:orderNumber
+- Favoritos: GET|POST /api/customer/wishlist e DELETE /api/customer/wishlist/:variantId
+- Páginas: /minha-conta/pedidos/ e /minha-conta/favoritos/
+- Migration aditiva: 0016_customer_commerce_experience.sql
+
+A migration 0016 ainda precisa ser aplicada e testada no Preview. A lista de recursos planejados não significa que pagamentos adicionais, campanhas, avaliações, devoluções ou integrações com marketplaces estejam ativos. Consulte o Documento Mestre e a documentação da Área do Cliente para os gates de homologação.
