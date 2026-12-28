@@ -169,3 +169,32 @@ A resposta livre só é permitida durante a janela de atendimento de 24 horas ap
 - Executar tudo em Preview antes de qualquer promoção.
 
 Consulte `DOCUMENTACAO-MESTRE-V5.2.5.md` para checklist completo de release, preservação de dados, secrets, migrations e plano de rollback.
+
+
+## Experiência de comércio e autoatendimento do cliente
+
+A evolução do comércio V5.2.5 reutiliza a autenticação e as tabelas de carrinho já existentes, substituindo o localStorage como fonte principal por persistência no D1.
+
+### Carrinho
+- GET|PUT|DELETE /api/store/cart opera sobre o carrinho aberto.
+- Visitantes recebem cookie wog_cart HttpOnly, Secure, SameSite=Lax e validade de 30 dias; somente o hash SHA-256 do token é armazenado em carts.session_key_hash.
+- Clientes autenticados usam carts.customer_id. Quando o cliente entra na conta, o carrinho de visitante é mesclado ao carrinho da conta, com soma limitada a 20 unidades por variante.
+- O frontend migra o legado wog_cart_v1 do localStorage para o D1 e só o remove depois de confirmar a gravação.
+- O checkout consulta novamente o catálogo, preço, status e estoque. O carrinho não reserva estoque nem reduz o estoque físico.
+
+### Pedidos
+- GET /api/customer/orders e GET /api/customer/orders/:orderNumber exigem sessão do cliente.
+- A consulta é sempre filtrada por customer_id da sessão; não confiar em identificadores ou e-mails enviados pelo navegador.
+- A resposta de detalhe inclui itens, remessas e eventos de rastreamento disponíveis no banco.
+
+### Favoritos
+- GET|POST /api/customer/wishlist e DELETE /api/customer/wishlist/:variantId exigem autenticação.
+- Migration 0016_customer_commerce_experience.sql cria customer_wishlist_items e índices de consulta de carrinho, sem apagar nem reestruturar carrinhos existentes.
+
+### Páginas do cliente
+- /minha-conta/pedidos/ — histórico e detalhe de pedidos/rastreamento.
+- /minha-conta/favoritos/ — lista de desejos.
+- A vitrine exibe Olá, [primeiro nome] quando há sessão autenticada e contador de itens do carrinho.
+
+### Limites e requisitos para homologação
+A nova migration 0016 está no código e precisa ser aplicada apenas no D1 Preview, após backup e confirmação da lista pendente. Ainda não considerar os novos fluxos homologados até testar persistência anônima, mesclagem pós-login, dois dispositivos, pedidos de outra conta (negação), favoritos e estoque insuficiente. Não alterar D1 Production.
