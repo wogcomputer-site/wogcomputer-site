@@ -15,7 +15,8 @@ Consolidar Área do Cliente, cadastro e autenticação, recuperação de senha, 
 - A branch foi construída diretamente sobre `main`, com portabilidade seletiva dos arquivos da entrega V5.2.5.
 - CI anterior aos ajustes finais passou; executar novamente após os commits desta revisão.
 - Nenhuma migration de produção foi aplicada por esta entrega.
-- O D1 Preview e o D1 Production precisam ter seus históricos conferidos novamente antes de qualquer migration.
+- D1 Preview: migrations 0010–0016 aplicadas; Wrangler retornou `No migrations to apply` em 28/12/2026.
+- D1 Production: migrations 0010–0016 pendentes; compatibilidade de schema e backup verificável são gates obrigatórios antes de qualquer aplicação.
 - Não publicar, mesclar ou alterar Production sem homologação funcional, backup verificável, plano de rollback e autorização expressa.
 - Preservar catálogo, clientes, pedidos, pagamentos, estoque, integrações e o número WhatsApp da Cloud API terminado em 9719.
 - O contato público comercial é +55 27 99666-0570; não confundir esse telefone com o número atualmente integrado à Cloud API.
@@ -65,4 +66,4 @@ A branch de integração também inclui a evolução do carrinho persistente D1,
 - Páginas: /minha-conta/pedidos/ e /minha-conta/favoritos/
 - Migration aditiva: 0016_customer_commerce_experience.sql
 
-A migration 0016 ainda precisa ser aplicada e testada no Preview. A lista de recursos planejados não significa que pagamentos adicionais, campanhas, avaliações, devoluções ou integrações com marketplaces estejam ativos. Consulte o Documento Mestre e a documentação da Área do Cliente para os gates de homologação.
+A migration 0016 já está aplicada no Preview. Os fluxos de carrinho persistente, mesclagem, pedidos e favoritos ainda precisam de homologação funcional integrada. A lista de recursos planejados não significa que pagamentos adicionais, campanhas, avaliações, devoluções ou integrações com marketplaces estejam ativos. Consulte o Documento Mestre e a documentação da Área do Cliente para os gates de homologação.
