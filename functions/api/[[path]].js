@@ -1642,7 +1642,7 @@ async function route(request, env) {
       .bind(messageId,conversation.id,providerId||null,message,JSON.stringify(data),now,now,now).run();
     await env.DB.prepare("UPDATE crm_conversations SET last_message_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(now,conversation.id).run();
     await env.DB.prepare("UPDATE crm_contacts SET last_outbound_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=(SELECT contact_id FROM crm_conversations WHERE id=?)").bind(now,conversation.id).run();
-    await audit(env,user.id,"crm.message.send","crm_conversation",conversation.id,{messageId,providerId},request);
+    try{await audit(env,user.id,"crm.message.send","crm_conversation",conversation.id,{messageId,providerId},request)}catch(error){console.error("[WOG CRM] Falha na auditoria da mensagem:",error?.message||error)}
     return json({ok:true,messageId,providerMessageId:providerId,status:"sent"},201);
   }
   const crmConversationMatch=path.match(/^admin\/crm\/conversations\/([a-f0-9-]+)$/i);
@@ -1676,7 +1676,7 @@ async function route(request, env) {
   }
   if(path==="admin/crm/leads" && method==="POST"){
     if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
-    const body=await requireBody(request),contactId=text(body?.contactId,80),stageId=text(body?.stageId,40)||"new",title=text(body?.title,180),valueCents=Math.max(0,Math.floor(Number(body?.valueCents)||0));
+    const body=await requireBody(request),contactId=text(body?.contactId,80),stageId=text(body?.stageId,40)||"new",title=text(body?.title,180),rawValue=Number(body?.valueCents||0),valueCents=Number.isFinite(rawValue)?Math.max(0,Math.floor(rawValue)):0;
     if(!contactId||!title)return json({error:"Informe contato e título da oportunidade."},400);
     const contact=await env.DB.prepare("SELECT id FROM crm_contacts WHERE id=?").bind(contactId).first();
     const stage=await env.DB.prepare("SELECT id FROM crm_pipeline_stages WHERE id=? AND is_active=1").bind(stageId).first();
@@ -1690,11 +1690,11 @@ async function route(request, env) {
   const crmLeadMatch=path.match(/^admin\/crm\/leads\/([a-f0-9-]+)$/i);
   if(crmLeadMatch && method==="PATCH"){
     if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
-    const body=await requireBody(request),stageId=text(body?.stageId,40),status=text(body?.status,20),notes=text(body?.notes,2000);
+    const body=await requireBody(request),stageId=text(body?.stageId,40),status=text(body?.status,20),hasNotes=Object.prototype.hasOwnProperty.call(body||{},"notes"),notes=text(body?.notes,2000);
     if(stageId&&!await env.DB.prepare("SELECT id FROM crm_pipeline_stages WHERE id=? AND is_active=1").bind(stageId).first())return json({error:"Etapa inválida."},400);
     if(status&&!["open","won","lost"].includes(status))return json({error:"Status de oportunidade inválido."},400);
-    const result=await env.DB.prepare("UPDATE crm_leads SET stage_id=COALESCE(NULLIF(?,''),stage_id),status=COALESCE(NULLIF(?,''),status),notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-      .bind(stageId,status,notes,crmLeadMatch[1]).run();
+    const result=await env.DB.prepare("UPDATE crm_leads SET stage_id=COALESCE(NULLIF(?,''),stage_id),status=COALESCE(NULLIF(?,''),status),notes=CASE WHEN ?=1 THEN ? ELSE notes END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(stageId,status,hasNotes?1:0,notes,crmLeadMatch[1]).run();
     if(!result.meta?.changes)return json({error:"Oportunidade não encontrada."},404);
     await audit(env,user.id,"crm.lead.update","crm_lead",crmLeadMatch[1],{stageId,status},request);
     return json({ok:true});
