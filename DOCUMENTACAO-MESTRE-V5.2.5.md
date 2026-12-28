@@ -21,12 +21,11 @@ A promoção será seletiva, revisada e controlada. A aprovação de CI ou a exi
 
 - PR #11 aberto, não mesclado, base `main`, branch `wog-v5.2.5-production-integration`.
 - HEAD registrado na revisão: `9a9df065406f0a96d2d3af99d4dfae22ee4e2d2b`, antes dos ajustes de contatos, versão e documentação desta revisão.
-- CI anterior ao conjunto mais recente de alterações: execução `52243361905`, validação estática e banco isolado concluídos com sucesso.
-- CI deve ser executado novamente após todos os commits desta revisão.
-- Nenhuma migration foi aplicada pela revisão em D1 remoto.
-- Histórico de Preview conhecido em 25/12/2026: 0011, 0012 e 0013 aplicadas; 0014 pendente naquela data. **Esse registro é histórico e precisa ser confirmado novamente antes de aplicar qualquer migration.**
-- Estado de migrations do D1 de produção não foi confirmado nesta revisão.
-- Homologação funcional de ponta a ponta ainda é obrigatória.
+- CI mais recente: execução `52249915493`, commit `46f61f43929e46d6cff368187e2f52b48ba9261e`, concluída com sucesso. O job executou validação estática e banco SQLite isolado; não equivale a teste funcional real.
+- Preview `wogcomputer-v5-homologacao`: histórico remoto conferido em 28/12/2026 com migrations 0010 a 0016 aplicadas; `wrangler d1 migrations list --remote --env preview` retornou **No migrations to apply**.
+- Production `wogcomputer-loja-v4`: Wrangler reportou 0010 a 0016 pendentes. A estrutura-base contém `admin_users`, `carriers`, `carts`, `cart_items`, `customers`, `freight_quotes`, `freight_rate_tables`, `orders`, `permissions`, `product_variants`, `role_permissions` e `roles`.
+- Nenhuma migration 0010–0016 foi aplicada em Production nesta revisão. O banco de produção permanece preservado.
+- A homologação funcional ponta a ponta ainda precisa ser registrada; CI verde e migrations aplicadas não provam envio real de e-mail/WhatsApp, isolamento entre contas ou checkout completo.
 
 ## 3. Canais oficiais e separação dos números
 
@@ -90,26 +89,28 @@ A migration 0015 cria essas permissões e concede as três ao papel `superadmini
 
 ## 5. Migrations — sequência e cuidados
 
-| Migration | Finalidade | Conduta |
+| Migration | Finalidade | Estado confirmado |
 |---|---|---|
-| 0011 | Contas, sessões, tentativas, consentimentos e recuperação de senha | Confirmar histórico do Preview |
-| 0012 | Verificação de e-mail/telefone | Confirmar histórico do Preview |
-| 0013 | Armazenamento de eventos de webhook WhatsApp | Confirmar histórico do Preview |
-| 0014 | Estrutura principal do CRM | Aplicar somente se pendente e após conferir dependências |
-| 0015 | Permissões independentes do CRM | Aplicar somente após 0014 e validar grants |
+| 0010 | Regras flexíveis de frete local | Preview aplicada; Production pendente e requer conferência de colunas antes de apply |
+| 0011 | Contas, sessões, tentativas, consentimentos e recuperação de senha | Preview aplicada; Production pendente |
+| 0012 | Verificação de e-mail/telefone | Preview aplicada; Production pendente |
+| 0013 | Armazenamento durável de eventos do webhook WhatsApp | Preview aplicada; Production pendente |
+| 0014 | Estrutura principal do CRM | Preview aplicada; Production pendente |
+| 0015 | Permissões independentes do CRM | Preview aplicada; Production pendente |
+| 0016 | Índices de carrinho e lista de desejos | Preview aplicada; Production pendente |
 
 Antes de aplicar:
 1. Confirmar o banco e ambiente pelo nome e ID configurados.
-2. Executar `wrangler d1 migrations list` no Preview e Production separadamente.
-3. Conferir a tabela `d1_migrations` e o schema real.
-4. Fazer backup verificável do Preview e, antes de qualquer mudança futura em Production, backup verificável do banco de produção.
-5. Aplicar somente migrations realmente pendentes, em ordem.
-6. Repetir consultas de schema e testes depois de cada aplicação.
+2. O Preview já está com 0010–0016 aplicadas, conforme histórico D1 enviado em 28/12/2026; não reaplicar.
+3. Production reporta 0010–0016 pendentes. Antes de qualquer apply, comparar as colunas reais das tabelas afetadas com as alterações de 0010–0016, sobretudo as colunas adicionadas por 0010.
+4. Fazer backup/exportação verificável do banco de produção e confirmar restauração/legibilidade do arquivo.
+5. Aplicar somente migrations pendentes e compatíveis, em ordem, após aprovação expressa.
+6. Validar schema, integridade e smoke tests após a aplicação.
 
 Banco Preview: `wogcomputer-v5-homologacao`.  
 Banco Production: `wogcomputer-loja-v4`.
 
-**Nunca executar comando de apply sem confirmar o alvo e a lista exata de migrations pendentes. Nunca aplicar migrations 0011–0015 em Production como parte de um teste de Preview.**
+**Nunca executar comando de apply sem confirmar o alvo e a lista exata de migrations pendentes. Preview e Production são ambientes independentes. A migration 0010 é anterior à V5.2.5 e precisa de validação de compatibilidade de schema antes de ser aplicada em Production.**
 
 ## 6. Configuração de ambiente e secrets
 
