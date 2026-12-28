@@ -1,0 +1,220 @@
+# WOG COMPUTER — Documento Mestre de Entrega V5.2.5
+
+**Data da revisão:** 28/12/2026  
+**Versão funcional em homologação:** V5.2.5  
+**PR de promoção seletiva:** [#11](https://github.com/wogcomputer-site/wogcomputer-site/pull/11)  
+**Branch:** `wog-v5.2.5-production-integration`  
+**Base da branch:** `main` (reconciliação seletiva; não deriva da antiga branch V5.2.4)  
+**Produção institucional atual:** site institucional preservado em `main`; esta entrega ainda não foi publicada.
+
+---
+
+## 1. Objetivo e regra de release
+
+A V5.2.5 consolida a Área do Cliente, autenticação e consentimentos, verificação de contato, recebimento de eventos WhatsApp, CRM Omnichannel, permissões independentes do CRM, identidade visual e documentação de operação.
+
+A promoção será seletiva, revisada e controlada. A aprovação de CI ou a existência de um Preview não significa que a aplicação esteja homologada ou publicada.
+
+**Não mesclar o PR #11, não executar migrations no D1 de produção e não alterar secrets de Production sem autorização expressa após a conclusão dos gates deste documento.**
+
+## 2. Estado verificável nesta revisão
+
+- PR #11 aberto, não mesclado, base `main`, branch `wog-v5.2.5-production-integration`.
+- HEAD registrado na revisão: `9a9df065406f0a96d2d3af99d4dfae22ee4e2d2b`, antes dos ajustes de contatos, versão e documentação desta revisão.
+- CI anterior ao conjunto mais recente de alterações: execução `52243361905`, validação estática e banco isolado concluídos com sucesso.
+- CI deve ser executado novamente após todos os commits desta revisão.
+- Nenhuma migration foi aplicada pela revisão em D1 remoto.
+- Histórico de Preview conhecido em 25/12/2026: 0011, 0012 e 0013 aplicadas; 0014 pendente naquela data. **Esse registro é histórico e precisa ser confirmado novamente antes de aplicar qualquer migration.**
+- Estado de migrations do D1 de produção não foi confirmado nesta revisão.
+- Homologação funcional de ponta a ponta ainda é obrigatória.
+
+## 3. Canais oficiais e separação dos números
+
+### Contatos públicos comerciais
+
+- WhatsApp comercial exibido no site: **(27) 9 9666-0570**, link `https://wa.me/5527996660570`.
+- E-mail comercial: **comercial@wogcomputer.com.br**, link `mailto:comercial@wogcomputer.com.br`.
+
+Esses contatos são apresentados no cabeçalho/rodapé institucional e na loja.
+
+### Número da integração oficial WhatsApp Business Platform
+
+O número de integração atualmente escolhido e preservado é **+55 27 99758-9719**, vinculado ao Grupo Wog Computer. Não desconectar, migrar, excluir ou substituir esse número enquanto estiver funcionando. O número +55 27 99666-0570 é contato público comercial e alternativa futura de integração somente se o número atual apresentar falha de autenticação e houver autorização expressa.
+
+Não confundir telefone comercial exibido no site com o número/Phone Number ID configurado nos secrets e webhooks da Cloud API.
+
+## 4. Escopo da V5.2.5
+
+### 4.1 Área do Cliente — `/minha-conta/`
+
+- Cadastro e vínculo com cadastro de cliente já existente, evitando duplicidade por e-mail.
+- Login e logout com sessão própria, independente da sessão administrativa.
+- Perfil com nome, telefone, data de nascimento e preferências de comunicação.
+- Senhas armazenadas com PBKDF2-SHA-256; mínimo de 10 caracteres.
+- Cookie de sessão HttpOnly, Secure e SameSite=Lax.
+- Limitação de tentativas e tokens de recuperação de uso único.
+- Recuperação de senha com validade documentada de 30 minutos, armazenando somente hash do token e revogando sessões anteriores.
+- Verificação de e-mail.
+- Estrutura de verificação de telefone registrada, mas envio de OTP por WhatsApp está temporariamente suspenso e não pode bloquear cadastro ou login.
+- Consentimentos separados para e-mail e WhatsApp, com eventos históricos de concessão/revogação e versão do aviso.
+- Consultas administrativas de aniversariantes e públicos por canal autorizado.
+
+### 4.2 CRM Omnichannel — `/admin/crm/`
+
+- Caixa de entrada de conversas recebidas pela WhatsApp Cloud API.
+- Histórico de mensagens e estados de entrega/leitura quando informados pelo provedor.
+- Associação de contatos e conversas.
+- Funil comercial com etapas e oportunidades.
+- Janela de atendimento de 24 horas: respostas livres somente dentro da janela; fora dela, utilizar modelo aprovado e fluxo autorizado.
+- Webhook com verificação GET, validação de assinatura POST e armazenamento durável dos eventos.
+- Tratamento idempotente de eventos e registro de falhas para auditoria/reprocessamento.
+- A autenticação administrativa é reutilizada, mas autorização do CRM é independente do módulo Clientes.
+
+### 4.3 Permissões independentes do CRM
+
+| Permissão | Acesso |
+|---|---|
+| `crm:view` | Consultar caixa de entrada, conversas, histórico, etapas e oportunidades |
+| `crm:reply` | Responder mensagens respeitando a janela e regras do WhatsApp |
+| `crm:manage` | Gerenciar status, atribuições e oportunidades |
+
+A migration 0015 cria essas permissões e concede as três ao papel `superadministrador`. Outros perfis recebem somente as permissões explicitamente atribuídas pelo Superadministrador. Não conceder acesso a Clientes, Financeiro, Pedidos, Estoque ou Configurações como efeito colateral do acesso ao CRM.
+
+### 4.4 Identidade visual e versão
+
+- Paleta do CRM: navy `#102b4e`, azul `#1766a5`, dourado `#f2b632`, fundo claro e superfícies brancas.
+- Cabeçalho do painel administrativo identifica `ERP V5.2.5`.
+- Cabeçalho do CRM identifica `ERP V5.2.5`.
+- Loja identifica `ERP V5.2.5` no rodapé e usa cache-busting de CSS atualizado.
+- O site institucional mantém seu ciclo de versão próprio; não rotular a base institucional V2.3.5 como se todo o site tivesse sido reconstruído como ERP V5.2.5.
+
+## 5. Migrations — sequência e cuidados
+
+| Migration | Finalidade | Conduta |
+|---|---|---|
+| 0011 | Contas, sessões, tentativas, consentimentos e recuperação de senha | Confirmar histórico do Preview |
+| 0012 | Verificação de e-mail/telefone | Confirmar histórico do Preview |
+| 0013 | Armazenamento de eventos de webhook WhatsApp | Confirmar histórico do Preview |
+| 0014 | Estrutura principal do CRM | Aplicar somente se pendente e após conferir dependências |
+| 0015 | Permissões independentes do CRM | Aplicar somente após 0014 e validar grants |
+
+Antes de aplicar:
+1. Confirmar o banco e ambiente pelo nome e ID configurados.
+2. Executar `wrangler d1 migrations list` no Preview e Production separadamente.
+3. Conferir a tabela `d1_migrations` e o schema real.
+4. Fazer backup verificável do Preview e, antes de qualquer mudança futura em Production, backup verificável do banco de produção.
+5. Aplicar somente migrations realmente pendentes, em ordem.
+6. Repetir consultas de schema e testes depois de cada aplicação.
+
+Banco Preview: `wogcomputer-v5-homologacao`.  
+Banco Production: `wogcomputer-loja-v4`.
+
+**Nunca executar comando de apply sem confirmar o alvo e a lista exata de migrations pendentes. Nunca aplicar migrations 0011–0015 em Production como parte de um teste de Preview.**
+
+## 6. Configuração de ambiente e secrets
+
+Cadastrar valores reais somente no painel Cloudflare, no ambiente correto. Nunca colocar tokens, senhas ou chaves no Git, documentação pública, HTML, logs ou mensagens.
+
+Variáveis relacionadas à Área do Cliente e comunicação:
+- `RESEND_API_KEY` — Secret.
+- `WOG_EMAIL_FROM` — remetente autorizado no Resend.
+- `WHATSAPP_ACCESS_TOKEN` — Secret.
+- `WHATSAPP_PHONE_NUMBER_ID` — Phone Number ID do número efetivamente integrado.
+- `WHATSAPP_AUTH_TEMPLATE` — modelo aprovado, se usado pelo fluxo.
+- `WHATSAPP_TEMPLATE_LANGUAGE` — opcional, normalmente `pt_BR`.
+- `WHATSAPP_GRAPH_VERSION` — opcional, versão de Graph API adotada.
+- `WHATSAPP_WEBHOOK_VERIFY_TOKEN` — Secret de verificação do webhook.
+- `META_APP_SECRET` — Secret usado na validação de assinatura.
+
+A lista final deve ser comparada com as leituras reais em `functions/api/[[path]].js` antes de configurar. Não criar variáveis por convenção se o código não as utiliza. Segredos de Preview e Production devem ser independentes.
+
+Preservar também as configurações já existentes de Mercado Pago, Melhor Envio e Cloudinary. Preview deve permanecer isolado, incluindo prefixo de armazenamento `HOMOLOGACAO` e credenciais Sandbox onde aplicável.
+
+## 7. Preservações obrigatórias
+
+- `main` e o site institucional publicado.
+- Banco D1 de produção `wogcomputer-loja-v4`, schema, clientes, produtos, variantes, pedidos, pagamentos e histórico.
+- Catálogo histórico de 119 produtos e categorias já cadastradas; não excluir ou substituir registros sem autorização.
+- Regras de estoque: estoque físico não é baixado antes da confirmação de pagamento.
+- Adicionar produto ao carrinho não reserva estoque. Validar preço e disponibilidade no servidor ao iniciar checkout.
+- Integrações existentes e credenciais ativas; não revogar tokens nem desconectar ativos.
+- Integração WhatsApp no número terminado em 9719.
+- Fluxos já homologados de Mercado Pago, Melhor Envio, Cloudinary, GA4, SEO, loja e painel.
+- Branches e documentos históricos devem ser preservados como referência, sem confundir seu conteúdo com o estado atual.
+
+## 8. Matriz obrigatória de homologação
+
+### Área do Cliente
+- [ ] Cadastro novo e validação de campos.
+- [ ] Vínculo com cliente preexistente sem duplicidade.
+- [ ] Login, logout e persistência de sessão.
+- [ ] Recuperação de senha: token válido, expirado, reutilizado e inválido.
+- [ ] Confirmação e reenvio de e-mail.
+- [ ] Perfil e preferências de consentimento.
+- [ ] Revogação de consentimento e histórico.
+- [ ] OTP de telefone permanece suspenso sem bloquear os fluxos principais.
+
+### CRM e permissões
+- [ ] Superadministrador visualiza, responde e gerencia CRM.
+- [ ] Perfil somente `crm:view` consulta, mas não responde nem altera.
+- [ ] Perfil `crm:view` + `crm:reply` responde, mas não gerencia.
+- [ ] Perfil sem `crm:view` recebe acesso negado.
+- [ ] Chamadas diretas de API sem permissão retornam 403.
+- [ ] CRM-only não acessa módulos de Clientes, Financeiro, Pedidos, Estoque ou Configurações.
+- [ ] Mensagem recebida cria/atualiza contato e conversa sem duplicidade.
+- [ ] Eventos repetidos não duplicam mensagens.
+- [ ] Mensagens de saída respeitam a janela de 24 horas e erros do provedor são exibidos/registrados.
+- [ ] Etapas e oportunidades são criadas e atualizadas com `crm:manage`.
+
+### WhatsApp e segurança
+- [ ] Confirmar WABA, Phone Number ID e número real configurado.
+- [ ] Preservar o número terminado em 9719; não executar migração.
+- [ ] Verificar GET do webhook e assinatura POST.
+- [ ] Testar envio e recebimento controlados em Preview.
+- [ ] Verificar secrets sem expor seus valores.
+- [ ] Conferir logs, erros, repetição de eventos e limites do provedor.
+
+### Loja, painel e preservação
+- [ ] Login administrativo e sessão.
+- [ ] Produtos, categorias, imagens e estoque.
+- [ ] Compra de item indisponível bloqueada.
+- [ ] Carrinho não reserva estoque.
+- [ ] Pagamento de teste e confirmação por webhook, sem baixar estoque antes da confirmação.
+- [ ] Fluxos de frete e etiquetas em Sandbox, sem executar compra real.
+- [ ] Navegação responsiva em desktop e celular.
+- [ ] Contatos oficiais clicáveis no cabeçalho/rodapé e na loja.
+- [ ] Versão V5.2.5 visível no painel e no CRM.
+
+### Release
+- [ ] CI completo após os commits finais.
+- [ ] Revisão do diff do PR #11 e dos arquivos alterados.
+- [ ] Testes funcionais em Preview aprovados.
+- [ ] Auditoria de migrations de Production e backup verificável.
+- [ ] Plano de rollback documentado e testável.
+- [ ] Autorização expressa antes de mesclar/publicar.
+- [ ] Smoke tests após deploy, sem aplicar migrations de produção até autorização específica.
+
+## 9. Plano de promoção seletiva
+
+1. Fechar pendências de código e documentação nesta branch.
+2. Rodar validação automatizada e corrigir falhas.
+3. Conferir a lista de migrations Preview e aplicar somente o que estiver pendente.
+4. Homologar Área do Cliente, CRM, permissões, WhatsApp, loja e integrações.
+5. Revisar o diff final do PR #11 contra `main`.
+6. Auditar banco Production e gerar backup verificável.
+7. Obter autorização expressa para merge/deploy.
+8. Publicar em janela controlada e executar smoke tests.
+9. Aplicar migrations Production somente após plano específico, compatibilidade comprovada e autorização.
+10. Registrar versão implantada, SHA, migrations aplicadas, resultados e rollback.
+
+## 10. Critério de conclusão
+
+A V5.2.5 só pode ser declarada concluída/publicada quando os testes funcionais, auditoria de dados, documentação, CI, aprovação e validação pós-deploy estiverem registrados. Até lá, o estado correto é **em revisão/homologação, não publicada em produção**.
+
+## 11. Histórico desta revisão
+
+- Corrigida a identificação de versão obsoleta V5.2.0 no cabeçalho administrativo para V5.2.5.
+- Incluída a identificação V5.2.5 no cabeçalho do CRM.
+- Incluídos contatos públicos clicáveis: WhatsApp comercial +55 27 99666-0570 e comercial@wogcomputer.com.br.
+- Mantida a separação entre telefone comercial público e número da integração Cloud API terminado em 9719.
+- Criado este documento mestre para consolidar escopo, preservações, migrations, secrets, homologação e promoção.
