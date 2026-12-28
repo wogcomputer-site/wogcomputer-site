@@ -41,9 +41,9 @@ Administrativas (exigem sessão e permissão `customers:view`):
 
 ## Migration
 
-Arquivos aditivos: `database/migrations-v5/0011_customer_accounts_relationship.sql` e `database/migrations-v5/0012_customer_contact_verification.sql`.
+Arquivos aditivos: migrations `0011_customer_accounts_relationship.sql`, `0012_customer_contact_verification.sql`, `0013_whatsapp_webhook_events.sql` e `0014_crm_omnichannel_core.sql`.
 
-Migration 0011 cria `customer_accounts`, `customer_sessions`, `customer_auth_attempts`, `customer_consent_events` e `customer_password_resets`. Migration 0012 adiciona `phone_verified_at` e as tabelas `customer_email_verifications` e `customer_phone_verifications`. Não renumera, remove nem modifica migrations antigas.
+Migration 0011 cria `customer_accounts`, `customer_sessions`, `customer_auth_attempts`, `customer_consent_events` e `customer_password_resets`. Migration 0012 adiciona `phone_verified_at` e as tabelas de verificação de contato. Migration 0013 armazena eventos brutos de webhook WhatsApp. Migration 0014 cria contatos, conversas, mensagens, etapas do funil e oportunidades do CRM. Não renumera, remove nem modifica migrations antigas.
 
 **Não aplicar ainda em D1 remoto.** Antes de executar qualquer migration, conferir o histórico real de `d1_migrations`, a estrutura do banco de homologação e as migrations pendentes. A sequência existente tem dois arquivos históricos com prefixo 0005; preservar os nomes e registros. Não executar `wrangler d1 migrations apply` às cegas, pois pode aplicar outras migrations pendentes. Não tocar no D1 de produção `wogcomputer-loja-v4`.
 
@@ -68,11 +68,23 @@ Sem esses Secrets, o formulário informa que a recuperação automática ainda n
 
 ## Relacionamento e campanhas
 
-A área administrativa separa públicos com consentimento para e-mail e WhatsApp. O sistema ainda **não dispara campanhas**: é necessário selecionar e homologar o provedor de envio para cada canal, configurar credenciais, modelos, limites, descadastro e logs de entrega. O cadastro não autoriza mensagens promocionais por padrão.
+O CRM Omnichannel disponibiliza caixa de entrada de conversas, histórico de mensagens, respostas livres dentro da janela de atendimento de 24 horas e funil comercial com etapas Novo, Qualificado, Proposta, Negociação, Ganho e Perdido. O webhook assinado registra mensagens recebidas e atualizações de entrega/leitura. A área administrativa separa públicos com consentimento para e-mail e WhatsApp. O sistema ainda **não dispara campanhas**: é necessário selecionar e homologar o provedor de envio para cada canal, configurar credenciais, modelos, limites, descadastro e logs de entrega. O cadastro não autoriza mensagens promocionais por padrão.
 
 A data de nascimento é opcional. A lista de aniversariantes deve ser usada apenas para finalidades compatíveis e com os canais autorizados. Não exportar nem enviar mensagens a contatos sem autorização válida.
 
 **Verificação de contatos implementada no código, ainda pendente de homologação real.** O cadastro cria a conta sem autenticar o cliente e envia link de confirmação de e-mail com validade de 24 horas quando o Resend está configurado. O login exige `email_verified_at`. O cliente pode solicitar reenvio com e-mail e senha. A verificação do telefone por OTP via WhatsApp foi suspensa temporariamente porque depende de um template AUTHENTICATION aprovado pela Meta. Isso não bloqueia cadastro, confirmação de e-mail, login ou recuperação de senha. A ativação da conta depende exclusivamente do link de e-mail enviado pelo Resend. A lista de marketing por e-mail exige e-mail verificado; a lista de WhatsApp continua exigindo telefone verificado e consentimento daquele canal. A integração usa a versão Graph API configurável por `WHATSAPP_GRAPH_VERSION`, com padrão `v27.0` no código atual, e idioma de template `pt_BR` por padrão.
+
+## CRM Omnichannel — rotas administrativas
+
+- `GET /api/admin/crm/conversations?status=open&q=` — lista de conversas.
+- `GET /api/admin/crm/conversations/:id/messages` — histórico da conversa.
+- `POST /api/admin/crm/conversations/:id/messages` — resposta livre somente na janela de 24 horas.
+- `PATCH /api/admin/crm/conversations/:id` — status e atribuição.
+- `GET /api/admin/crm/stages` — etapas do funil.
+- `GET /api/admin/crm/leads` — oportunidades.
+- `POST /api/admin/crm/leads` e `PATCH /api/admin/crm/leads/:id` — criação e atualização de oportunidades.
+
+A interface fica em `/admin/crm/` e utiliza a sessão administrativa existente. O envio de mensagens exige `WHATSAPP_ACCESS_TOKEN` e `WHATSAPP_PHONE_NUMBER_ID`; não exige `WHATSAPP_AUTH_TEMPLATE` para responder dentro da janela de atendimento.
 
 ## Itens obrigatórios antes de homologar
 
