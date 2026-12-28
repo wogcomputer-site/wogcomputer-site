@@ -1,8 +1,10 @@
-# WOG COMPUTER V5.2.5 — Área do Cliente e Relacionamento
+# WOG COMPUTER V5.2.5 — Área do Cliente, CRM Omnichannel e Relacionamento
 
-**Status:** implementação inicial em branch de desenvolvimento; não publicada em produção.  
-**Branch:** `wog-v5.2.5-clientes-seo`  
-**Base:** `wog-v5.2.4`
+**Status:** revisão final e homologação funcional pendentes; não publicada em produção.  
+**Branch atual:** `wog-v5.2.5-production-integration`  
+**Pull Request:** #11, com base `main` e promoção seletiva.  
+**Documento mestre:** `DOCUMENTACAO-MESTRE-V5.2.5.md`  
+**Atualização documental:** 28/12/2026
 
 ## Escopo implementado
 
@@ -41,11 +43,11 @@ Administrativas (exigem sessão e permissão `customers:view`):
 
 ## Migration
 
-Arquivos aditivos: migrations `0011_customer_accounts_relationship.sql`, `0012_customer_contact_verification.sql`, `0013_whatsapp_webhook_events.sql` e `0014_crm_omnichannel_core.sql`.
+Arquivos aditivos: migrations `0011_customer_accounts_relationship.sql`, `0012_customer_contact_verification.sql`, `0013_whatsapp_webhook_events.sql`, `0014_crm_omnichannel_core.sql` e `0015_crm_independent_permissions.sql`.
 
-Migration 0011 cria `customer_accounts`, `customer_sessions`, `customer_auth_attempts`, `customer_consent_events` e `customer_password_resets`. Migration 0012 adiciona `phone_verified_at` e as tabelas de verificação de contato. Migration 0013 armazena eventos brutos de webhook WhatsApp. Migration 0014 cria contatos, conversas, mensagens, etapas do funil e oportunidades do CRM. Não renumera, remove nem modifica migrations antigas.
+Migration 0011 cria `customer_accounts`, `customer_sessions`, `customer_auth_attempts`, `customer_consent_events` e `customer_password_resets`. Migration 0012 adiciona `phone_verified_at` e as tabelas de verificação de contato. Migration 0013 armazena eventos brutos de webhook WhatsApp. Migration 0014 cria contatos, conversas, mensagens, etapas do funil e oportunidades do CRM. Migration 0015 cria `crm:view`, `crm:reply` e `crm:manage` e concede essas permissões ao papel `superadministrador`. Não renumera, remove nem modifica migrations antigas.
 
-**Estado conhecido do Preview (25/12/2026):** migrations 0011, 0012 e 0013 estão aplicadas no D1 `wogcomputer-v5-homologacao`. A migration 0014 é nova e permanece pendente. Antes de aplicá-la, conferir novamente `d1_migrations` e executar `wrangler d1 migrations list wogcomputer-v5-homologacao --remote --env preview`; prosseguir somente se 0014 for a única migration pendente. Aplicar exclusivamente no Preview com `wrangler d1 migrations apply wogcomputer-v5-homologacao --remote --env preview`. A sequência contém arquivos históricos com prefixo 0005; preservar nomes e registros. Não aplicar nenhuma dessas migrations no D1 de produção `wogcomputer-loja-v4` nesta etapa.
+**Registro histórico do Preview (25/12/2026):** migrations 0011, 0012 e 0013 estavam aplicadas no D1 `wogcomputer-v5-homologacao`; 0014 estava pendente naquela data. Esse registro não substitui a conferência atual. A 0015 foi adicionada posteriormente. Antes de aplicar qualquer migration, conferir `d1_migrations`, executar `wrangler d1 migrations list wogcomputer-v5-homologacao --remote --env preview` e confirmar o schema real. Aplicar somente a sequência que estiver efetivamente pendente, em ordem, exclusivamente no Preview. A sequência contém arquivos históricos com prefixos antigos; preservar nomes e registros. Não aplicar nenhuma dessas migrations no D1 de produção `wogcomputer-loja-v4` nesta etapa.
 
 ## Configuração necessária para recuperação e confirmação de contatos
 
@@ -126,3 +128,44 @@ O Superadministrador recebe as três permissões por migration. Perfis operacion
 A interface do CRM utiliza a paleta institucional da WOG COMPUTER: azul-marinho `#102B4E`, azul `#1766A5`, dourado `#F2B632`, fundo `#F4F7FB` e superfícies brancas. A paleta é aplicada aos cabeçalhos, ações, estados ativos, cartões e áreas de leitura sem alterar a identidade do restante do painel administrativo.
 
 A migration `0015` é aditiva e deve ser aplicada primeiro no D1 Preview, após conferência de `d1_migrations` e backup verificável. Não aplicar no banco de produção até aprovação da homologação e plano de promoção seletiva.
+
+
+## CRM Omnichannel e permissões (V5.2.5)
+
+A interface está em `/admin/crm/`. O CRM utiliza a sessão administrativa existente, mas as autorizações são independentes do módulo Clientes.
+
+| Permissão | Escopo |
+|---|---|
+| `crm:view` | Consultar caixa de entrada, conversas, histórico, etapas e oportunidades |
+| `crm:reply` | Enviar respostas respeitando a janela de 24 horas e as regras de modelo da Meta |
+| `crm:manage` | Alterar status/atribuição de conversas e gerenciar oportunidades |
+
+A rota `GET /api/admin/crm/access` informa os direitos do usuário autenticado. O backend valida a permissão nas rotas protegidas; esconder ou desabilitar controles no frontend não substitui a autorização no servidor. Perfil CRM-only não recebe permissões de Clientes, Financeiro, Pedidos, Estoque ou Configurações por consequência.
+
+A migration 0015 concede as três permissões ao papel `superadministrador`. Para outros perfis, o Superadministrador deve atribuir apenas os direitos necessários no painel administrativo.
+
+## Integração WhatsApp — preservação
+
+O número de integração Cloud API permanece o número do Grupo Wog Computer terminado em **9719**. Não desconectar, migrar ou substituir enquanto estiver funcional. O telefone comercial público terminado em **0570** é apresentado no site como canal comercial e não altera os secrets nem o Phone Number ID da integração existente.
+
+Webhook:
+- GET de verificação com token configurado.
+- POST com validação de assinatura Meta.
+- Armazenamento durável em `whatsapp_webhook_events`.
+- CRM processa mensagens e eventos sem duplicação, com registro de falhas.
+
+A resposta livre só é permitida durante a janela de atendimento de 24 horas após a mensagem do cliente. Fora dela, usar modelo aprovado conforme política da Meta.
+
+## Critérios mínimos de homologação
+
+- Cadastro, vínculo sem duplicidade, login, logout e sessão.
+- Recuperação de senha: token válido, expirado, inválido e reutilizado.
+- Confirmação e reenvio de e-mail.
+- Preferências e histórico de consentimento por canal.
+- Verificar que OTP por WhatsApp continua suspenso e não bloqueia cadastro/login.
+- Testar perfil CRM sem permissão, com somente consulta, com consulta+resposta e com gestão.
+- Confirmar respostas 403 em chamadas diretas sem permissão.
+- Testar recebimento de webhook, deduplicação, histórico, janela de 24 horas e funil.
+- Executar tudo em Preview antes de qualquer promoção.
+
+Consulte `DOCUMENTACAO-MESTRE-V5.2.5.md` para checklist completo de release, preservação de dados, secrets, migrations e plano de rollback.
