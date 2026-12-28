@@ -548,6 +548,48 @@ async function createCustomerSession(env,accountId){
   return token;
 }
 
+async function getStoreCart(request,env,customer){
+  const cookieHeader=request.headers.get("Cookie")||"";
+  let guestToken=cookieHeader.split(";").map(x=>x.trim()).find(x=>x.startsWith("wog_cart="))?.slice(9)||"";
+  let setCookie=null,cart=null;
+  if(customer){
+    cart=await env.DB.prepare("SELECT id FROM carts WHERE customer_id=? AND status='open' ORDER BY updated_at DESC LIMIT 1").bind(customer.customer_id).first();
+    if(!cart){const id=randomId();await env.DB.prepare("INSERT INTO carts(id,customer_id,status) VALUES(?,?,'open')").bind(id,customer.customer_id).run();cart={id};}
+    if(guestToken.length>=32){
+      const guestHash=await sha256(guestToken);
+      const guest=await env.DB.prepare("SELECT id FROM carts WHERE session_key_hash=? AND status='open' LIMIT 1").bind(guestHash).first();
+      if(guest&&guest.id!==cart.id){
+        const {results=[]}=await env.DB.prepare("SELECT variant_id,quantity FROM cart_items WHERE cart_id=?").bind(guest.id).all();
+        const merge=[...results.map(x=>env.DB.prepare(`INSERT INTO cart_items(id,cart_id,variant_id,quantity) VALUES(?,?,?,?)
+          ON CONFLICT(cart_id,variant_id) DO UPDATE SET quantity=MIN(20,cart_items.quantity+excluded.quantity)`)
+          .bind(randomId(),cart.id,x.variant_id,x.quantity)),
+          env.DB.prepare("UPDATE carts SET status='merged',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(guest.id)];
+        if(merge.length)await env.DB.batch(merge);
+      }
+    }
+  }else{
+    if(!/^[A-Za-z0-9_-]{32,100}$/.test(guestToken)){
+      guestToken=b64url(crypto.getRandomValues(new Uint8Array(32)));
+      setCookie=`wog_cart=${guestToken}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`;
+    }
+    const key=await sha256(guestToken);
+    cart=await env.DB.prepare("SELECT id FROM carts WHERE session_key_hash=? AND status='open' LIMIT 1").bind(key).first();
+    if(!cart){const id=randomId();await env.DB.prepare("INSERT INTO carts(id,session_key_hash,status) VALUES(?,?,'open')").bind(id,key).run();cart={id};}
+  }
+  await env.DB.prepare("UPDATE carts SET updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(cart.id).run();
+  return {id:cart.id,setCookie};
+}
+async function readStoreCart(env,cartId){
+  const {results=[]}=await env.DB.prepare(`SELECT ci.variant_id AS variantId,ci.quantity,
+    p.name,p.slug,v.sku,v.price_cents AS priceCents,v.sale_price_cents AS salePriceCents,
+    v.stock_quantity AS stockQuantity,v.reserved_quantity AS reservedQuantity,
+    CASE WHEN v.is_active=1 AND p.status='ativo' AND (v.stock_quantity-v.reserved_quantity)>=ci.quantity THEN 1 ELSE 0 END AS available,
+    (SELECT image_url FROM product_images i WHERE i.product_id=p.id ORDER BY sort_order,i.id LIMIT 1) AS imageUrl
+    FROM cart_items ci JOIN product_variants v ON v.id=ci.variant_id
+    JOIN products p ON p.id=v.product_id WHERE ci.cart_id=? ORDER BY ci.rowid`).bind(cartId).all();
+  return results;
+}
+
 async function sendCustomerEmail(env,{to,subject,text,html}){
   if(!env.RESEND_API_KEY||!env.WOG_EMAIL_FROM)return {configured:false};
   const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{
@@ -1010,6 +1052,36 @@ async function route(request, env) {
     return json({ok:true,message:"Dados e preferências atualizados."});
   }
 
+  // Carrinho persistente no D1: visitante identificado por cookie HttpOnly; cliente pela conta autenticada.
+  if(path==="store/cart" && ["GET","PUT","DELETE"].includes(method)){
+    const account=await currentCustomer(request,env);
+    const cart=await getStoreCart(request,env,account);
+    const headers=cart.setCookie?{"set-cookie":cart.setCookie}:{};
+    if(method==="GET"){
+      const items=await readStoreCart(env,cart.id);
+      return json({authenticated:!!account,customer:account?{name:account.name,email:account.email}:null,items},200,headers);
+    }
+    if(method==="DELETE"){
+      await env.DB.prepare("DELETE FROM cart_items WHERE cart_id=?").bind(cart.id).run();
+      return json({ok:true,items:[]},200,headers);
+    }
+    const body=await requireBody(request);
+    if(!body||!Array.isArray(body.items)||body.items.length>30)return json({error:"Itens do carrinho inválidos."},400,headers);
+    const items=body.items.map(x=>({variantId:text(x?.variantId,80),quantity:Math.max(1,Math.min(20,Math.floor(Number(x?.quantity)||0)))}));
+    if(items.some(x=>!x.variantId)||new Set(items.map(x=>x.variantId)).size!==items.length)return json({error:"Produtos inválidos ou repetidos no carrinho."},400,headers);
+    if(items.length){
+      const ids=items.map(x=>x.variantId);
+      const found=await env.DB.prepare(`SELECT id FROM product_variants WHERE id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all();
+      if((found.results||[]).length!==items.length)return json({error:"Um produto não está mais disponível no catálogo."},409,headers);
+    }
+    const statements=[env.DB.prepare("DELETE FROM cart_items WHERE cart_id=?").bind(cart.id),
+      ...items.map(x=>env.DB.prepare("INSERT INTO cart_items(id,cart_id,variant_id,quantity) VALUES(?,?,?,?)")
+        .bind(randomId(),cart.id,x.variantId,x.quantity)),
+      env.DB.prepare("UPDATE carts SET updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(cart.id)];
+    await env.DB.batch(statements);
+    return json({ok:true,items:await readStoreCart(env,cart.id)},200,headers);
+  }
+
   if (path === "store/payment-methods" && method === "GET") {
     const row = await env.DB.prepare("SELECT value_json FROM store_settings WHERE key='payment_methods'").first();
     const defaults = { pix:true, credit_card:true, debit_card:true, boleto:true };
@@ -1220,7 +1292,12 @@ async function route(request, env) {
     const body=await requireBody(request);
     if(!body)return json({error:"Dados inválidos."},400);
     if(!env.MP_ACCESS_TOKEN)return json({error:"Pagamento ainda não configurado. O administrador deve cadastrar as credenciais do Mercado Pago."},503);
-    const customer=body.customer||{}, name=text(customer.name,160), email=text(customer.email,190).toLowerCase(), phone=text(customer.phone,30);
+    const authenticatedCustomer=await currentCustomer(request,env);
+    const suppliedCustomer=body.customer||{};
+    const customer=authenticatedCustomer
+      ? {name:authenticatedCustomer.name,email:authenticatedCustomer.email,phone:authenticatedCustomer.phone,document:suppliedCustomer.document}
+      : suppliedCustomer;
+    const name=text(customer.name,160), email=text(customer.email,190).toLowerCase(), phone=text(customer.phone,30);
     if(!name||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!phone)return json({error:"Informe nome, e-mail e telefone válidos."},400);
     const recipientDocument=String(customer.document||"").replace(/\D/g,"");
     const recipientDocumentType=recipientDocument.length===11?"cpf":recipientDocument.length===14?"cnpj":"";
@@ -1279,7 +1356,7 @@ async function route(request, env) {
     const total=subtotal+shipping;
     // CRM V5.2.0: reutiliza a ficha pelo e-mail normalizado para evitar duplicar o comprador.
     const existingCustomer=await env.DB.prepare("SELECT id FROM customers WHERE email=? COLLATE NOCASE ORDER BY created_at ASC LIMIT 1").bind(email).first();
-    const customerId=existingCustomer?.id||randomId(),paymentId=randomId();
+    const customerId=authenticatedCustomer?.customer_id||existingCustomer?.id||randomId(),paymentId=randomId();
     const customerStatement=existingCustomer
       ? env.DB.prepare("UPDATE customers SET name=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,phone,customerId)
       : env.DB.prepare("INSERT INTO customers(id,name,email,phone) VALUES(?,?,?,?)").bind(customerId,name,email,phone);
