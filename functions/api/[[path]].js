@@ -1052,6 +1052,60 @@ async function route(request, env) {
     return json({ok:true,message:"Dados e preferências atualizados."});
   }
 
+  // Histórico de pedidos vinculado à conta autenticada do cliente.
+  if(path==="customer/orders" && method==="GET"){
+    const account=await currentCustomer(request,env);
+    if(!account)return json({error:"Faça login para consultar seus pedidos."},401);
+    const {results=[]}=await env.DB.prepare(`SELECT id,order_number,status,subtotal_cents,shipping_cents,discount_cents,
+      total_cents,payment_status,shipping_status,shipping_method,created_at,updated_at
+      FROM orders WHERE customer_id=? ORDER BY created_at DESC LIMIT 100`).bind(account.customer_id).all();
+    return json({orders:results});
+  }
+  const customerOrderMatch=path.match(/^customer\/orders\/([A-Za-z0-9-]+)$/);
+  if(customerOrderMatch && method==="GET"){
+    const account=await currentCustomer(request,env);
+    if(!account)return json({error:"Faça login para consultar seus pedidos."},401);
+    const order=await env.DB.prepare(`SELECT id,order_number,status,subtotal_cents,shipping_cents,discount_cents,
+      total_cents,payment_status,shipping_status,shipping_method,shipping_address_json,created_at,updated_at
+      FROM orders WHERE order_number=? AND customer_id=?`).bind(customerOrderMatch[1],account.customer_id).first();
+    if(!order)return json({error:"Pedido não encontrado."},404);
+    const items=await env.DB.prepare("SELECT product_name_snapshot,sku_snapshot,quantity,unit_price_cents,total_cents FROM order_items WHERE order_id=?").bind(order.id).all();
+    const shipments=await env.DB.prepare("SELECT id,carrier,tracking_code,status,shipped_at,delivered_at FROM shipments WHERE order_id=? ORDER BY rowid DESC").bind(order.id).all();
+    const tracking=await env.DB.prepare(`SELECT te.status,te.description,te.occurred_at FROM tracking_events te
+      JOIN shipments s ON s.id=te.shipment_id WHERE s.order_id=? ORDER BY te.occurred_at DESC LIMIT 100`).bind(order.id).all();
+    return json({order,items:items.results||[],shipments:shipments.results||[],tracking:tracking.results||[]});
+  }
+
+  // Lista de desejos exige conta autenticada; não armazena dados sensíveis de pagamento.
+  if(path==="customer/wishlist" && ["GET","POST"].includes(method)){
+    const account=await currentCustomer(request,env);
+    if(!account)return json({error:"Entre na sua conta para salvar favoritos."},401);
+    if(method==="GET"){
+      const {results=[]}=await env.DB.prepare(`SELECT w.variant_id AS variantId,w.created_at,
+        p.name,p.slug,v.sku,v.price_cents AS priceCents,v.sale_price_cents AS salePriceCents,
+        CASE WHEN v.is_active=1 AND p.status='ativo' AND (v.stock_quantity-v.reserved_quantity)>0 THEN 1 ELSE 0 END AS available,
+        (SELECT image_url FROM product_images i WHERE i.product_id=p.id ORDER BY sort_order,i.id LIMIT 1) AS imageUrl
+        FROM customer_wishlist_items w JOIN product_variants v ON v.id=w.variant_id
+        JOIN products p ON p.id=v.product_id WHERE w.customer_account_id=? ORDER BY w.created_at DESC`).bind(account.account_id).all();
+      return json({items:results});
+    }
+    const body=await requireBody(request),variantId=text(body?.variantId,80);
+    if(!variantId)return json({error:"Produto inválido."},400);
+    const exists=await env.DB.prepare("SELECT id FROM product_variants WHERE id=?").bind(variantId).first();
+    if(!exists)return json({error:"Produto não encontrado."},404);
+    await env.DB.prepare("INSERT OR IGNORE INTO customer_wishlist_items(id,customer_account_id,variant_id) VALUES(?,?,?)")
+      .bind(randomId(),account.account_id,variantId).run();
+    return json({ok:true},201);
+  }
+  const wishlistMatch=path.match(/^customer\/wishlist\/([A-Za-z0-9_-]+)$/);
+  if(wishlistMatch && method==="DELETE"){
+    const account=await currentCustomer(request,env);
+    if(!account)return json({error:"Entre na sua conta para gerenciar favoritos."},401);
+    await env.DB.prepare("DELETE FROM customer_wishlist_items WHERE customer_account_id=? AND variant_id=?")
+      .bind(account.account_id,wishlistMatch[1]).run();
+    return json({ok:true});
+  }
+
   // Carrinho persistente no D1: visitante identificado por cookie HttpOnly; cliente pela conta autenticada.
   if(path==="store/cart" && ["GET","PUT","DELETE"].includes(method)){
     const account=await currentCustomer(request,env);
