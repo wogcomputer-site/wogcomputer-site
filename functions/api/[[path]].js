@@ -813,24 +813,10 @@ async function route(request, env) {
   if(path==="customer/account/phone-verification/request" && method==="POST"){
     const customer=await currentCustomer(request,env);
     if(!customer)return json({error:"Faça login para continuar."},401);
-    const phone=normalizePhoneE164(customer.phone);
-    if(!phone)return json({error:"Atualize seu telefone com DDD e número válido antes de solicitar a confirmação."},400);
     const account=await env.DB.prepare("SELECT phone_verified_at FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
     if(account?.phone_verified_at)return json({ok:true,message:"Seu WhatsApp já está confirmado."});
-    const recent=await env.DB.prepare("SELECT created_at FROM customer_phone_verifications WHERE customer_account_id=? ORDER BY created_at DESC LIMIT 1").bind(customer.account_id).first();
-    if(recent&&Date.now()-Date.parse(recent.created_at+"Z")<60000)return json({error:"Aguarde 1 minuto antes de solicitar outro código."},429);
-    if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID||!env.WHATSAPP_AUTH_TEMPLATE)
-      return json({error:"A integração oficial do WhatsApp ainda não está configurada."},503);
-    const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
-    // O código é gerado e armazenado como hash antes do envio; o envio real ocorre abaixo.
-    const hash=await sha256(customer.account_id+"|"+code);
-    await env.DB.prepare("UPDATE customer_phone_verifications SET verified_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND verified_at IS NULL").bind(customer.account_id).run();
-    const id=randomId();
-    await env.DB.prepare("INSERT INTO customer_phone_verifications(id,customer_account_id,phone_e164,code_hash,expires_at) VALUES(?,?,?,?,datetime('now','+5 minutes'))")
-      .bind(id,customer.account_id,phone,hash).run();
-    const sent=await sendCustomerWhatsAppOtp(env,phone,code);
-    if(!sent.sent){await env.DB.prepare("UPDATE customer_phone_verifications SET verified_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();return json({error:"Falha no envio do código pelo WhatsApp."},502);}
-    return json({ok:true,message:"Código enviado pelo WhatsApp. Ele expira em 5 minutos."});
+    return json({ok:false,verificationPending:true,
+      message:"A confirmação do cadastro é feita pelo link enviado ao seu e-mail. A validação do telefone pelo WhatsApp está temporariamente suspensa e não impede o uso da sua conta."},202);
   }
   if(path==="customer/account/phone-verification/confirm" && method==="POST"){
     const customer=await currentCustomer(request,env);
