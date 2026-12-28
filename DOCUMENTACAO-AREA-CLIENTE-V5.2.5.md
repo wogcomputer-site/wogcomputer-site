@@ -47,7 +47,7 @@ Arquivos aditivos: migrations `0011_customer_accounts_relationship.sql`, `0012_c
 
 Migration 0011 cria `customer_accounts`, `customer_sessions`, `customer_auth_attempts`, `customer_consent_events` e `customer_password_resets`. Migration 0012 adiciona `phone_verified_at` e as tabelas de verificação de contato. Migration 0013 armazena eventos brutos de webhook WhatsApp. Migration 0014 cria contatos, conversas, mensagens, etapas do funil e oportunidades do CRM. Migration 0015 cria `crm:view`, `crm:reply` e `crm:manage` e concede essas permissões ao papel `superadministrador`. Não renumera, remove nem modifica migrations antigas.
 
-**Registro histórico do Preview (25/12/2026):** migrations 0011, 0012 e 0013 estavam aplicadas no D1 `wogcomputer-v5-homologacao`; 0014 estava pendente naquela data. Esse registro não substitui a conferência atual. A 0015 foi adicionada posteriormente. Antes de aplicar qualquer migration, conferir `d1_migrations`, executar `wrangler d1 migrations list wogcomputer-v5-homologacao --remote --env preview` e confirmar o schema real. Aplicar somente a sequência que estiver efetivamente pendente, em ordem, exclusivamente no Preview. A sequência contém arquivos históricos com prefixos antigos; preservar nomes e registros. Não aplicar nenhuma dessas migrations no D1 de produção `wogcomputer-loja-v4` nesta etapa.
+**Estado confirmado em 28/12/2026:** o histórico remoto do D1 `wogcomputer-v5-homologacao` registra migrations 0010, 0011, 0012, 0013, 0014, 0015 e 0016 aplicadas; `wrangler d1 migrations list --remote --env preview` retornou `No migrations to apply`. O D1 Production `wogcomputer-loja-v4` reporta 0010–0016 pendentes. Não aplicar em Production antes da auditoria de compatibilidade do schema, backup verificável e autorização.
 
 ## Configuração necessária para recuperação e confirmação de contatos
 
@@ -88,7 +88,7 @@ A data de nascimento é opcional. A lista de aniversariantes deve ser usada apen
 
 A interface fica em `/admin/crm/` e utiliza a sessão administrativa existente. O envio de mensagens exige `WHATSAPP_ACCESS_TOKEN` e `WHATSAPP_PHONE_NUMBER_ID`; não exige `WHATSAPP_AUTH_TEMPLATE` para responder dentro da janela de atendimento.
 
-## Itens obrigatórios antes de homologar
+## Itens obrigatórios para fechar homologação funcional
 
 1. Auditar o D1 `wogcomputer-v5-homologacao` em modo somente leitura e conferir migrations aplicadas.
 2. Aplicar a migration 0011 somente depois da auditoria e com backup verificável da homologação.
@@ -197,4 +197,4 @@ A evolução do comércio V5.2.5 reutiliza a autenticação e as tabelas de carr
 - A vitrine exibe Olá, [primeiro nome] quando há sessão autenticada e contador de itens do carrinho.
 
 ### Limites e requisitos para homologação
-A nova migration 0016 está no código e precisa ser aplicada apenas no D1 Preview, após backup e confirmação da lista pendente. Ainda não considerar os novos fluxos homologados até testar persistência anônima, mesclagem pós-login, dois dispositivos, pedidos de outra conta (negação), favoritos e estoque insuficiente. Não alterar D1 Production.
+A migration 0016 já está aplicada no D1 Preview conforme histórico remoto de 28/12/2026. A homologação funcional dos novos fluxos ainda depende de testes de persistência anônima, mesclagem pós-login, dois dispositivos, isolamento de pedidos entre contas, favoritos e estoque insuficiente. Não alterar D1 Production antes da auditoria e backup.
