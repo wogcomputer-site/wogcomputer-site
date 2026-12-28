@@ -596,8 +596,8 @@ async function ingestWhatsAppCrmPayload(env,payload){
       const value=change.value||{};
       const profile=value.contacts?.[0]?.profile?.name||"";
       for(const msg of value.messages||[]){
-        const phone=String(msg.from||"").replace(/\\D/g,"");
-        if(!/^\\d{10,15}$/.test(phone))continue;
+        const phone=String(msg.from||"").replace(/\D/g,"");
+        if(!/^\d{10,15}$/.test(phone))continue;
         const phoneE164="+"+phone;
         const timestamp=Number(msg.timestamp||0);
         const occurredAt=Number.isFinite(timestamp)&&timestamp>0?new Date(timestamp*1000).toISOString():new Date().toISOString();
@@ -1599,17 +1599,17 @@ async function route(request, env) {
     const status=["open","pending","closed","all"].includes(url.searchParams.get("status"))?url.searchParams.get("status"):"open";
     const q=text(url.searchParams.get("q"),100),like="%"+q+"%";
     const filter=status==="all"?"":"AND v.status=?";
-    const params=status==="all"?[like,like,like]:[status,like,like,like];
+    const params=status==="all"?[q,like,like]:[q,like,like,status];
     const result=await env.DB.prepare(`SELECT v.id,v.status,v.channel,v.unread_count,v.last_message_at,v.last_inbound_at,v.window_expires_at,
       c.id contact_id,c.display_name,c.phone_e164,c.customer_id,
       (SELECT m.body FROM crm_messages m WHERE m.conversation_id=v.id ORDER BY m.created_at DESC LIMIT 1) last_message,
       (SELECT m.direction FROM crm_messages m WHERE m.conversation_id=v.id ORDER BY m.created_at DESC LIMIT 1) last_direction
       FROM crm_conversations v JOIN crm_contacts c ON c.id=v.contact_id
       WHERE (?='' OR c.display_name LIKE ? OR c.phone_e164 LIKE ?) ${filter}
-      ORDER BY COALESCE(v.last_message_at,v.updated_at) DESC LIMIT 200`).bind(...(status==="all"?params:[...params.slice(1),status])).all();
+      ORDER BY COALESCE(v.last_message_at,v.updated_at) DESC LIMIT 200`).bind(...params).all();
     return json({conversations:result.results||[]});
   }
-  const crmMessagesMatch=path.match(/^admin\\/crm\\/conversations\\/([a-f0-9-]+)\\/messages$/i);
+  const crmMessagesMatch=path.match(/^admin\/crm\/conversations\/([a-f0-9-]+)\/messages$/i);
   if(crmMessagesMatch && method==="GET"){
     if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
     const conversation=await env.DB.prepare("SELECT id FROM crm_conversations WHERE id=?").bind(crmMessagesMatch[1]).first();
@@ -1645,17 +1645,17 @@ async function route(request, env) {
     await audit(env,user.id,"crm.message.send","crm_conversation",conversation.id,{messageId,providerId},request);
     return json({ok:true,messageId,providerMessageId:providerId,status:"sent"},201);
   }
-  const crmConversationMatch=path.match(/^admin\\/crm\\/conversations\\/([a-f0-9-]+)$/i);
+  const crmConversationMatch=path.match(/^admin\/crm\/conversations\/([a-f0-9-]+)$/i);
   if(crmConversationMatch && method==="PATCH"){
     if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
-    const body=await requireBody(request),status=text(body?.status,20),assignedUserId=body?.assignedUserId===null?null:text(body?.assignedUserId,80);
+    const body=await requireBody(request),status=text(body?.status,20),hasAssignedUser=Object.prototype.hasOwnProperty.call(body||{},"assignedUserId"),assignedUserId=body?.assignedUserId===null?null:text(body?.assignedUserId,80);
     if(status&&!["open","pending","closed"].includes(status))return json({error:"Status de conversa inválido."},400);
     if(assignedUserId){
       const exists=await env.DB.prepare("SELECT id FROM admin_users WHERE id=? AND status='active'").bind(assignedUserId).first();
       if(!exists)return json({error:"Atendente não encontrado."},404);
     }
-    const result=await env.DB.prepare("UPDATE crm_conversations SET status=COALESCE(NULLIF(?,''),status),assigned_user_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-      .bind(status||"",assignedUserId,crmConversationMatch[1]).run();
+    const result=await env.DB.prepare("UPDATE crm_conversations SET status=COALESCE(NULLIF(?,''),status),assigned_user_id=CASE WHEN ?=1 THEN ? ELSE assigned_user_id END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(status||"",hasAssignedUser?1:0,assignedUserId,crmConversationMatch[1]).run();
     if(!result.meta?.changes)return json({error:"Conversa não encontrada."},404);
     return json({ok:true});
   }
@@ -1687,7 +1687,7 @@ async function route(request, env) {
     await audit(env,user.id,"crm.lead.create","crm_lead",id,{contactId,stageId,valueCents},request);
     return json({ok:true,id},201);
   }
-  const crmLeadMatch=path.match(/^admin\\/crm\\/leads\\/([a-f0-9-]+)$/i);
+  const crmLeadMatch=path.match(/^admin\/crm\/leads\/([a-f0-9-]+)$/i);
   if(crmLeadMatch && method==="PATCH"){
     if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request),stageId=text(body?.stageId,40),status=text(body?.status,20),notes=text(body?.notes,2000);
