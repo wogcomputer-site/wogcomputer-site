@@ -588,6 +588,69 @@ async function sendCustomerWhatsAppOtp(env,to,code){
   return {configured:true,sent:true};
 }
 
+async function ingestWhatsAppCrmPayload(env,payload){
+  let inbound=0,statusUpdates=0;
+  for(const entry of payload.entry||[]){
+    for(const change of entry.changes||[]){
+      if(change.field!=="messages")continue;
+      const value=change.value||{};
+      const profile=value.contacts?.[0]?.profile?.name||"";
+      for(const msg of value.messages||[]){
+        const phone=String(msg.from||"").replace(/\\D/g,"");
+        if(!/^\\d{10,15}$/.test(phone))continue;
+        const phoneE164="+"+phone;
+        const timestamp=Number(msg.timestamp||0);
+        const occurredAt=Number.isFinite(timestamp)&&timestamp>0?new Date(timestamp*1000).toISOString():new Date().toISOString();
+        const messageType=String(msg.type||"unknown").slice(0,40);
+        const body=messageType==="text"?String(msg.text?.body||"").slice(0,4000):messageType==="button"?String(msg.button?.text||"").slice(0,4000):messageType==="interactive"?String(msg.interactive?.button_reply?.title||msg.interactive?.list_reply?.title||"").slice(0,4000):"";
+        await env.DB.prepare(`INSERT INTO crm_contacts(id,phone_e164,wa_id,display_name,profile_name,last_inbound_at)
+          VALUES(?,?,?,?,?,?) ON CONFLICT(phone_e164) DO UPDATE SET
+          wa_id=excluded.wa_id,display_name=CASE WHEN excluded.display_name<>'' THEN excluded.display_name ELSE crm_contacts.display_name END,
+          profile_name=CASE WHEN excluded.profile_name<>'' THEN excluded.profile_name ELSE crm_contacts.profile_name END,
+          last_inbound_at=excluded.last_inbound_at,updated_at=CURRENT_TIMESTAMP`)
+          .bind(randomId(),phoneE164,phone,String(profile||phone),String(profile||""),occurredAt).run();
+        const contact=await env.DB.prepare("SELECT id,customer_id FROM crm_contacts WHERE phone_e164=?").bind(phoneE164).first();
+        if(!contact)continue;
+        if(!contact.customer_id){
+          const customer=await env.DB.prepare("SELECT id FROM customers WHERE replace(replace(replace(replace(phone,'+',''),' ',''),'-',''),'(','') LIKE ? ORDER BY created_at DESC LIMIT 1")
+            .bind("%"+phone.slice(-10)).first();
+          if(customer)await env.DB.prepare("UPDATE crm_contacts SET customer_id=? WHERE id=? AND customer_id IS NULL").bind(customer.id,contact.id).run();
+        }
+        let conversation=await env.DB.prepare("SELECT id FROM crm_conversations WHERE contact_id=? AND channel='whatsapp' AND status<>'closed' ORDER BY updated_at DESC LIMIT 1").bind(contact.id).first();
+        if(!conversation){
+          const conversationId=randomId();
+          await env.DB.prepare("INSERT INTO crm_conversations(id,contact_id,channel,status,last_message_at,last_inbound_at,window_expires_at,unread_count) VALUES(?,?,'whatsapp','open',?,?,?,0)")
+            .bind(conversationId,contact.id,occurredAt,occurredAt,new Date(Date.parse(occurredAt)+24*60*60*1000).toISOString()).run();
+          conversation={id:conversationId};
+        }
+        const inserted=await env.DB.prepare(`INSERT OR IGNORE INTO crm_messages
+          (id,conversation_id,provider_message_id,direction,message_type,body,status,payload_json,provider_timestamp,created_at)
+          VALUES(?,?,?,'inbound',?,?,'received',?,?,?)`)
+          .bind(randomId(),conversation.id,String(msg.id||""),messageType,body,JSON.stringify(msg),occurredAt,occurredAt).run();
+        if(inserted.meta?.changes){
+          await env.DB.prepare("UPDATE crm_conversations SET last_message_at=?,last_inbound_at=?,window_expires_at=?,unread_count=unread_count+1,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+            .bind(occurredAt,occurredAt,new Date(Date.parse(occurredAt)+24*60*60*1000).toISOString(),conversation.id).run();
+          inbound++;
+        }
+      }
+      for(const status of value.statuses||[]){
+        const stamp=Number(status.timestamp||0),at=Number.isFinite(stamp)&&stamp>0?new Date(stamp*1000).toISOString():new Date().toISOString();
+        const state=String(status.status||"").toLowerCase();
+        if(!["sent","delivered","read","failed"].includes(state))continue;
+        const result=await env.DB.prepare(`UPDATE crm_messages SET status=?,
+          sent_at=CASE WHEN ?='sent' THEN COALESCE(sent_at,?) ELSE sent_at END,
+          delivered_at=CASE WHEN ?='delivered' THEN COALESCE(delivered_at,?) ELSE delivered_at END,
+          read_at=CASE WHEN ?='read' THEN COALESCE(read_at,?) ELSE read_at END,
+          error_code=CASE WHEN ?='failed' THEN ? ELSE error_code END
+          WHERE provider_message_id=? AND direction='outbound'`)
+          .bind(state,state,at,state,at,state,at,state,String(status.errors?.[0]?.code||""),String(status.id||"")).run();
+        if(result.meta?.changes)statusUpdates+=result.meta.changes;
+      }
+    }
+  }
+  return {inbound,statusUpdates};
+}
+
 async function recordCustomerConsent(env,accountId,channel,given,request){
   await env.DB.prepare("INSERT INTO customer_consent_events(id,customer_account_id,channel,consent_given,source,notice_version,ip_hash) VALUES(?,?,?,?,?,?,?)")
     .bind(randomId(),accountId,channel,given?1:0,"customer-account",CUSTOMER_PRIVACY_VERSION,await customerIpHash(request)).run();
@@ -631,7 +694,8 @@ async function route(request, env) {
     await env.DB.prepare(`INSERT OR IGNORE INTO whatsapp_webhook_events
       (id,waba_id,phone_number_id,event_type,payload_json) VALUES(?,?,?,?,?)`)
       .bind(eventId,wabaId,phoneNumberId,eventTypes||"unknown",raw).run();
-    return json({received:true});
+    const crm=await ingestWhatsAppCrmPayload(env,payload);
+    return json({received:true,crm});
   }
 
   // Callback OAuth2 público: state de uso único, tokens criptografados no D1.
@@ -1526,6 +1590,113 @@ async function route(request, env) {
     const result=await env.DB.prepare("UPDATE orders SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND payment_status='paid'").bind(status,orderMatch[1]).run();
     if (!result.meta?.changes) return json({error:"Pedido não encontrado ou ainda não pago."},409);
     await audit(env,user.id,"order.status.update","order",orderMatch[1],{status},request);
+    return json({ok:true});
+  }
+
+  // CRM Omnichannel — caixa de entrada, respostas na janela de atendimento e funil comercial.
+  if(path==="admin/crm/conversations" && method==="GET"){
+    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    const status=["open","pending","closed","all"].includes(url.searchParams.get("status"))?url.searchParams.get("status"):"open";
+    const q=text(url.searchParams.get("q"),100),like="%"+q+"%";
+    const filter=status==="all"?"":"AND v.status=?";
+    const params=status==="all"?[like,like,like]:[status,like,like,like];
+    const result=await env.DB.prepare(`SELECT v.id,v.status,v.channel,v.unread_count,v.last_message_at,v.last_inbound_at,v.window_expires_at,
+      c.id contact_id,c.display_name,c.phone_e164,c.customer_id,
+      (SELECT m.body FROM crm_messages m WHERE m.conversation_id=v.id ORDER BY m.created_at DESC LIMIT 1) last_message,
+      (SELECT m.direction FROM crm_messages m WHERE m.conversation_id=v.id ORDER BY m.created_at DESC LIMIT 1) last_direction
+      FROM crm_conversations v JOIN crm_contacts c ON c.id=v.contact_id
+      WHERE (?='' OR c.display_name LIKE ? OR c.phone_e164 LIKE ?) ${filter}
+      ORDER BY COALESCE(v.last_message_at,v.updated_at) DESC LIMIT 200`).bind(...(status==="all"?params:[...params.slice(1),status])).all();
+    return json({conversations:result.results||[]});
+  }
+  const crmMessagesMatch=path.match(/^admin\\/crm\\/conversations\\/([a-f0-9-]+)\\/messages$/i);
+  if(crmMessagesMatch && method==="GET"){
+    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    const conversation=await env.DB.prepare("SELECT id FROM crm_conversations WHERE id=?").bind(crmMessagesMatch[1]).first();
+    if(!conversation)return json({error:"Conversa não encontrada."},404);
+    const result=await env.DB.prepare("SELECT id,provider_message_id,direction,message_type,body,status,error_code,provider_timestamp,created_at,sent_at,delivered_at,read_at FROM crm_messages WHERE conversation_id=? ORDER BY created_at ASC LIMIT 500").bind(conversation.id).all();
+    await env.DB.prepare("UPDATE crm_conversations SET unread_count=0 WHERE id=?").bind(conversation.id).run();
+    return json({messages:result.results||[]});
+  }
+  if(crmMessagesMatch && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),message=text(body?.message,4000);
+    if(!message)return json({error:"Digite uma mensagem."},400);
+    const conversation=await env.DB.prepare(`SELECT v.id,v.window_expires_at,c.phone_e164 FROM crm_conversations v
+      JOIN crm_contacts c ON c.id=v.contact_id WHERE v.id=? AND v.status<>'closed'`).bind(crmMessagesMatch[1]).first();
+    if(!conversation)return json({error:"Conversa não encontrada ou encerrada."},404);
+    if(!conversation.window_expires_at||Date.parse(conversation.window_expires_at)<=Date.now())
+      return json({error:"A janela de atendimento de 24 horas expirou. Para iniciar uma nova conversa, será necessário um modelo aprovado pela Meta."},409);
+    if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID)
+      return json({error:"A Cloud API do WhatsApp ainda não está configurada neste ambiente."},503);
+    const graphVersion=String(env.WHATSAPP_GRAPH_VERSION||"v27.0");
+    const endpoint=`https://graph.facebook.com/${graphVersion}/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
+    const response=await fetch(endpoint,{method:"POST",headers:{"Authorization":`Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,"Content-Type":"application/json"},
+      body:JSON.stringify({messaging_product:"whatsapp",to:conversation.phone_e164.replace("+",""),type:"text",text:{preview_url:false,body:message}})});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok){console.error("[WOG CRM] WhatsApp send:",response.status,JSON.stringify(data).slice(0,500));return json({error:"A Meta recusou o envio da mensagem. Confira o número Cloud API e as permissões."},502);}
+    const providerId=String(data.messages?.[0]?.id||"");
+    const messageId=randomId(),now=new Date().toISOString();
+    await env.DB.prepare(`INSERT INTO crm_messages(id,conversation_id,provider_message_id,direction,message_type,body,status,payload_json,provider_timestamp,created_at,sent_at)
+      VALUES(?,?,?,'outbound','text',?,'sent',?,?,?,?)`)
+      .bind(messageId,conversation.id,providerId||null,message,JSON.stringify(data),now,now,now).run();
+    await env.DB.prepare("UPDATE crm_conversations SET last_message_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(now,conversation.id).run();
+    await env.DB.prepare("UPDATE crm_contacts SET last_outbound_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=(SELECT contact_id FROM crm_conversations WHERE id=?)").bind(now,conversation.id).run();
+    await audit(env,user.id,"crm.message.send","crm_conversation",conversation.id,{messageId,providerId},request);
+    return json({ok:true,messageId,providerMessageId:providerId,status:"sent"},201);
+  }
+  const crmConversationMatch=path.match(/^admin\\/crm\\/conversations\\/([a-f0-9-]+)$/i);
+  if(crmConversationMatch && method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),status=text(body?.status,20),assignedUserId=body?.assignedUserId===null?null:text(body?.assignedUserId,80);
+    if(status&&!["open","pending","closed"].includes(status))return json({error:"Status de conversa inválido."},400);
+    if(assignedUserId){
+      const exists=await env.DB.prepare("SELECT id FROM admin_users WHERE id=? AND status='active'").bind(assignedUserId).first();
+      if(!exists)return json({error:"Atendente não encontrado."},404);
+    }
+    const result=await env.DB.prepare("UPDATE crm_conversations SET status=COALESCE(NULLIF(?,''),status),assigned_user_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(status||"",assignedUserId,crmConversationMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"Conversa não encontrada."},404);
+    return json({ok:true});
+  }
+  if(path==="admin/crm/stages" && method==="GET"){
+    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    const result=await env.DB.prepare("SELECT id,name,sort_order,color FROM crm_pipeline_stages WHERE is_active=1 ORDER BY sort_order,name").all();
+    return json({stages:result.results||[]});
+  }
+  if(path==="admin/crm/leads" && method==="GET"){
+    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    const result=await env.DB.prepare(`SELECT l.id,l.title,l.value_cents,l.source,l.notes,l.status,l.created_at,l.updated_at,
+      s.id stage_id,s.name stage_name,s.color stage_color,c.id contact_id,c.display_name,c.phone_e164,
+      v.id conversation_id
+      FROM crm_leads l JOIN crm_pipeline_stages s ON s.id=l.stage_id
+      JOIN crm_contacts c ON c.id=l.contact_id LEFT JOIN crm_conversations v ON v.id=l.conversation_id
+      ORDER BY l.updated_at DESC LIMIT 500`).all();
+    return json({leads:result.results||[]});
+  }
+  if(path==="admin/crm/leads" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),contactId=text(body?.contactId,80),stageId=text(body?.stageId,40)||"new",title=text(body?.title,180),valueCents=Math.max(0,Math.floor(Number(body?.valueCents)||0));
+    if(!contactId||!title)return json({error:"Informe contato e título da oportunidade."},400);
+    const contact=await env.DB.prepare("SELECT id FROM crm_contacts WHERE id=?").bind(contactId).first();
+    const stage=await env.DB.prepare("SELECT id FROM crm_pipeline_stages WHERE id=? AND is_active=1").bind(stageId).first();
+    if(!contact||!stage)return json({error:"Contato ou etapa do funil inválidos."},400);
+    const id=randomId();
+    await env.DB.prepare("INSERT INTO crm_leads(id,contact_id,conversation_id,stage_id,title,value_cents,source,notes) VALUES(?,?,?,?,?,?,?,?)")
+      .bind(id,contactId,body?.conversationId||null,stageId,title,valueCents,text(body?.source,40)||"manual",text(body?.notes,2000)).run();
+    await audit(env,user.id,"crm.lead.create","crm_lead",id,{contactId,stageId,valueCents},request);
+    return json({ok:true,id},201);
+  }
+  const crmLeadMatch=path.match(/^admin\\/crm\\/leads\\/([a-f0-9-]+)$/i);
+  if(crmLeadMatch && method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),stageId=text(body?.stageId,40),status=text(body?.status,20),notes=text(body?.notes,2000);
+    if(stageId&&!await env.DB.prepare("SELECT id FROM crm_pipeline_stages WHERE id=? AND is_active=1").bind(stageId).first())return json({error:"Etapa inválida."},400);
+    if(status&&!["open","won","lost"].includes(status))return json({error:"Status de oportunidade inválido."},400);
+    const result=await env.DB.prepare("UPDATE crm_leads SET stage_id=COALESCE(NULLIF(?,''),stage_id),status=COALESCE(NULLIF(?,''),status),notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(stageId,status,notes,crmLeadMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"Oportunidade não encontrada."},404);
+    await audit(env,user.id,"crm.lead.update","crm_lead",crmLeadMatch[1],{stageId,status},request);
     return json({ok:true});
   }
 
