@@ -45,7 +45,7 @@ Arquivos aditivos: migrations `0011_customer_accounts_relationship.sql`, `0012_c
 
 Migration 0011 cria `customer_accounts`, `customer_sessions`, `customer_auth_attempts`, `customer_consent_events` e `customer_password_resets`. Migration 0012 adiciona `phone_verified_at` e as tabelas de verificação de contato. Migration 0013 armazena eventos brutos de webhook WhatsApp. Migration 0014 cria contatos, conversas, mensagens, etapas do funil e oportunidades do CRM. Não renumera, remove nem modifica migrations antigas.
 
-**Não aplicar ainda em D1 remoto.** Antes de executar qualquer migration, conferir o histórico real de `d1_migrations`, a estrutura do banco de homologação e as migrations pendentes. A sequência existente tem dois arquivos históricos com prefixo 0005; preservar os nomes e registros. Não executar `wrangler d1 migrations apply` às cegas, pois pode aplicar outras migrations pendentes. Não tocar no D1 de produção `wogcomputer-loja-v4`.
+**Estado conhecido do Preview (25/12/2026):** migrations 0011, 0012 e 0013 estão aplicadas no D1 `wogcomputer-v5-homologacao`. A migration 0014 é nova e permanece pendente. Antes de aplicá-la, conferir novamente `d1_migrations` e executar `wrangler d1 migrations list wogcomputer-v5-homologacao --remote --env preview`; prosseguir somente se 0014 for a única migration pendente. Aplicar exclusivamente no Preview com `wrangler d1 migrations apply wogcomputer-v5-homologacao --remote --env preview`. A sequência contém arquivos históricos com prefixo 0005; preservar nomes e registros. Não aplicar nenhuma dessas migrations no D1 de produção `wogcomputer-loja-v4` nesta etapa.
 
 ## Configuração necessária para recuperação e confirmação de contatos
 
@@ -56,7 +56,7 @@ No ambiente Preview do Cloudflare Pages, configurar somente:
 - `WHATSAPP_PHONE_NUMBER_ID` — identificador do número remetente habilitado na Cloud API.
 - `WHATSAPP_AUTH_TEMPLATE`, `WHATSAPP_TEMPLATE_LANGUAGE` e `WHATSAPP_GRAPH_VERSION` não são necessários para cadastro, confirmação de e-mail, login ou recuperação de senha nesta etapa.
 
-Não compartilhar tokens ou segredos no chat, no GitHub, em commits ou no código-fonte. Não cadastrar essas credenciais no ambiente Production nesta etapa. O template de autenticação deve estar aprovado na conta WhatsApp Business da WOG e o envio deve ser testado com números autorizados de homologação.
+Não compartilhar tokens ou segredos no chat, no GitHub, em commits ou no código-fonte. Configurar as credenciais somente no ambiente Preview durante a homologação. O template AUTHENTICATION não é requisito para cadastro, confirmação por e-mail ou respostas livres dentro da janela de atendimento de 24 horas.
 
 ## Configuração necessária para recuperação por e-mail
 
