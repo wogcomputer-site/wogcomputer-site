@@ -285,3 +285,13 @@ grep -q '#102b4e' 'admin/crm/index.html'
 grep -q '#1766a5' 'admin/crm/index.html'
 grep -q '#f2b632' 'admin/crm/index.html'
 echo 'CRM permissions isolated from Customers + WOG CRM palette: OK'
+
+# V5.2.5 — contatos oficiais, versão visível e documentação consolidada.
+grep -q 'wa.me/5527996660570' 'index.html'
+grep -q 'mailto:comercial@wogcomputer.com.br' 'index.html'
+grep -q 'whatsappNumber: "5527996660570"' 'script.js'
+grep -q 'ERP V5.2.5' 'admin/index.html'
+grep -q 'ERP V5.2.5' 'admin/crm/index.html'
+grep -q 'DOCUMENTACAO-MESTRE-V5.2.5.md' 'README.md'
+grep -q 'v525-crm-view' 'database/migrations-v5/0015_crm_independent_permissions.sql'
+echo 'V5.2.5: official contact links, displayed ERP version and release documentation: OK'
