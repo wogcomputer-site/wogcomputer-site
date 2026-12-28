@@ -5,7 +5,7 @@ node --check 'admin/modules-v520.js'
 python3 - <<'PYCODE'
 import re, subprocess
 from pathlib import Path
-for name in ['admin/index.html','admin/crm/index.html','loja/index.html','loja/checkout/index.html','minha-conta/index.html','minha-conta/recuperar-senha/index.html','minha-conta/redefinir-senha/index.html','minha-conta/verificar-email/index.html']:
+for name in ['admin/index.html','admin/crm/index.html','loja/index.html','loja/checkout/index.html','minha-conta/index.html','minha-conta/recuperar-senha/index.html','minha-conta/redefinir-senha/index.html','minha-conta/verificar-email/index.html','minha-conta/pedidos/index.html','minha-conta/favoritos/index.html']:
     html=Path(name).read_text(encoding='utf-8')
     for i,source in enumerate(re.findall(r'<script>(.*?)</script>',html,re.S)):
         tmp=Path('/tmp')/f'wog-v5-{Path(name).as_posix().replace("/","_")}-{i}.js'
@@ -19,7 +19,7 @@ from pathlib import Path
 root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
-files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
+files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/migrations-v5/0015_crm_independent_permissions.sql',root/'database/migrations-v5/0016_customer_commerce_experience.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
 for file in files:
     # A migration 0008 atualiza os Superadministradores já existentes no D1.
     # Simula esse estado real antes de aplicar a nova migration no banco isolado.
@@ -90,6 +90,12 @@ purchase_item_sql=db.execute("select sql from sqlite_master where type='table' a
 assert 'CHECK(quantity_received <= quantity_ordered)' in purchase_item_sql
 print('V5.2.0 business management schema + Vitória minimum freight + Superadmin permissions: OK')
 print('Melhor Envio OAuth schema + shipment metadata + label workflow: OK')
+assert db.execute("select count(*) from sqlite_master where type='table' and name='customer_wishlist_items'").fetchone()[0] == 1
+assert {'customer_account_id','variant_id','created_at'} <= {r[1] for r in db.execute('pragma table_info(customer_wishlist_items)')}
+assert db.execute("select count(*) from permissions where module='crm' and action in ('view','reply','manage')").fetchone()[0] == 3
+assert db.execute("select count(*) from sqlite_master where type='index' and name in ('idx_carts_customer_status_updated','idx_carts_session_status_updated','idx_customer_wishlist_account')").fetchone()[0] == 3
+print('Persistent cart indexes, customer wishlist and independent CRM permissions migrations 0015-0016: OK')
+
 
 # Verify checkout reservation does not deduct physical stock.
 variant=db.execute('select id,product_id from product_variants limit 1').fetchone()
@@ -295,3 +301,14 @@ grep -q 'ERP V5.2.5' 'admin/crm/index.html'
 grep -q 'DOCUMENTACAO-MESTRE-V5.2.5.md' 'README.md'
 grep -q 'v525-crm-view' 'database/migrations-v5/0015_crm_independent_permissions.sql'
 echo 'V5.2.5: official contact links, displayed ERP version and release documentation: OK'
+
+grep -q 'store/cart' 'functions/api/[[path]].js'
+grep -q 'customer/orders' 'functions/api/[[path]].js'
+grep -q 'customer/wishlist' 'functions/api/[[path]].js'
+grep -q 'wog_cart=' 'functions/api/[[path]].js'
+grep -q 'cartItems' 'loja/index.html'
+grep -q 'Olá, ' 'loja/index.html'
+grep -q 'Meus pedidos' 'minha-conta/index.html'
+grep -q 'Meus favoritos' 'minha-conta/index.html'
+grep -q '0016_customer_commerce_experience.sql' 'DOCUMENTACAO-MESTRE-V5.2.5.md'
+echo 'Persistent D1 cart, customer identity, order history and wishlist: references OK'
