@@ -218,3 +218,58 @@ A V5.2.5 só pode ser declarada concluída/publicada quando os testes funcionais
 - Incluídos contatos públicos clicáveis: WhatsApp comercial +55 27 99666-0570 e comercial@wogcomputer.com.br.
 - Mantida a separação entre telefone comercial público e número da integração Cloud API terminado em 9719.
 - Criado este documento mestre para consolidar escopo, preservações, migrations, secrets, homologação e promoção.
+
+
+## 12. Evolução da experiência de comércio — carrinho, pedidos e favoritos
+
+**Atualização de escopo:** a homologação da V5.2.5 passa a incluir a experiência de comércio autenticada. O código foi ampliado na branch de integração; isso não significa que a nova migration já esteja aplicada no D1 Preview ou Production.
+
+### Diagnóstico da implementação anterior
+- A Área do Cliente já mantinha autenticação própria por cookie HttpOnly.
+- As tabelas carts e cart_items já existiam na estrutura D1, mas a vitrine e o checkout usavam localStorage como fonte principal, com validade de 24 horas.
+- O checkout solicitava novamente nome, e-mail e telefone mesmo quando havia sessão autenticada.
+- O histórico de pedidos estava registrado em orders, mas não havia API de autoatendimento do cliente.
+
+### Recursos implementados no código desta evolução
+- Carrinho persistente no D1, com cookie de visitante wog_cart HttpOnly, Secure e SameSite=Lax.
+- Carrinho vinculado ao cadastro de cliente quando autenticado.
+- Mesclagem do carrinho de visitante com o carrinho da conta após login, com limite de 20 unidades por variante e até 30 variantes por carrinho.
+- Migração de compatibilidade do carrinho antigo localStorage para o D1, sem apagar itens antes da confirmação de gravação.
+- Vitrine identifica o cliente pelo primeiro nome e apresenta contador do carrinho.
+- Checkout recupera o carrinho do servidor, pré-preenche dados da sessão e o backend vincula o pedido ao customer_id da conta autenticada.
+- Lista de desejos/favoritos por conta.
+- Área de autoatendimento com histórico de pedidos e consulta de itens, remessas e eventos de rastreamento.
+- Páginas /minha-conta/pedidos/ e /minha-conta/favoritos/.
+- A migration aditiva 0016_customer_commerce_experience.sql cria índices para recuperação de carrinhos e a tabela customer_wishlist_items; reutiliza carts e cart_items já existentes.
+
+### Novas rotas
+- GET|PUT|DELETE /api/store/cart — recuperar, atualizar e limpar carrinho do visitante/cliente.
+- GET /api/customer/orders — listar pedidos da conta autenticada.
+- GET /api/customer/orders/:orderNumber — consultar pedido, itens, remessas e rastreamento, sempre limitado ao customer_id da sessão.
+- GET|POST /api/customer/wishlist — listar e adicionar favoritos.
+- DELETE /api/customer/wishlist/:variantId — remover favorito.
+
+### Regras de segurança e estoque
+- Cookie de visitante contém somente token aleatório; D1 armazena seu SHA-256, nunca o token em claro.
+- O carrinho não é fonte de preço. O checkout continua consultando preço, status e estoque diretamente no D1.
+- Adicionar ao carrinho não reserva estoque nem reduz estoque físico.
+- O checkout deve validar disponibilidade novamente e a reserva técnica permanece limitada ao fluxo de pagamento já existente.
+- A API de pedidos só retorna registros pertencentes ao customer_id da sessão autenticada.
+- Favoritos exigem autenticação; dados pessoais e credenciais de pagamento não são gravados na lista.
+- O carrinho é limpo somente após o backend retornar uma URL válida do Mercado Pago para o pedido criado.
+
+### Pendências de homologação
+- [ ] Aplicar migration 0016 somente no D1 Preview após backup verificável e confirmar que não há pendências anteriores.
+- [ ] Testar visitante anônimo: adicionar, atualizar, remover, fechar e reabrir navegador.
+- [ ] Testar login com carrinho anônimo e confirmar mesclagem sem duplicar variantes.
+- [ ] Testar mesmo cliente em dois navegadores/dispositivos.
+- [ ] Testar logout/login e recuperação do carrinho vinculado à conta.
+- [ ] Testar estoque reduzido/zerado após adicionar produto; o carrinho deve avisar e checkout bloquear quantidade indisponível.
+- [ ] Testar checkout autenticado e confirmar que o pedido é associado à conta, não a um e-mail informado no navegador.
+- [ ] Testar que um cliente não consegue consultar pedido de outra conta.
+- [ ] Testar favoritos: adicionar, listar, remover e tentar acesso sem login.
+- [ ] Validar layout desktop/mobile, leitor de tela e estados vazios/erros.
+- [ ] Confirmar que o carrinho só é limpo após pedido criado e checkout URL confiável.
+
+### Roadmap comercial além da entrega atual
+Os itens abaixo são planejados, não devem ser anunciados como ativos até serem implementados e homologados: catálogo com variações e filtros avançados; busca com sinônimos; avaliações verificadas e moderação; comparador; cupons e campanhas; kits e recomendações; recuperação consentida de carrinho por e-mail/WhatsApp; checkout convidado e simplificado; Pix com estado e expiração; parcelamento real conforme configuração do gateway; múltiplos endereços; rastreamento integrado por transportadora; devoluções/trocas e direito de arrependimento; notas fiscais; antifraude; conciliação; SEO de produto e dados estruturados; acessibilidade; analytics de funil; integração de canais e marketplaces. Cada recurso requer auditoria de dados, provedor, custos, obrigações legais e testes próprios.
