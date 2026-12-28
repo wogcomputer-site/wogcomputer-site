@@ -109,3 +109,20 @@ A interface fica em `/admin/crm/` e utiliza a sessão administrativa existente. 
 - Migração ou cópia de clientes entre bancos.
 
 Esses itens dependem de decisões operacionais, provedor e revisão jurídica; não devem ser simulados como se já estivessem ativos.
+
+
+## Permissões independentes do CRM — V5.2.5
+
+A V5.2.5 utiliza permissões próprias do módulo `crm`, independentes das permissões do módulo `customers`. A migration aditiva `0015_crm_independent_permissions.sql` registra:
+
+- `crm:view` — consultar caixa de entrada, histórico, etapas e oportunidades.
+- `crm:reply` — responder conversas recebidas, respeitando a janela de atendimento de 24 horas e as regras da Meta.
+- `crm:manage` — alterar status/atribuição de conversas e criar/atualizar oportunidades do funil.
+
+O Superadministrador recebe as três permissões por migration. Perfis operacionais podem receber somente as permissões necessárias no cadastro de perfis. O usuário do CRM continua usando a autenticação administrativa existente, mas não precisa receber permissões de Clientes, Financeiro, Pedidos, Estoque ou Configurações. A rota `GET /api/admin/crm/access` informa à interface as capacidades do perfil; as mesmas permissões são obrigatoriamente verificadas no servidor em cada operação.
+
+## Identidade visual do CRM
+
+A interface do CRM utiliza a paleta institucional da WOG COMPUTER: azul-marinho `#102B4E`, azul `#1766A5`, dourado `#F2B632`, fundo `#F4F7FB` e superfícies brancas. A paleta é aplicada aos cabeçalhos, ações, estados ativos, cartões e áreas de leitura sem alterar a identidade do restante do painel administrativo.
+
+A migration `0015` é aditiva e deve ser aplicada primeiro no D1 Preview, após conferência de `d1_migrations` e backup verificável. Não aplicar no banco de produção até aprovação da homologação e plano de promoção seletiva.

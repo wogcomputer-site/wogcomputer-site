@@ -6,38 +6,39 @@
 <meta name="robots" content="noindex,nofollow">
 <title>CRM Omnichannel | WOG COMPUTER</title>
 <style>
-:root{font-family:Inter,system-ui,Arial,sans-serif;color:#172536;background:#f3f6fa}
+:root{font-family:Inter,system-ui,Arial,sans-serif;color:#18344f;background:#f4f7fb;--wog-navy:#102b4e;--wog-blue:#1766a5;--wog-gold:#f2b632;--wog-line:#dce4ed;--wog-muted:#68798c;--wog-surface:#fff}
 *{box-sizing:border-box}body{margin:0}button,input,textarea,select{font:inherit}
-header{background:#10243a;color:#fff;padding:14px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}
-header a{color:#f4c56b;text-decoration:none}header strong{font-size:18px}
+header{background:linear-gradient(110deg,#102b4e,#1766a5);color:#fff;padding:14px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px;box-shadow:0 4px 18px #102b4e20}
+header a{color:#f2b632;text-decoration:none}header strong{font-size:18px;letter-spacing:.5px}h1,h2,h3{color:#142f4b}
 main{max-width:1440px;margin:22px auto;padding:0 16px}
-.panel{background:#fff;border:1px solid #dce3eb;border-radius:12px;padding:16px;margin-bottom:16px}
-.hidden{display:none!important}.muted,.hint{color:#64748b;font-size:13px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.panel{background:var(--wog-surface);border:1px solid var(--wog-line);border-radius:14px;padding:18px;margin-bottom:16px;box-shadow:0 8px 24px rgba(16,43,78,.055)}
+.hidden{display:none!important}.muted,.hint{color:var(--wog-muted);font-size:13px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 input,textarea,select{border:1px solid #cbd5e1;border-radius:8px;padding:10px;width:100%;background:#fff;color:#172536}
-button,.btn{border:0;border-radius:8px;background:#c99a43;color:#172536;font-weight:700;padding:10px 14px;cursor:pointer;text-decoration:none}
-button.secondary,.btn.secondary{background:#e8edf3;color:#24364b}button:disabled{opacity:.45;cursor:not-allowed}
+button,.btn{border:0;border-radius:9px;background:var(--wog-blue);color:#fff;font-weight:700;padding:10px 14px;cursor:pointer;text-decoration:none;transition:transform .16s ease,box-shadow .16s ease}button:hover:not(:disabled),.btn:hover{transform:translateY(-1px);box-shadow:0 5px 14px #1766a526}
+button.secondary,.btn.secondary{background:#eaf1f7;color:#23435f;border:1px solid #dbe4ed}button:disabled{opacity:.45;cursor:not-allowed}
 .grid{display:grid;grid-template-columns:minmax(280px,360px) minmax(0,1fr);gap:16px}
 .conversation{padding:12px;border:1px solid #e2e8f0;border-radius:9px;margin:8px 0;cursor:pointer}
-.conversation.active{border-color:#c99a43;background:#fffaf0}.conversation small{display:block;color:#64748b;margin-top:4px}
+.conversation.active{border-color:#f2b632;background:#fff9e8}.conversation small{display:block;color:#64748b;margin-top:4px}
 .messages{height:430px;overflow:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:12px}
 .message{max-width:82%;padding:10px 12px;border-radius:12px;margin:8px 0;background:#fff;border:1px solid #e2e8f0;white-space:pre-wrap;overflow-wrap:anywhere}
-.message.outbound{margin-left:auto;background:#fff4d9;border-color:#f1d89d}.message small{display:block;color:#64748b;font-size:11px;margin-top:5px}
+.message.outbound{margin-left:auto;background:#fff7df;border-color:#f2d58c}.message small{display:block;color:#64748b;font-size:11px;margin-top:5px}
 #replyForm{display:flex;gap:8px;margin-top:10px}#reply{min-height:44px;max-height:110px;resize:vertical}
 .leads{display:grid;grid-template-columns:repeat(3,minmax(220px,1fr));gap:10px}
 .lead{border:1px solid #e2e8f0;border-radius:9px;padding:12px;background:#fff}.lead h4{margin:0 0 6px}
-.status{display:inline-block;border-radius:99px;padding:3px 8px;background:#e8edf3;font-size:11px}
-.msg{padding:10px;border-radius:8px;background:#eff6ff;color:#1e40af;margin:10px 0}
+.status{display:inline-block;border-radius:99px;padding:4px 9px;background:#eaf1f7;color:#23435f;font-size:11px;font-weight:700}
+.msg{padding:10px;border-radius:8px;background:#eaf3fb;color:#174c78;margin:10px 0}
 label{display:block;font-size:13px;font-weight:600;margin:8px 0 5px}
 @media(max-width:850px){.grid{grid-template-columns:1fr}.messages{height:360px}.leads{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
-<header><div><strong>WOG COMPUTER</strong><div class="hint" style="color:#cbd5e1">CRM Omnichannel</div></div><div class="row"><a href="/admin/">Painel administrativo</a><button id="logout" class="secondary">Sair</button></div></header>
+<header><div><strong>WOG COMPUTER</strong><div class="hint" style="color:#d9e8f5">CRM OMNICHANNEL · RELACIONAMENTO</div></div><div class="row"><span class="status" style="background:#ffffff20;color:#fff;border-color:#ffffff30">Área protegida</span><button id="logout" class="secondary">Sair</button></div></header>
 <main>
 <section id="loginPanel" class="panel hidden" style="max-width:440px;margin:8vh auto">
 <h1>Acesso ao CRM</h1><p class="muted">Entre com seu usuário administrativo da WOG COMPUTER.</p>
 <form id="loginForm"><label for="email">E-mail</label><input id="email" type="email" autocomplete="username" required><label for="password">Senha</label><input id="password" type="password" autocomplete="current-password" required><p><button type="submit">Entrar</button></p></form><div id="loginMsg" class="msg hidden" role="status"></div>
 </section>
+<section id="accessDenied" class="panel hidden" style="max-width:620px;margin:8vh auto"><h1>Acesso ao CRM não autorizado</h1><p class="muted">Seu usuário está autenticado, mas o perfil não possui a permissão <strong>CRM · Consultar</strong>. Solicite ao Superadministrador a atribuição das permissões específicas do CRM.</p></section>
 <section id="app" class="hidden">
 <div class="panel"><div class="row" style="justify-content:space-between"><div><h1 style="margin:0">Caixa de entrada</h1><p class="muted">Conversas recebidas pela WhatsApp Cloud API. Respostas livres disponíveis durante a janela de atendimento de 24 horas.</p></div><button id="refresh" class="secondary">Atualizar</button></div><div id="appMsg" class="msg hidden" role="status"></div></div>
 <div class="grid">
@@ -53,20 +54,20 @@ label{display:block;font-size:13px;font-weight:600;margin:8px 0 5px}
 </main>
 <script>
 const $=id=>document.getElementById(id);
-let selected=null,stages=[];
+let selected=null,stages=[],crmAccess={canView:false,canReply:false,canManage:false};
 const api=async(path,options={})=>{const r=await fetch('/api/'+path,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(options.headers||{})},...options});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'Não foi possível concluir a operação.');return d};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date=v=>v?new Date(v).toLocaleString('pt-BR'):'';
 const money=v=>(Number(v||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 function notice(msg){$('appMsg').textContent=msg;$('appMsg').classList.remove('hidden')}
-async function boot(){try{const s=await api('admin/session');if(!s.authenticated){$('loginPanel').classList.remove('hidden');return}$('app').classList.remove('hidden');await Promise.all([loadConversations(),loadLeads()])}catch(e){$('loginPanel').classList.remove('hidden');$('loginMsg').textContent=e.message;$('loginMsg').classList.remove('hidden')}}
-$('loginForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{await api('admin/login',{method:'POST',body:JSON.stringify({email:$('email').value,password:$('password').value})});$('loginPanel').classList.add('hidden');$('app').classList.remove('hidden');await Promise.all([loadConversations(),loadLeads()])}catch(err){$('loginMsg').textContent=err.message;$('loginMsg').classList.remove('hidden')}finally{b.disabled=false}};
+async function boot(){try{const s=await api('admin/session');if(!s.authenticated){$('loginPanel').classList.remove('hidden');return}crmAccess=await api('admin/crm/access');if(!crmAccess.canView){$('accessDenied').classList.remove('hidden');return}$('accessDenied').classList.add('hidden');$('app').classList.remove('hidden');await Promise.all([loadConversations(),loadLeads()])}catch(e){$('loginPanel').classList.remove('hidden');$('loginMsg').textContent=e.message;$('loginMsg').classList.remove('hidden')}}
+$('loginForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{await api('admin/login',{method:'POST',body:JSON.stringify({email:$('email').value,password:$('password').value})});$('loginPanel').classList.add('hidden');await boot()}catch(err){$('loginMsg').textContent=err.message;$('loginMsg').classList.remove('hidden')}finally{b.disabled=false}};
 $('logout').onclick=async()=>{try{await api('admin/logout',{method:'POST'})}finally{location.reload()}};
 async function loadConversations(){const q=encodeURIComponent($('search').value.trim()),status=encodeURIComponent($('status').value);const d=await api('admin/crm/conversations?status='+status+'&q='+q);const rows=d.conversations||[];$('conversationList').innerHTML=rows.length?rows.map(x=>'<div class="conversation '+(selected?.id===x.id?'active':'')+'" data-id="'+esc(x.id)+'"><strong>'+esc(x.display_name||x.phone_e164)+'</strong><small>'+esc(x.phone_e164)+' · '+esc(x.last_message||'Sem mensagens')+'</small><small>'+esc(date(x.last_message_at))+' · '+(Number(x.unread_count)>0?'<b>'+Number(x.unread_count)+' não lida(s)</b>':'Lida')+'</small></div>').join(''):'<p class="muted">Nenhuma conversa encontrada. As novas mensagens recebidas aparecerão aqui.</p>';document.querySelectorAll('.conversation').forEach(el=>el.onclick=()=>openConversation(el.dataset.id,rows.find(x=>x.id===el.dataset.id)));}
-async function openConversation(id,row){selected={...row,id};$('contactName').textContent=row.display_name||'Contato';$('contactPhone').textContent=row.phone_e164;$('closeConversation').disabled=false;$('newLead').disabled=false;const open=!!row.window_expires_at&&Date.parse(row.window_expires_at)>Date.now();$('windowStatus').textContent=open?'Janela de 24h aberta':'Janela de 24h encerrada';$('reply').disabled=!open;$('send').disabled=!open;const d=await api('admin/crm/conversations/'+id+'/messages');$('messages').innerHTML=(d.messages||[]).map(m=>'<div class="message '+(m.direction==='outbound'?'outbound':'inbound')+'">'+esc(m.body||('Mensagem '+m.message_type))+'<small>'+esc(m.direction==='outbound'?'WOG COMPUTER':'Cliente')+' · '+esc(date(m.provider_timestamp||m.created_at))+' · '+esc(m.status)+'</small></div>').join('')||'<p class="muted">Ainda não há mensagens.</p>';$('messages').scrollTop=$('messages').scrollHeight;await loadConversations();}
+async function openConversation(id,row){selected={...row,id};$('contactName').textContent=row.display_name||'Contato';$('contactPhone').textContent=row.phone_e164;$('closeConversation').disabled=!crmAccess.canManage;$('newLead').disabled=!crmAccess.canManage;const open=!!row.window_expires_at&&Date.parse(row.window_expires_at)>Date.now();$('windowStatus').textContent=open?'Janela de 24h aberta':'Janela de 24h encerrada';$('reply').disabled=!open||!crmAccess.canReply;$('send').disabled=!open||!crmAccess.canReply;const d=await api('admin/crm/conversations/'+id+'/messages');$('messages').innerHTML=(d.messages||[]).map(m=>'<div class="message '+(m.direction==='outbound'?'outbound':'inbound')+'">'+esc(m.body||('Mensagem '+m.message_type))+'<small>'+esc(m.direction==='outbound'?'WOG COMPUTER':'Cliente')+' · '+esc(date(m.provider_timestamp||m.created_at))+' · '+esc(m.status)+'</small></div>').join('')||'<p class="muted">Ainda não há mensagens.</p>';$('messages').scrollTop=$('messages').scrollHeight;await loadConversations();}
 $('replyForm').onsubmit=async e=>{e.preventDefault();if(!selected)return;const b=$('send'),message=$('reply').value.trim();if(!message)return;b.disabled=true;try{await api('admin/crm/conversations/'+selected.id+'/messages',{method:'POST',body:JSON.stringify({message})});$('reply').value='';await openConversation(selected.id,selected);notice('Mensagem enviada à API do WhatsApp.')}catch(err){notice(err.message)}finally{b.disabled=false}};
 $('closeConversation').onclick=async()=>{if(!selected)return;try{await api('admin/crm/conversations/'+selected.id,{method:'PATCH',body:JSON.stringify({status:'closed'})});selected=null;$('contactName').textContent='Selecione uma conversa';$('contactPhone').textContent='';$('messages').innerHTML='<p class="muted">Conversa encerrada.</p>';$('reply').disabled=true;$('send').disabled=true;$('closeConversation').disabled=true;$('newLead').disabled=true;await loadConversations()}catch(e){notice(e.message)}};
-async function loadLeads(){const [a,b]=await Promise.all([api('admin/crm/leads'),api('admin/crm/stages')]);stages=b.stages||[];const rows=a.leads||[];$('leads').innerHTML=rows.length?rows.map(x=>'<article class="lead"><h4>'+esc(x.title)+'</h4><div>'+esc(x.display_name||x.phone_e164)+'</div><p><strong>'+money(x.value_cents)+'</strong> <span class="status">'+esc(x.status)+'</span></p><label>Etapa comercial</label><select data-lead="'+esc(x.id)+'">'+stages.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===x.stage_id?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select><small class="muted">'+esc(date(x.updated_at))+'</small></article>').join(''):'<p class="muted">Nenhuma oportunidade cadastrada.</p>';document.querySelectorAll('[data-lead]').forEach(el=>el.onchange=async()=>{try{await api('admin/crm/leads/'+el.dataset.lead,{method:'PATCH',body:JSON.stringify({stageId:el.value})});notice('Etapa da oportunidade atualizada.')}catch(e){notice(e.message)}});}
+async function loadLeads(){const [a,b]=await Promise.all([api('admin/crm/leads'),api('admin/crm/stages')]);stages=b.stages||[];const rows=a.leads||[];$('leads').innerHTML=rows.length?rows.map(x=>'<article class="lead"><h4>'+esc(x.title)+'</h4><div>'+esc(x.display_name||x.phone_e164)+'</div><p><strong>'+money(x.value_cents)+'</strong> <span class="status">'+esc(x.status)+'</span></p><label>Etapa comercial</label><select data-lead="'+esc(x.id)+'" '+(crmAccess.canManage?'':'disabled')+'>'+stages.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===x.stage_id?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select><small class="muted">'+esc(date(x.updated_at))+'</small></article>').join(''):'<p class="muted">Nenhuma oportunidade cadastrada.</p>';document.querySelectorAll('[data-lead]').forEach(el=>el.onchange=async()=>{try{await api('admin/crm/leads/'+el.dataset.lead,{method:'PATCH',body:JSON.stringify({stageId:el.value})});notice('Etapa da oportunidade atualizada.')}catch(e){notice(e.message)}});}
 $('newLead').onclick=()=>{$('leadForm').classList.toggle('hidden');$('leadTitle').focus()};
 $('saveLead').onclick=async()=>{if(!selected)return;const title=$('leadTitle').value.trim(),value=Math.round(Number($('leadValue').value||0)*100);if(!title){notice('Informe o nome da oportunidade.');return}try{await api('admin/crm/leads',{method:'POST',body:JSON.stringify({contactId:selected.contact_id,conversationId:selected.id,title,valueCents:value,stageId:'new'})});$('leadTitle').value='';$('leadValue').value='0';$('leadForm').classList.add('hidden');await loadLeads();notice('Oportunidade criada no funil comercial.')}catch(e){notice(e.message)}};
 $('refresh').onclick=()=>Promise.all([loadConversations(),loadLeads()]).catch(e=>notice(e.message));

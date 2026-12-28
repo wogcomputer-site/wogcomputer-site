@@ -272,3 +272,16 @@ grep -q 'CRM Omnichannel' 'admin/crm/index.html'
 if grep -q 'Enviar código pelo WhatsApp' 'minha-conta/index.html'; then echo 'OTP WhatsApp não deve bloquear o perfil do cliente.' >&2; exit 1; fi
 echo 'CRM Omnichannel inbox, 24-hour reply guard, sales pipeline and email-first activation: references OK'
 echo 'Contact validation expressions and verified-channel audience guards: OK'
+
+# V5.2.5 — permissões CRM independentes do módulo Clientes e identidade visual WOG.
+grep -q 'hasPermission(env,user.id,"crm","view")' 'functions/api/[[path]].js'
+grep -q 'requirePermission(env,user,"crm","reply")' 'functions/api/[[path]].js'
+grep -q 'requirePermission(env,user,"crm","manage")' 'functions/api/[[path]].js'
+grep -q 'admin/crm/access' 'functions/api/[[path]].js'
+grep -q 'v525-crm-view' 'database/migrations-v5/0015_crm_independent_permissions.sql'
+grep -q 'v525-crm-reply' 'database/migrations-v5/0015_crm_independent_permissions.sql'
+grep -q 'v525-crm-manage' 'database/migrations-v5/0015_crm_independent_permissions.sql'
+grep -q '#102b4e' 'admin/crm/index.html'
+grep -q '#1766a5' 'admin/crm/index.html'
+grep -q '#f2b632' 'admin/crm/index.html'
+echo 'CRM permissions isolated from Customers + WOG CRM palette: OK'

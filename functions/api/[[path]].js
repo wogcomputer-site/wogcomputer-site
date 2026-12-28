@@ -1593,9 +1593,15 @@ async function route(request, env) {
     return json({ok:true});
   }
 
+  // Acesso CRM separado das permissões do módulo Clientes.
+  if(path==="admin/crm/access" && method==="GET"){
+    const [canView,canReply,canManage]=await Promise.all([hasPermission(env,user.id,"crm","view"),hasPermission(env,user.id,"crm","reply"),hasPermission(env,user.id,"crm","manage")]);
+    return json({canView,canReply,canManage});
+  }
+
   // CRM Omnichannel — caixa de entrada, respostas na janela de atendimento e funil comercial.
   if(path==="admin/crm/conversations" && method==="GET"){
-    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    if(!await requirePermission(env,user,"crm","view"))return json({error:"Permissão insuficiente."},403);
     const status=["open","pending","closed","all"].includes(url.searchParams.get("status"))?url.searchParams.get("status"):"open";
     const q=text(url.searchParams.get("q"),100),like="%"+q+"%";
     const filter=status==="all"?"":"AND v.status=?";
@@ -1611,7 +1617,7 @@ async function route(request, env) {
   }
   const crmMessagesMatch=path.match(/^admin\/crm\/conversations\/([a-f0-9-]+)\/messages$/i);
   if(crmMessagesMatch && method==="GET"){
-    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    if(!await requirePermission(env,user,"crm","view"))return json({error:"Permissão insuficiente."},403);
     const conversation=await env.DB.prepare("SELECT id FROM crm_conversations WHERE id=?").bind(crmMessagesMatch[1]).first();
     if(!conversation)return json({error:"Conversa não encontrada."},404);
     const result=await env.DB.prepare("SELECT id,provider_message_id,direction,message_type,body,status,error_code,provider_timestamp,created_at,sent_at,delivered_at,read_at FROM crm_messages WHERE conversation_id=? ORDER BY created_at ASC LIMIT 500").bind(conversation.id).all();
@@ -1619,7 +1625,7 @@ async function route(request, env) {
     return json({messages:result.results||[]});
   }
   if(crmMessagesMatch && method==="POST"){
-    if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
+    if(!await requirePermission(env,user,"crm","reply"))return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request),message=text(body?.message,4000);
     if(!message)return json({error:"Digite uma mensagem."},400);
     const conversation=await env.DB.prepare(`SELECT v.id,v.window_expires_at,c.phone_e164 FROM crm_conversations v
@@ -1647,7 +1653,7 @@ async function route(request, env) {
   }
   const crmConversationMatch=path.match(/^admin\/crm\/conversations\/([a-f0-9-]+)$/i);
   if(crmConversationMatch && method==="PATCH"){
-    if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
+    if(!await requirePermission(env,user,"crm","manage"))return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request),status=text(body?.status,20),hasAssignedUser=Object.prototype.hasOwnProperty.call(body||{},"assignedUserId"),assignedUserId=body?.assignedUserId===null?null:text(body?.assignedUserId,80);
     if(status&&!["open","pending","closed"].includes(status))return json({error:"Status de conversa inválido."},400);
     if(assignedUserId){
@@ -1660,12 +1666,12 @@ async function route(request, env) {
     return json({ok:true});
   }
   if(path==="admin/crm/stages" && method==="GET"){
-    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    if(!await requirePermission(env,user,"crm","view"))return json({error:"Permissão insuficiente."},403);
     const result=await env.DB.prepare("SELECT id,name,sort_order,color FROM crm_pipeline_stages WHERE is_active=1 ORDER BY sort_order,name").all();
     return json({stages:result.results||[]});
   }
   if(path==="admin/crm/leads" && method==="GET"){
-    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    if(!await requirePermission(env,user,"crm","view"))return json({error:"Permissão insuficiente."},403);
     const result=await env.DB.prepare(`SELECT l.id,l.title,l.value_cents,l.source,l.notes,l.status,l.created_at,l.updated_at,
       s.id stage_id,s.name stage_name,s.color stage_color,c.id contact_id,c.display_name,c.phone_e164,
       v.id conversation_id
@@ -1675,7 +1681,7 @@ async function route(request, env) {
     return json({leads:result.results||[]});
   }
   if(path==="admin/crm/leads" && method==="POST"){
-    if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
+    if(!await requirePermission(env,user,"crm","manage"))return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request),contactId=text(body?.contactId,80),stageId=text(body?.stageId,40)||"new",title=text(body?.title,180),rawValue=Number(body?.valueCents||0),valueCents=Number.isFinite(rawValue)?Math.max(0,Math.floor(rawValue)):0;
     if(!contactId||!title)return json({error:"Informe contato e título da oportunidade."},400);
     const contact=await env.DB.prepare("SELECT id FROM crm_contacts WHERE id=?").bind(contactId).first();
@@ -1689,7 +1695,7 @@ async function route(request, env) {
   }
   const crmLeadMatch=path.match(/^admin\/crm\/leads\/([a-f0-9-]+)$/i);
   if(crmLeadMatch && method==="PATCH"){
-    if(!await requireBusinessPermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
+    if(!await requirePermission(env,user,"crm","manage"))return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request),stageId=text(body?.stageId,40),status=text(body?.status,20),hasNotes=Object.prototype.hasOwnProperty.call(body||{},"notes"),notes=text(body?.notes,2000);
     if(stageId&&!await env.DB.prepare("SELECT id FROM crm_pipeline_stages WHERE id=? AND is_active=1").bind(stageId).first())return json({error:"Etapa inválida."},400);
     if(status&&!["open","won","lost"].includes(status))return json({error:"Status de oportunidade inválido."},400);
