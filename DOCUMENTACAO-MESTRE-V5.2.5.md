@@ -306,3 +306,9 @@ Observações de segurança:
 ### Regra de compra com cadastro completo
 
 O endpoint `POST /api/store/checkout` exige sessão autenticada e e-mail confirmado da Área do Cliente. Antes de criar pedido, exige documento CPF/CNPJ válido protegido em `customer_profiles` e ao menos um endereço salvo em `customer_addresses`. O documento é copiado criptografado para o pedido como snapshot fiscal; a alteração posterior do perfil não altera pedidos anteriores. A loja continua permitindo navegação e pesquisa sem login. A regra deve ser homologada com PF, PJ, retirada e entrega.
+### Interface administrativa e visibilidade por permissão
+
+- A navegação do ERP e os atalhos da Central de Operações passam a ser filtrados conforme as permissões retornadas pela sessão. O módulo só aparece quando o operador tem `view` no módulo correspondente.
+- O acesso direto às APIs continua protegido no backend; ocultar o menu não substitui a autorização do servidor.
+- A ficha do cliente no painel administrativo exibe cadastro, perfil fiscal mascarado, conta/verificação, endereços e histórico de compras, com edição dos dados básicos. A alteração de e-mail de uma conta exige confirmação no novo endereço.
+- O Superadministrador recebe a visão integral e bypass explícito de permissões; os demais usuários dependem exclusivamente dos grants selecionados nos perfis.
