@@ -1121,8 +1121,8 @@ async function route(request, env) {
     if(postalCode.length!==8||!street||!number||!district||!city||!/^[A-Z]{2}$/.test(state))return json({error:"Informe CEP, rua, número, bairro, cidade e UF válidos."},400);
     const id=randomId(),makeDefault=body.isDefault===true;
     const statements=[];if(makeDefault)statements.push(env.DB.prepare("UPDATE customer_addresses SET is_default=0,updated_at=CURRENT_TIMESTAMP WHERE customer_id=?").bind(customer.customer_id));
-    statements.push(env.DB.prepare(`INSERT INTO customer_addresses(id,customer_id,recipient,postal_code,street,number,complement,district,city,state,is_default,address_label,address_type)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,customer.customer_id,text(body.recipient,160)||customer.name,postalCode,street,number,text(body.complement,120)||null,district,city,state,makeDefault?1:0,text(body.label,60)||"Endereço",["delivery","billing","both"].includes(body.addressType)?body.addressType:"delivery"));
+    statements.push(env.DB.prepare(`INSERT INTO customer_addresses(id,customer_id,recipient,postal_code,street,number,complement,district,city,state,is_default,address_label,address_type,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`).bind(id,customer.customer_id,text(body.recipient,160)||customer.name,postalCode,street,number,text(body.complement,120)||null,district,city,state,makeDefault?1:0,text(body.label,60)||"Endereço",["delivery","billing","both"].includes(body.addressType)?body.addressType:"delivery"));
     await env.DB.batch(statements);return json({ok:true,id,message:"Endereço cadastrado."},201);
   }
   const customerAddressMatch=path.match(/^customer\/account\/addresses\/([a-f0-9-]+)$/i);
