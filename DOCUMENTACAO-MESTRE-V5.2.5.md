@@ -312,3 +312,8 @@ O endpoint `POST /api/store/checkout` exige sessão autenticada e e-mail confirm
 - O acesso direto às APIs continua protegido no backend; ocultar o menu não substitui a autorização do servidor.
 - A ficha do cliente no painel administrativo exibe cadastro, perfil fiscal mascarado, conta/verificação, endereços e histórico de compras, com edição dos dados básicos. A alteração de e-mail de uma conta exige confirmação no novo endereço.
 - O Superadministrador recebe a visão integral e bypass explícito de permissões; os demais usuários dependem exclusivamente dos grants selecionados nos perfis.
+## Registro de revisão — 29/12/2026
+
+- A branch inclui a governança de permissões do Superadministrador, edição de perfis de operadores, visibilidade de módulos por permissão e extensão da Área do Cliente com dados PF/PJ, documento fiscal protegido, endereços, troca de e-mail confirmada, encerramento e gate de checkout.
+- A migration 0017 foi validada pela suíte SQLite isolada, mas continua pendente no D1 Preview remoto. Não aplicar em Production.
+- A execução CI 52553976554 passou nas validações estáticas e no banco isolado para o merge snapshot da branch anterior ao último ajuste de visibilidade interna do painel. Uma nova execução deve validar o HEAD atual antes da promoção.
