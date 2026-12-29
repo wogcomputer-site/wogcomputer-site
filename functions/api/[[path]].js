@@ -1833,7 +1833,7 @@ async function route(request, env) {
 
   // Acesso CRM separado das permissões do módulo Clientes.
   if(path==="admin/crm/access" && method==="GET"){
-    const [canView,canReply,canManage]=await Promise.all([hasPermission(env,user.id,"crm","view"),hasPermission(env,user.id,"crm","reply"),hasPermission(env,user.id,"crm","manage")]);
+    const [canView,canReply,canManage]=await Promise.all([requirePermission(env,user,"crm","view"),requirePermission(env,user,"crm","reply"),requirePermission(env,user,"crm","manage")]);
     return json({canView,canReply,canManage});
   }
 
