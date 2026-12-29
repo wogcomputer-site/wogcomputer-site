@@ -2042,11 +2042,14 @@ async function route(request, env) {
       if(!sent.sent)return json({error:sent.configured?"Não foi possível enviar a confirmação para o novo e-mail.":"O serviço de e-mail não está configurado."},503);
       emailChangePending=true;
     }
-    const personType=["individual","company"].includes(body.personType)?body.personType:"individual";
-    const legalName=text(body.legalName,180)||null,tradeName=text(body.tradeName,180)||null,stateRegistration=text(body.stateRegistration,40)||null,municipalRegistration=text(body.municipalRegistration,40)||null,
-      taxpayerIndicator=["contributor","exempt","non_contributor"].includes(body.taxpayerIndicator)?body.taxpayerIndicator:null;
-    if(personType==="company"&&!legalName)return json({error:"Informe a razão social para pessoa jurídica."},400);
     const oldProfile=await env.DB.prepare("SELECT * FROM customer_profiles WHERE customer_id=?").bind(id).first().catch(()=>null);
+    const personType=["individual","company"].includes(body.personType)?body.personType:(oldProfile?.person_type||"individual");
+    const legalName=body.legalName!==undefined?(text(body.legalName,180)||null):(oldProfile?.legal_name||null),
+      tradeName=body.tradeName!==undefined?(text(body.tradeName,180)||null):(oldProfile?.trade_name||null),
+      stateRegistration=body.stateRegistration!==undefined?(text(body.stateRegistration,40)||null):(oldProfile?.state_registration||null),
+      municipalRegistration=body.municipalRegistration!==undefined?(text(body.municipalRegistration,40)||null):(oldProfile?.municipal_registration||null),
+      taxpayerIndicator=["contributor","exempt","non_contributor"].includes(body.taxpayerIndicator)?body.taxpayerIndicator:(oldProfile?.taxpayer_indicator||null);
+    if(personType==="company"&&!legalName)return json({error:"Informe a razão social para pessoa jurídica."},400);
     let documentEnc=oldProfile?.document_enc||null,documentHash=oldProfile?.document_hash||null,documentMasked=oldProfile?.document_masked||null,documentType=oldProfile?.document_type||null;
     const digits=String(body.document||"").replace(/\\D/g,"");
     if(digits){if(!isValidCpfCnpj(digits))return json({error:"CPF/CNPJ inválido."},400);if(!env.WOG_PII_ENCRYPTION_KEY)return json({error:"Chave de proteção fiscal não configurada."},503);documentType=digits.length===11?"cpf":"cnpj";documentEnc=await wogPiiEncrypt(env,digits);documentHash=await sha256(digits);documentMasked=digits.length===11?digits.replace(/^(\\d{3})\\d{6}(\\d{2})$/,"$1.***.***-$2"):digits.replace(/^(\\d{2})\\d{8}(\\d{4})$/,"$1.****.****/$2");}
