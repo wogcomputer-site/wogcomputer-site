@@ -72,3 +72,35 @@ INSERT OR IGNORE INTO permissions(id,module,action,description) VALUES
 ('v525-customers-update','customers','update','Atualizar cadastros e endereços de clientes'),
 ('v525-customers-delete','customers','delete','Executar exclusão lógica e anonimização conforme política'),
 ('v525-customers-manage','customers','manage','Administrar solicitações LGPD e dados cadastrais');
+
+-- Permissões de visualização base para que a gestão granular e o menu por módulo sejam consistentes.
+INSERT INTO permissions(id,module,action,description)
+SELECT 'v525-dashboard-view','dashboard','view','Consultar painel gerencial'
+WHERE NOT EXISTS(SELECT 1 FROM permissions WHERE module='dashboard' AND action='view');
+INSERT INTO permissions(id,module,action,description)
+SELECT 'v525-products-view','products','view','Consultar produtos e estoque'
+WHERE NOT EXISTS(SELECT 1 FROM permissions WHERE module='products' AND action='view');
+INSERT INTO permissions(id,module,action,description)
+SELECT 'v525-orders-view','orders','view','Consultar pedidos e vendas'
+WHERE NOT EXISTS(SELECT 1 FROM permissions WHERE module='orders' AND action='view');
+INSERT INTO permissions(id,module,action,description)
+SELECT 'v525-shipments-view','shipments','view','Consultar transportadoras e envios'
+WHERE NOT EXISTS(SELECT 1 FROM permissions WHERE module='shipments' AND action='view');
+INSERT INTO permissions(id,module,action,description)
+SELECT 'v525-finance-view','finance','view','Consultar financeiro'
+WHERE NOT EXISTS(SELECT 1 FROM permissions WHERE module='finance' AND action='view');
+INSERT INTO permissions(id,module,action,description)
+SELECT 'v525-suppliers-view','suppliers','view','Consultar fornecedores e compras'
+WHERE NOT EXISTS(SELECT 1 FROM permissions WHERE module='suppliers' AND action='view');
+INSERT INTO permissions(id,module,action,description)
+SELECT 'v525-users-view','users','view','Consultar usuários administrativos'
+WHERE NOT EXISTS(SELECT 1 FROM permissions WHERE module='users' AND action='view');
+INSERT INTO permissions(id,module,action,description)
+SELECT 'v525-roles-view','roles','view','Consultar perfis e permissões'
+WHERE NOT EXISTS(SELECT 1 FROM permissions WHERE module='roles' AND action='view');
+INSERT INTO permissions(id,module,action,description)
+SELECT 'v525-audit-view','audit','view','Consultar trilhas de auditoria'
+WHERE NOT EXISTS(SELECT 1 FROM permissions WHERE module='audit' AND action='view');
+INSERT INTO permissions(id,module,action,description)
+SELECT 'v525-settings-view','settings','view','Consultar configurações administrativas'
+WHERE NOT EXISTS(SELECT 1 FROM permissions WHERE module='settings' AND action='view');
