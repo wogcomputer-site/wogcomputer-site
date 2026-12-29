@@ -284,3 +284,22 @@ Os itens abaixo são planejados, não devem ser anunciados como ativos até sere
 - O papel do Superadministrador é protegido: não pode ser editado, rebaixado ou bloqueado pela rotina de operadores. A atribuição desse papel é restrita ao próprio Superadministrador.
 - Alterações de perfil, status e permissões são registradas na auditoria administrativa.
 - A validação estática inclui verificações da regra de Superadministrador, editor de perfis e reatribuição de usuários. Ainda é obrigatória a homologação funcional de perfis distintos e tentativas de acesso direto às APIs.
+## 10. Cadastro comercial e governança da Área do Cliente — complemento em homologação
+
+A evolução complementar acrescenta a migration `0017_customer_profile_governance.sql`. Ela cria `customer_profiles` para dados PF/PJ e documento fiscal criptografado, amplia `customer_addresses` com identificação/finalidade e timestamps, cria solicitações de alteração de e-mail e solicitações de encerramento/atendimento LGPD, além de trilha de auditoria cadastral. Também registra permissões `customers:create`, `customers:update`, `customers:delete` e `customers:manage` para perfis operacionais.
+
+Rotas acrescentadas:
+- `PUT /api/customer/account/profile`: atualiza dados pessoais, PF/PJ, documento fiscal criptografado, inscrições e preferências.
+- `GET|POST /api/customer/account/addresses` e `PUT|DELETE /api/customer/account/addresses/:id`: gerencia endereços próprios do cliente.
+- `POST /api/customer/account/email-change/request`: exige senha atual e envia confirmação para o novo e-mail; a alteração só é concluída após confirmação.
+- `POST /api/customer/account/closure-request`: exige senha, bloqueia a conta e registra solicitação de encerramento.
+- `GET /api/admin/customers/:id` e `PUT /api/admin/customers/:id`: consulta e atualiza dados básicos do cadastro com auditoria.
+- `GET /api/admin/customers/closure-requests` e `PATCH /api/admin/customers/closure-requests/:id`: analisa solicitações; aprovação anonimiza dados de cadastro e preserva pedidos/registros que precisem ser conservados.
+
+**Estado da migration 0017:** arquivo criado na branch de homologação; ainda não aplicada no D1 Preview. Aplicar somente após confirmar a branch/ambiente e backup da base Preview. Production permanece sem alterações.
+
+Observações de segurança:
+- CPF/CNPJ é criptografado com `WOG_PII_ENCRYPTION_KEY` e apresentado mascarado. Não armazenar documento em texto puro nem em logs.
+- Alteração de telefone invalida a verificação anterior. Alteração de e-mail requer confirmação no novo endereço e encerra sessões antigas.
+- A solicitação de encerramento não apaga imediatamente pedidos, pagamentos ou documentos fiscais. A decisão de anonimização deve respeitar retenção legal e regulatória.
+- O painel de clientes já dispõe de API de consulta/atualização e solicitações; a interface administrativa completa para edição de todos os campos e endereços ainda precisa ser finalizada antes da homologação final.
