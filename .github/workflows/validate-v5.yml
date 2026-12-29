@@ -7,6 +7,7 @@ on:
       - wog-5.2.0-homologacao
       - wog-5.2.2-homologacao
       - wog-5.2.3-homologacao
+      - wog-v5.2.5-clientes-seo
   pull_request:
     branches:
       - main

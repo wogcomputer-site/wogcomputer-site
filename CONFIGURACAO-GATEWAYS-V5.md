@@ -1,6 +1,6 @@
-# WOG COMPUTER V5.0.0 — Gateways e variáveis de ambiente
+# WOG COMPUTER — Gateways e variáveis de ambiente (histórico V5.0–V5.2.5)
 
-**Escopo deste arquivo:** branch `wog-v5.0.0-homologacao`, Cloudflare Pages Preview e D1 `wogcomputer-v5-homologacao`.
+**Escopo:** referência histórica de gateways e variáveis. Para status atual e secrets da V5.2.5, consulte também `DOCUMENTACAO-MESTRE-V5.2.5.md`. As tabelas antigas abaixo não autorizam alteração de Production.
 **Não usar estas instruções para alterar Production.**
 
 ## 1. Variáveis realmente lidas pelo backend V5
@@ -137,3 +137,24 @@ A contratação de etiquetas, postagem e rastreamento não está completa nesta 
 - Notificações de Order: https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/notifications
 - Status de Order: https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/payment-management/status/order-status
 - Referência `POST /v1/orders`: https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-pro/create-order/post
+
+
+## 5. V5.2.5 — Área do Cliente e CRM Omnichannel
+
+A V5.2.5 acrescenta variáveis de e-mail, verificação de contatos e WhatsApp Cloud API. Os nomes abaixo devem ser conferidos contra as referências efetivas em `functions/api/[[path]].js` antes de cadastrar; a tabela não substitui a inspeção do código.
+
+| Variável | Tipo | Ambiente | Finalidade |
+|---|---|---|---|
+| `RESEND_API_KEY` | Secret | Preview | Envio de e-mails de conta, verificação e recuperação |
+| `WOG_EMAIL_FROM` | Texto | Preview | Remetente validado no Resend |
+| `WHATSAPP_ACCESS_TOKEN` | Secret | Preview | Token da Cloud API |
+| `WHATSAPP_PHONE_NUMBER_ID` | Texto | Preview | Identificador do número integrado |
+| `WHATSAPP_AUTH_TEMPLATE` | Texto | Preview, se utilizado | Nome do modelo aprovado |
+| `WHATSAPP_TEMPLATE_LANGUAGE` | Texto opcional | Preview | Idioma do modelo, normalmente `pt_BR` |
+| `WHATSAPP_GRAPH_VERSION` | Texto opcional | Preview | Versão Graph API adotada |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | Secret | Preview | Verificação GET do webhook |
+| `META_APP_SECRET` | Secret | Preview | Validação da assinatura de webhook |
+
+**Preservação do número:** a integração oficial atual permanece no número terminado em 9719. O contato comercial público terminado em 0570 não deve ser confundido com o número vinculado à Cloud API. Não desconectar, migrar nem revogar tokens do número atual enquanto estiver funcionando.
+
+Não copiar secrets de Preview para Production automaticamente. Configurar Production somente após homologação, backup, revisão de permissões e autorização expressa. Nunca registrar valores secretos neste arquivo ou no Git.

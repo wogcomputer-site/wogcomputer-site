@@ -120,14 +120,16 @@ async function hasPermission(env, userId, module, action) {
     .bind(userId, module, action).first();
   return !!row;
 }
-async function requirePermission(env, user, module, action) {
-  return user && await hasPermission(env, user.id, module, action);
+async function isSuperAdministrator(env,userId){
+  if(!userId)return false;
+  const row=await env.DB.prepare("SELECT 1 AS ok FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.is_system=1 AND lower(trim(r.name))='superadministrador' LIMIT 1").bind(userId).first();
+  return !!row;
+}
+async function requirePermission(env,user,module,action){
+  return !!user && (await isSuperAdministrator(env,user.id) || await hasPermission(env,user.id,module,action));
 }
 async function requireBusinessPermission(env,user,module,action){
-  if(!user)return false;
-  if(await hasPermission(env,user.id,module,action))return true;
-  const system=await env.DB.prepare("SELECT 1 AS ok FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.is_system=1 LIMIT 1").bind(user.id).first();
-  return !!system;
+  return requirePermission(env,user,module,action);
 }
 async function requireBody(request) {
   const body = await request.json().catch(() => null);
@@ -494,11 +496,251 @@ function meShipmentStatusIsStale(currentStatus,nextStatus){
   return currentRank>=0&&nextRank>=0&&nextRank<currentRank;
 }
 
+
+const CUSTOMER_SESSION_DAYS = 30;
+const CUSTOMER_COOKIE = "wog_customer";
+const CUSTOMER_PRIVACY_VERSION = "2026-12-21";
+const CUSTOMER_TERMS_VERSION = "2026-12-21";
+function customerCookie(value,maxAge){
+  return `${CUSTOMER_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+function validBirthDate(value){
+  if(!value)return true;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+  const d=new Date(value+"T00:00:00Z");
+  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value&&value<new Date().toISOString().slice(0,10);
+}
+async function customerIpHash(request){return sha256(`${clientIp(request)}|wog-customer-auth`);}
+async function customerLoginAllowed(env,request){
+  const key=await customerIpHash(request),now=Math.floor(Date.now()/1000);
+  const row=await env.DB.prepare("SELECT attempts,window_started,blocked_until FROM customer_auth_attempts WHERE ip_hash=?").bind(key).first();
+  return !row||(row.blocked_until<=now&&(row.window_started<=now-900||row.attempts<8));
+}
+async function customerRecordFailure(env,request){
+  const key=await customerIpHash(request),now=Math.floor(Date.now()/1000);
+  const row=await env.DB.prepare("SELECT attempts,window_started FROM customer_auth_attempts WHERE ip_hash=?").bind(key).first();
+  const attempts=row&&row.window_started>now-900?row.attempts+1:1;
+  await env.DB.prepare(`INSERT INTO customer_auth_attempts(ip_hash,attempts,window_started,blocked_until)
+    VALUES(?,?,?,?) ON CONFLICT(ip_hash) DO UPDATE SET attempts=excluded.attempts,
+    window_started=excluded.window_started,blocked_until=excluded.blocked_until`)
+    .bind(key,attempts,now,attempts>=8?now+900:0).run();
+}
+async function customerClearFailures(env,request){
+  await env.DB.prepare("DELETE FROM customer_auth_attempts WHERE ip_hash=?").bind(await customerIpHash(request)).run();
+}
+async function currentCustomer(request,env){
+  const raw=(request.headers.get("Cookie")||"").split(";").map(x=>x.trim())
+    .find(x=>x.startsWith(`${CUSTOMER_COOKIE}=`))?.slice(CUSTOMER_COOKIE.length+1);
+  if(!raw||raw.length<32)return null;
+  return await env.DB.prepare(`SELECT a.id AS account_id,a.customer_id,a.email_normalized AS email,
+      a.birth_date,a.phone_verified_at,a.email_marketing_consent,a.whatsapp_marketing_consent,
+      c.name,c.phone,c.status AS customer_status,s.id AS session_id
+    FROM customer_sessions s JOIN customer_accounts a ON a.id=s.customer_account_id
+    JOIN customers c ON c.id=a.customer_id
+    WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?
+      AND a.status='active'`).bind(await sha256(raw),new Date().toISOString()).first();
+}
+async function createCustomerSession(env,accountId){
+  const token=b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const expires=new Date(Date.now()+CUSTOMER_SESSION_DAYS*86400000).toISOString();
+  await env.DB.prepare("INSERT INTO customer_sessions(id,customer_account_id,token_hash,expires_at) VALUES(?,?,?,?)")
+    .bind(randomId(),accountId,await sha256(token),expires).run();
+  await env.DB.prepare("UPDATE customer_accounts SET last_login_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+    .bind(accountId).run();
+  return token;
+}
+
+async function getStoreCart(request,env,customer){
+  const cookieHeader=request.headers.get("Cookie")||"";
+  let guestToken=cookieHeader.split(";").map(x=>x.trim()).find(x=>x.startsWith("wog_cart="))?.slice(9)||"";
+  let setCookie=null,cart=null;
+  if(customer){
+    cart=await env.DB.prepare("SELECT id FROM carts WHERE customer_id=? AND status='open' ORDER BY updated_at DESC LIMIT 1").bind(customer.customer_id).first();
+    if(!cart){const id=randomId();await env.DB.prepare("INSERT INTO carts(id,customer_id,status) VALUES(?,?,'open')").bind(id,customer.customer_id).run();cart={id};}
+    if(guestToken.length>=32){
+      const guestHash=await sha256(guestToken);
+      const guest=await env.DB.prepare("SELECT id FROM carts WHERE session_key_hash=? AND status='open' LIMIT 1").bind(guestHash).first();
+      if(guest&&guest.id!==cart.id){
+        const {results=[]}=await env.DB.prepare("SELECT variant_id,quantity FROM cart_items WHERE cart_id=?").bind(guest.id).all();
+        const merge=[...results.map(x=>env.DB.prepare(`INSERT INTO cart_items(id,cart_id,variant_id,quantity) VALUES(?,?,?,?)
+          ON CONFLICT(cart_id,variant_id) DO UPDATE SET quantity=MIN(20,cart_items.quantity+excluded.quantity)`)
+          .bind(randomId(),cart.id,x.variant_id,x.quantity)),
+          env.DB.prepare("UPDATE carts SET status='merged',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(guest.id)];
+        if(merge.length)await env.DB.batch(merge);
+      }
+    }
+  }else{
+    if(!/^[A-Za-z0-9_-]{32,100}$/.test(guestToken)){
+      guestToken=b64url(crypto.getRandomValues(new Uint8Array(32)));
+      setCookie=`wog_cart=${guestToken}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`;
+    }
+    const key=await sha256(guestToken);
+    cart=await env.DB.prepare("SELECT id FROM carts WHERE session_key_hash=? AND status='open' LIMIT 1").bind(key).first();
+    if(!cart){const id=randomId();await env.DB.prepare("INSERT INTO carts(id,session_key_hash,status) VALUES(?,?,'open')").bind(id,key).run();cart={id};}
+  }
+  await env.DB.prepare("UPDATE carts SET updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(cart.id).run();
+  return {id:cart.id,setCookie};
+}
+async function readStoreCart(env,cartId){
+  const {results=[]}=await env.DB.prepare(`SELECT ci.variant_id AS variantId,ci.quantity,
+    p.name,p.slug,v.sku,v.price_cents AS priceCents,v.sale_price_cents AS salePriceCents,
+    v.stock_quantity AS stockQuantity,v.reserved_quantity AS reservedQuantity,
+    CASE WHEN v.is_active=1 AND p.status='ativo' AND (v.stock_quantity-v.reserved_quantity)>=ci.quantity THEN 1 ELSE 0 END AS available,
+    (SELECT image_url FROM product_images i WHERE i.product_id=p.id ORDER BY sort_order,i.id LIMIT 1) AS imageUrl
+    FROM cart_items ci JOIN product_variants v ON v.id=ci.variant_id
+    JOIN products p ON p.id=v.product_id WHERE ci.cart_id=? ORDER BY ci.rowid`).bind(cartId).all();
+  return results;
+}
+
+async function sendCustomerEmail(env,{to,subject,text,html}){
+  if(!env.RESEND_API_KEY||!env.WOG_EMAIL_FROM)return {configured:false};
+  const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{
+    "Authorization":`Bearer ${env.RESEND_API_KEY}`,"Content-Type":"application/json"
+  },body:JSON.stringify({from:env.WOG_EMAIL_FROM,to:[to],subject,text,html})});
+  if(!response.ok){const detail=await response.text().catch(()=> "");console.error("[WOG] Resend:",response.status,detail.slice(0,300));return {configured:true,sent:false};}
+  return {configured:true,sent:true};
+}
+async function issueCustomerEmailVerification(env,accountId,email,request){
+  await env.DB.prepare("UPDATE customer_email_verifications SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(accountId).run();
+  const token=b64url(crypto.getRandomValues(new Uint8Array(32))),id=randomId();
+  await env.DB.prepare("INSERT INTO customer_email_verifications(id,customer_account_id,token_hash,expires_at) VALUES(?,?,?,datetime('now','+24 hours'))")
+    .bind(id,accountId,await sha256(token)).run();
+  const link=new URL("/minha-conta/verificar-email/",request.url);link.searchParams.set("token",token);
+  const result=await sendCustomerEmail(env,{to:email,subject:"Confirme seu e-mail — WOG COMPUTER",
+    text:`Para confirmar seu endereço de e-mail, acesse este link em até 24 horas: ${link.toString()} Se você não criou uma conta na WOG COMPUTER, ignore esta mensagem.`,
+    html:`<div style="font-family:Arial,sans-serif;line-height:1.6;color:#10243a"><h2>Confirme seu e-mail</h2><p>Para ativar o acesso à sua conta WOG COMPUTER, confirme seu endereço de e-mail.</p><p><a href="${link.toString()}" style="display:inline-block;padding:12px 20px;background:#c99a43;color:#172536;text-decoration:none;font-weight:bold;border-radius:6px">Confirmar meu e-mail</a></p><p>O link expira em 24 horas. Se você não criou esta conta, ignore esta mensagem.</p></div>`});
+  return result;
+}
+function normalizePhoneE164(value){
+  let digits=String(value||"").replace(/\D/g,"");
+  if(digits.startsWith("00"))digits=digits.slice(2);
+  if(digits.length===10||digits.length===11)digits="55"+digits;
+  if(digits.length<12||digits.length>15||!digits.startsWith("55"))return null;
+  return "+"+digits;
+}
+async function sendCustomerWhatsAppOtp(env,to,code){
+  if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID||!env.WHATSAPP_AUTH_TEMPLATE)return {configured:false};
+  const graphVersion=String(env.WHATSAPP_GRAPH_VERSION||"v27.0");
+  const endpoint=`https://graph.facebook.com/${graphVersion}/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
+  const response=await fetch(endpoint,{method:"POST",headers:{
+    "Authorization":`Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,"Content-Type":"application/json"
+  },body:JSON.stringify({messaging_product:"whatsapp",to:to.replace("+",""),type:"template",
+    template:{name:env.WHATSAPP_AUTH_TEMPLATE,language:{code:env.WHATSAPP_TEMPLATE_LANGUAGE||"pt_BR"},
+      components:[{type:"body",parameters:[{type:"text",text:code}]},
+        {type:"button",sub_type:"url",index:"0",parameters:[{type:"text",text:code}]}]}})});
+  if(!response.ok){const detail=await response.text().catch(()=> "");console.error("[WOG] WhatsApp Cloud API:",response.status,detail.slice(0,300));return {configured:true,sent:false};}
+  return {configured:true,sent:true};
+}
+
+async function ingestWhatsAppCrmPayload(env,payload){
+  let inbound=0,statusUpdates=0;
+  for(const entry of payload.entry||[]){
+    for(const change of entry.changes||[]){
+      if(change.field!=="messages")continue;
+      const value=change.value||{};
+      const profile=value.contacts?.[0]?.profile?.name||"";
+      for(const msg of value.messages||[]){
+        const phone=String(msg.from||"").replace(/\D/g,"");
+        if(!/^\d{10,15}$/.test(phone))continue;
+        const phoneE164="+"+phone;
+        const timestamp=Number(msg.timestamp||0);
+        const occurredAt=Number.isFinite(timestamp)&&timestamp>0?new Date(timestamp*1000).toISOString():new Date().toISOString();
+        const messageType=String(msg.type||"unknown").slice(0,40);
+        const body=messageType==="text"?String(msg.text?.body||"").slice(0,4000):messageType==="button"?String(msg.button?.text||"").slice(0,4000):messageType==="interactive"?String(msg.interactive?.button_reply?.title||msg.interactive?.list_reply?.title||"").slice(0,4000):"";
+        await env.DB.prepare(`INSERT INTO crm_contacts(id,phone_e164,wa_id,display_name,profile_name,last_inbound_at)
+          VALUES(?,?,?,?,?,?) ON CONFLICT(phone_e164) DO UPDATE SET
+          wa_id=excluded.wa_id,display_name=CASE WHEN excluded.display_name<>'' THEN excluded.display_name ELSE crm_contacts.display_name END,
+          profile_name=CASE WHEN excluded.profile_name<>'' THEN excluded.profile_name ELSE crm_contacts.profile_name END,
+          last_inbound_at=excluded.last_inbound_at,updated_at=CURRENT_TIMESTAMP`)
+          .bind(randomId(),phoneE164,phone,String(profile||phone),String(profile||""),occurredAt).run();
+        const contact=await env.DB.prepare("SELECT id,customer_id FROM crm_contacts WHERE phone_e164=?").bind(phoneE164).first();
+        if(!contact)continue;
+        if(!contact.customer_id){
+          const customer=await env.DB.prepare("SELECT id FROM customers WHERE replace(replace(replace(replace(phone,'+',''),' ',''),'-',''),'(','') LIKE ? ORDER BY created_at DESC LIMIT 1")
+            .bind("%"+phone.slice(-10)).first();
+          if(customer)await env.DB.prepare("UPDATE crm_contacts SET customer_id=? WHERE id=? AND customer_id IS NULL").bind(customer.id,contact.id).run();
+        }
+        let conversation=await env.DB.prepare("SELECT id FROM crm_conversations WHERE contact_id=? AND channel='whatsapp' AND status<>'closed' ORDER BY updated_at DESC LIMIT 1").bind(contact.id).first();
+        if(!conversation){
+          const conversationId=randomId();
+          await env.DB.prepare("INSERT INTO crm_conversations(id,contact_id,channel,status,last_message_at,last_inbound_at,window_expires_at,unread_count) VALUES(?,?,'whatsapp','open',?,?,?,0)")
+            .bind(conversationId,contact.id,occurredAt,occurredAt,new Date(Date.parse(occurredAt)+24*60*60*1000).toISOString()).run();
+          conversation={id:conversationId};
+        }
+        const inserted=await env.DB.prepare(`INSERT OR IGNORE INTO crm_messages
+          (id,conversation_id,provider_message_id,direction,message_type,body,status,payload_json,provider_timestamp,created_at)
+          VALUES(?,?,?,'inbound',?,?,'received',?,?,?)`)
+          .bind(randomId(),conversation.id,String(msg.id||""),messageType,body,JSON.stringify(msg),occurredAt,occurredAt).run();
+        if(inserted.meta?.changes){
+          await env.DB.prepare("UPDATE crm_conversations SET last_message_at=?,last_inbound_at=?,window_expires_at=?,unread_count=unread_count+1,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+            .bind(occurredAt,occurredAt,new Date(Date.parse(occurredAt)+24*60*60*1000).toISOString(),conversation.id).run();
+          inbound++;
+        }
+      }
+      for(const status of value.statuses||[]){
+        const stamp=Number(status.timestamp||0),at=Number.isFinite(stamp)&&stamp>0?new Date(stamp*1000).toISOString():new Date().toISOString();
+        const state=String(status.status||"").toLowerCase();
+        if(!["sent","delivered","read","failed"].includes(state))continue;
+        const result=await env.DB.prepare(`UPDATE crm_messages SET status=?,
+          sent_at=CASE WHEN ?='sent' THEN COALESCE(sent_at,?) ELSE sent_at END,
+          delivered_at=CASE WHEN ?='delivered' THEN COALESCE(delivered_at,?) ELSE delivered_at END,
+          read_at=CASE WHEN ?='read' THEN COALESCE(read_at,?) ELSE read_at END,
+          error_code=CASE WHEN ?='failed' THEN ? ELSE error_code END
+          WHERE provider_message_id=? AND direction='outbound'`)
+          .bind(state,state,at,state,at,state,at,state,String(status.errors?.[0]?.code||""),String(status.id||"")).run();
+        if(result.meta?.changes)statusUpdates+=result.meta.changes;
+      }
+    }
+  }
+  return {inbound,statusUpdates};
+}
+
+async function recordCustomerConsent(env,accountId,channel,given,request){
+  await env.DB.prepare("INSERT INTO customer_consent_events(id,customer_account_id,channel,consent_given,source,notice_version,ip_hash) VALUES(?,?,?,?,?,?,?)")
+    .bind(randomId(),accountId,channel,given?1:0,"customer-account",CUSTOMER_PRIVACY_VERSION,await customerIpHash(request)).run();
+}
+
 async function route(request, env) {
   if (!env.DB) return json({ error: "Banco D1 não configurado." }, 503);
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/?/, "").replace(/^\/+|\/+$/g, "");
   const method = request.method.toUpperCase();
+
+  // Webhook oficial WhatsApp Business Platform.
+  if(path==="whatsapp/webhook" && method==="GET"){
+    const verifyToken=String(env.WHATSAPP_WEBHOOK_VERIFY_TOKEN||"");
+    const mode=url.searchParams.get("hub.mode")||"";
+    const supplied=url.searchParams.get("hub.verify_token")||"";
+    const challenge=url.searchParams.get("hub.challenge")||"";
+    if(!verifyToken||mode!=="subscribe"||!challenge||!timingSafeEqual(supplied,verifyToken))
+      return new Response("Webhook verification failed.",{status:403,headers:{"content-type":"text/plain; charset=utf-8"}});
+    return new Response(challenge,{status:200,headers:{"content-type":"text/plain; charset=utf-8","cache-control":"no-store"}});
+  }
+  if(path==="whatsapp/webhook" && method==="POST"){
+    const appSecret=String(env.META_APP_SECRET||"");
+    if(!appSecret)return json({error:"Webhook WhatsApp não configurado."},503);
+    const raw=await request.text();
+    if(raw.length>1000000)return json({error:"Payload excede o limite permitido."},413);
+    const signature=String(request.headers.get("x-hub-signature-256")||"");
+    const supplied=signature.startsWith("sha256=")?signature.slice(7):"";
+    const expected=await hmacHex(appSecret,raw);
+    if(!supplied||!timingSafeEqual(supplied.toLowerCase(),expected))
+      return json({error:"Assinatura do webhook inválida."},401);
+    let payload;
+    try{payload=JSON.parse(raw)}catch{return json({error:"Payload JSON inválido."},400)}
+    if(payload?.object!=="whatsapp_business_account"||!Array.isArray(payload?.entry))
+      return json({error:"Evento WhatsApp inválido."},400);
+    const eventId=await sha256(raw);
+    const wabaId=text(payload.entry[0]?.id,80)||null;
+    const changes=payload.entry.flatMap(entry=>Array.isArray(entry?.changes)?entry.changes:[]);
+    const eventTypes=[...new Set(changes.map(change=>text(change?.field,80)).filter(Boolean))].join(",");
+    const phoneNumberId=text(changes.find(change=>change?.value?.metadata?.phone_number_id)?.value?.metadata?.phone_number_id,80)||null;
+    await env.DB.prepare(`INSERT OR IGNORE INTO whatsapp_webhook_events
+      (id,waba_id,phone_number_id,event_type,payload_json) VALUES(?,?,?,?,?)`)
+      .bind(eventId,wabaId,phoneNumberId,eventTypes||"unknown",raw).run();
+    const crm=await ingestWhatsAppCrmPayload(env,payload);
+    return json({received:true,crm});
+  }
 
   // Callback OAuth2 público: state de uso único, tokens criptografados no D1.
   if(path==="melhor-envio/oauth/callback" && method==="GET"){
@@ -567,7 +809,8 @@ async function route(request, env) {
   // Todas as demais mutações continuam protegidas por validação de mesma origem.
   const isMercadoPagoWebhook = path === "payments/mercadopago/webhook" && method === "POST";
   const isMelhorEnvioWebhook = path === "melhor-envio/webhook" && method === "POST";
-  if (["POST","PUT","PATCH","DELETE"].includes(method) && !isMercadoPagoWebhook && !isMelhorEnvioWebhook && !sameOrigin(request))
+  const isWhatsAppWebhook = path === "whatsapp/webhook" && method === "POST";
+  if (["POST","PUT","PATCH","DELETE"].includes(method) && !isMercadoPagoWebhook && !isMelhorEnvioWebhook && !isWhatsAppWebhook && !sameOrigin(request))
     return json({ error: "Origem da solicitação não autorizada." }, 403);
 
   if (path === "admin/status" && method === "GET") {
@@ -594,6 +837,406 @@ async function route(request, env) {
     const token = await createSession(env, user, request);
     return json({ ok: true, user: { id: user.id, email: user.email, fullName: user.full_name } },
       200, { "set-cookie": cookie(token, SESSION_HOURS * 3600) });
+  }
+
+
+
+  if(path==="customer/account/password-reset/request" && method==="POST"){
+    const body=await requireBody(request),email=text(body?.email,190).toLowerCase();
+    if(!email||!/^\S+@\S+\.\S+$/.test(email))return json({error:"Informe um e-mail válido."},400);
+    if(!env.RESEND_API_KEY||!env.WOG_EMAIL_FROM)
+      return json({error:"A recuperação automática ainda depende da configuração do serviço de envio de e-mails. Entre em contato com a WOG COMPUTER."},503);
+    const account=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=? AND status='active'").bind(email).first();
+    if(account){
+      const token=b64url(crypto.getRandomValues(new Uint8Array(32))),tokenHash=await sha256(token),id=randomId();
+      await env.DB.prepare("UPDATE customer_password_resets SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(account.id).run();
+      await env.DB.prepare("INSERT INTO customer_password_resets(id,customer_account_id,token_hash,expires_at) VALUES(?,?,?,datetime('now','+30 minutes'))")
+        .bind(id,account.id,tokenHash).run();
+      const link=new URL("/minha-conta/redefinir-senha/",request.url);link.searchParams.set("token",token);
+      const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{
+        "Authorization":`Bearer ${env.RESEND_API_KEY}`,"Content-Type":"application/json"
+      },body:JSON.stringify({from:env.WOG_EMAIL_FROM,to:[email],subject:"Redefinição de senha — WOG COMPUTER",
+        text:`Recebemos uma solicitação para redefinir a senha da sua conta WOG COMPUTER. Acesse o link em até 30 minutos: ${link.toString()} Se você não solicitou, ignore esta mensagem.`})});
+      if(!response.ok){
+        await env.DB.prepare("UPDATE customer_password_resets SET used_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
+        console.error("[WOG] Falha ao enviar redefinição de senha:",response.status);
+        return json({error:"Não foi possível enviar o e-mail de recuperação. Tente novamente mais tarde."},502);
+      }
+    }
+    return json({ok:true,message:"Se houver uma conta ativa com esse e-mail, enviaremos as instruções de recuperação."});
+  }
+  if(path==="customer/account/password-reset/confirm" && method==="POST"){
+    const body=await requireBody(request),token=text(body?.token,180),password=String(body?.password||"");
+    if(!token||password.length<10||password.length>128)return json({error:"Informe o código e uma nova senha com pelo menos 10 caracteres."},400);
+    const tokenHash=await sha256(token),row=await env.DB.prepare(`SELECT r.id,r.customer_account_id FROM customer_password_resets r
+      JOIN customer_accounts a ON a.id=r.customer_account_id
+      WHERE r.token_hash=? AND r.used_at IS NULL AND r.expires_at>CURRENT_TIMESTAMP AND a.status='active'`).bind(tokenHash).first();
+    if(!row)return json({error:"Link inválido ou expirado. Solicite uma nova recuperação."},400);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE customer_accounts SET password_hash=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(await passwordHash(password),row.customer_account_id),
+      env.DB.prepare("UPDATE customer_password_resets SET used_at=CURRENT_TIMESTAMP WHERE id=?").bind(row.id),
+      env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(row.customer_account_id)
+    ]);
+    return json({ok:true,message:"Senha redefinida. Entre novamente com sua nova senha."});
+  }
+
+
+  if(path==="customer/account/email-verification/resend" && method==="POST"){
+    const body=await requireBody(request),email=text(body?.email,190).toLowerCase(),password=String(body?.password||"");
+    if(!email||!password)return json({error:"Informe e-mail e senha."},400);
+    if(!await customerLoginAllowed(env,request))return json({error:"Muitas tentativas. Aguarde 15 minutos."},429,{"retry-after":"900"});
+    const account=await env.DB.prepare("SELECT id,password_hash,status,email_verified_at FROM customer_accounts WHERE email_normalized=?").bind(email).first();
+    if(!account||account.status!=="active"||!await verifyPassword(password,account.password_hash)){
+      await customerRecordFailure(env,request);
+      return json({ok:true,message:"Se os dados corresponderem a uma conta pendente, enviaremos um novo link de confirmação."});
+    }
+    if(account.email_verified_at)return json({ok:true,message:"Este e-mail já está confirmado. Você pode entrar na sua conta."});
+    const result=await issueCustomerEmailVerification(env,account.id,email,request);
+    if(!result.sent)return json({error:result.configured?"Não foi possível enviar o e-mail. Tente novamente mais tarde.":"O serviço de envio de e-mail ainda não está configurado."},503);
+    return json({ok:true,message:"Novo link de confirmação enviado. Verifique sua caixa de entrada e spam."});
+  }
+  if(path==="customer/account/email-verification/request" && method==="POST"){
+    const customer=await currentCustomer(request,env);
+    if(!customer)return json({error:"Faça login para continuar."},401);
+    const account=await env.DB.prepare("SELECT email_verified_at FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    if(account?.email_verified_at)return json({ok:true,message:"Seu e-mail já está confirmado."});
+    const result=await issueCustomerEmailVerification(env,customer.account_id,customer.email,request);
+    if(!result.sent)return json({error:result.configured?"Não foi possível enviar o e-mail. Tente novamente mais tarde.":"O envio de e-mail ainda não está configurado."},503);
+    return json({ok:true,message:"Enviamos um novo link de confirmação para seu e-mail."});
+  }
+  if(path==="customer/account/email-change/request" && method==="POST"){
+    const customer=await currentCustomer(request,env);if(!customer)return json({error:"Faça login para continuar."},401);
+    const body=await requireBody(request),newEmail=text(body?.newEmail,190).toLowerCase(),password=String(body?.password||"");
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)||!password)return json({error:"Informe um novo e-mail válido e confirme sua senha."},400);
+    const account=await env.DB.prepare("SELECT password_hash FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    if(!account||!await verifyPassword(password,account.password_hash))return json({error:"Senha incorreta. O e-mail não foi alterado."},403);
+    if(newEmail===customer.email.toLowerCase())return json({error:"Este já é o e-mail atual da conta."},400);
+    const duplicate=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=? AND id<>?").bind(newEmail,customer.account_id).first();
+    if(duplicate)return json({error:"Este e-mail já está vinculado a outra conta."},409);
+    const token=b64url(crypto.getRandomValues(new Uint8Array(32)));
+    await env.DB.prepare("UPDATE customer_email_change_requests SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(customer.account_id).run();
+    await env.DB.prepare("INSERT INTO customer_email_change_requests(id,customer_account_id,new_email_normalized,token_hash,expires_at) VALUES(?,?,?,?,datetime('now','+24 hours'))")
+      .bind(randomId(),customer.account_id,newEmail,await sha256(token)).run();
+    const link=new URL("/minha-conta/verificar-email/",request.url);link.searchParams.set("token",token);link.searchParams.set("change","1");
+    const sent=await sendCustomerEmail(env,{to:newEmail,subject:"Confirme seu novo e-mail — WOG COMPUTER",text:`Para confirmar a alteração do e-mail da sua conta WOG COMPUTER, acesse este link em até 24 horas: ${link.toString()} Se você não solicitou a alteração, ignore esta mensagem.`,html:`<p>Confirme o novo endereço de e-mail da sua conta WOG COMPUTER.</p><p><a href="${link.toString()}">Confirmar novo e-mail</a></p><p>O link expira em 24 horas.</p>`});
+    if(!sent.sent)return json({error:sent.configured?"Não foi possível enviar a confirmação. Tente novamente mais tarde.":"O serviço de e-mail não está configurado."},503);
+    return json({ok:true,message:"Enviamos um link de confirmação para o novo e-mail. O endereço atual continua válido até a confirmação."});
+  }
+  if(path==="customer/account/email-verification/confirm" && method==="POST"){
+    const body=await requireBody(request),token=text(body?.token,180);
+    if(!token)return json({error:"Link de confirmação inválido."},400);
+    const tokenHash=await sha256(token);
+    const change=await env.DB.prepare(`SELECT r.id,r.customer_account_id,r.new_email_normalized FROM customer_email_change_requests r
+      JOIN customer_accounts a ON a.id=r.customer_account_id WHERE r.token_hash=? AND r.used_at IS NULL AND r.expires_at>CURRENT_TIMESTAMP AND a.status='active'`).bind(tokenHash).first();
+    if(change){
+      const duplicate=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=? AND id<>?").bind(change.new_email_normalized,change.customer_account_id).first();
+      if(duplicate)return json({error:"Este e-mail já foi utilizado por outra conta. Solicite uma nova alteração."},409);
+      await env.DB.batch([
+        env.DB.prepare("UPDATE customer_accounts SET email_normalized=?,email_verified_at=CURRENT_TIMESTAMP,email_marketing_consent=0,email_consent_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(change.new_email_normalized,change.customer_account_id),
+        env.DB.prepare("UPDATE customers SET email=?,updated_at=CURRENT_TIMESTAMP WHERE id=(SELECT customer_id FROM customer_accounts WHERE id=?)").bind(change.new_email_normalized,change.customer_account_id),
+        env.DB.prepare("UPDATE customer_email_change_requests SET used_at=CURRENT_TIMESTAMP WHERE id=?").bind(change.id),
+        env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(change.customer_account_id)
+      ]);
+      await recordCustomerConsent(env,change.customer_account_id,"email",false,request);
+      return json({ok:true,message:"Novo e-mail confirmado. Entre novamente com o endereço atualizado."},200,{"set-cookie":customerCookie("",0)});
+    }
+    const row=await env.DB.prepare(`SELECT v.id,v.customer_account_id FROM customer_email_verifications v
+      JOIN customer_accounts a ON a.id=v.customer_account_id
+      WHERE v.token_hash=? AND v.used_at IS NULL AND v.expires_at>CURRENT_TIMESTAMP AND a.status='active'`).bind(tokenHash).first();
+    if(!row)return json({error:"O link é inválido ou expirou. Solicite outro e-mail de confirmação."},400);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE customer_accounts SET email_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(row.customer_account_id),
+      env.DB.prepare("UPDATE customer_email_verifications SET used_at=CURRENT_TIMESTAMP WHERE id=?").bind(row.id)
+    ]);
+    return json({ok:true,message:"E-mail confirmado com sucesso. Agora você já pode entrar na sua conta."});
+  }
+  if(path==="customer/account/phone-verification/request" && method==="POST"){
+    const customer=await currentCustomer(request,env);
+    if(!customer)return json({error:"Faça login para continuar."},401);
+    const account=await env.DB.prepare("SELECT phone_verified_at FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    if(account?.phone_verified_at)return json({ok:true,message:"Seu WhatsApp já está confirmado."});
+    return json({ok:false,verificationPending:true,
+      message:"A confirmação do cadastro é feita pelo link enviado ao seu e-mail. A validação do telefone pelo WhatsApp está temporariamente suspensa e não impede o uso da sua conta."},202);
+  }
+  if(path==="customer/account/phone-verification/confirm" && method==="POST"){
+    const customer=await currentCustomer(request,env);
+    if(!customer)return json({error:"Faça login para continuar."},401);
+    const body=await requireBody(request),code=text(body?.code,6);
+    if(!/^\d{6}$/.test(code))return json({error:"Informe o código de seis dígitos."},400);
+    const row=await env.DB.prepare(`SELECT id,phone_e164,code_hash,attempts FROM customer_phone_verifications
+      WHERE customer_account_id=? AND verified_at IS NULL AND expires_at>CURRENT_TIMESTAMP
+      ORDER BY created_at DESC LIMIT 1`).bind(customer.account_id).first();
+    if(!row||row.attempts>=5)return json({error:"Código inválido ou expirado. Solicite outro código."},400);
+    const hash=await sha256(customer.account_id+"|"+code);
+    if(!timingSafeEqual(hash,row.code_hash)){
+      await env.DB.prepare("UPDATE customer_phone_verifications SET attempts=attempts+1 WHERE id=?").bind(row.id).run();
+      return json({error:"Código incorreto. Confira e tente novamente."},400);
+    }
+    const currentPhone=normalizePhoneE164(customer.phone);
+    if(currentPhone!==row.phone_e164)return json({error:"O telefone foi alterado. Solicite um novo código."},409);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE customer_phone_verifications SET verified_at=CURRENT_TIMESTAMP WHERE id=?").bind(row.id),
+      env.DB.prepare("UPDATE customer_accounts SET phone_verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(customer.account_id)
+    ]);
+    return json({ok:true,message:"Número de WhatsApp confirmado com sucesso."});
+  }
+
+  // Área do Cliente — autenticação pública isolada das sessões administrativas.
+  if(path==="customer/account/session" && method==="GET"){
+    const customer=await currentCustomer(request,env);
+    if(!customer)return json({authenticated:false});
+    return json({authenticated:true,customer:{
+      name:customer.name,email:customer.email,phone:customer.phone||"",
+      birthDate:customer.birth_date||"",phoneVerified:!!customer.phone_verified_at,
+      emailMarketingConsent:!!customer.email_marketing_consent,
+      whatsappMarketingConsent:!!customer.whatsapp_marketing_consent
+    }});
+  }
+  if(path==="customer/account/register" && method==="POST"){
+    const body=await requireBody(request);
+    if(!body)return json({error:"Dados inválidos."},400);
+    const name=text(body.name,160),email=text(body.email,190).toLowerCase(),
+      phone=text(body.phone,30),password=String(body.password||""),
+      birthDate=text(body.birthDate,10)||null;
+    if(!name||!/^\S+@\S+\.\S+$/.test(email)||!normalizePhoneE164(phone)||password.length<10||password.length>128||body.privacyAccepted!==true)
+      return json({error:"Informe nome, e-mail, telefone, senha com pelo menos 10 caracteres e aceite os termos para criar a conta."},400);
+    if(!validBirthDate(birthDate))return json({error:"Data de nascimento inválida."},400);
+    const existingAccount=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=?").bind(email).first();
+    if(existingAccount)return json({error:"Já existe uma conta com este e-mail. Faça login."},409);
+    let customer=await env.DB.prepare("SELECT id FROM customers WHERE lower(email)=? ORDER BY created_at LIMIT 1").bind(email).first();
+    const customerId=customer?.id||randomId();
+    const accountId=randomId();
+    const emailConsent=body.emailMarketingConsent===true,whatsappConsent=body.whatsappMarketingConsent===true;
+    try{
+      if(!customer){
+        await env.DB.prepare("INSERT INTO customers(id,name,email,phone,status) VALUES(?,?,?,?,'active')")
+          .bind(customerId,name,email,phone).run();
+      }else{
+        await env.DB.prepare("UPDATE customers SET name=?,phone=COALESCE(NULLIF(? ,''),phone),updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(name,phone,customerId).run();
+      }
+      await env.DB.prepare(`INSERT INTO customer_accounts
+        (id,customer_id,email_normalized,password_hash,birth_date,email_marketing_consent,
+         whatsapp_marketing_consent,email_consent_at,whatsapp_consent_at,privacy_notice_version,terms_version,email_verified_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)`)
+        .bind(accountId,customerId,email,await passwordHash(password),birthDate,emailConsent?1:0,
+          whatsappConsent?1:0,emailConsent?new Date().toISOString():null,
+          whatsappConsent?new Date().toISOString():null,CUSTOMER_PRIVACY_VERSION,CUSTOMER_TERMS_VERSION).run();
+      await recordCustomerConsent(env,accountId,"email",emailConsent,request);
+      await recordCustomerConsent(env,accountId,"whatsapp",whatsappConsent,request);
+    }catch(error){
+      console.error("[WOG] Cadastro de cliente:",error?.message||error);
+      return json({error:"Não foi possível concluir o cadastro. Confira os dados ou tente novamente."},409);
+    }
+    const verification=await issueCustomerEmailVerification(env,accountId,email,request);
+    return json({ok:true,verificationSent:verification.sent,
+      message:verification.sent?"Cadastro recebido. Confirme seu e-mail pelo link que enviamos antes de entrar.":"Cadastro recebido, mas o envio de confirmação ainda não está configurado. A WOG deverá configurar o serviço de e-mail e você poderá solicitar um novo link.",
+      customer:{name,email,phone,birthDate}},201);
+  }
+  if(path==="customer/account/login" && method==="POST"){
+    const body=await requireBody(request);
+    if(!body)return json({error:"Dados inválidos."},400);
+    if(!await customerLoginAllowed(env,request))return json({error:"Muitas tentativas. Aguarde 15 minutos."},429,{"retry-after":"900"});
+    const email=text(body.email,190).toLowerCase(),password=String(body.password||"");
+    const account=await env.DB.prepare("SELECT id,password_hash,status,email_verified_at FROM customer_accounts WHERE email_normalized=?").bind(email).first();
+    if(account&&account.status==="active"&&!account.email_verified_at&&await verifyPassword(password,account.password_hash)){
+      await customerRecordFailure(env,request);
+      return json({error:"Confirme seu endereço de e-mail pelo link enviado antes de entrar. Se necessário, solicite um novo link."},403);
+    }
+    if(!account||account.status!=="active"||!account.email_verified_at||!await verifyPassword(password,account.password_hash)){
+      await customerRecordFailure(env,request);
+      return json({error:"E-mail ou senha inválidos."},401);
+    }
+    await customerClearFailures(env,request);
+    const token=await createCustomerSession(env,account.id);
+    return json({ok:true,message:"Login realizado."},200,{"set-cookie":customerCookie(token,CUSTOMER_SESSION_DAYS*86400)});
+  }
+  if(path==="customer/account/logout" && method==="POST"){
+    const customer=await currentCustomer(request,env);
+    if(customer)await env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE id=?").bind(customer.session_id).run();
+    return json({ok:true},200,{"set-cookie":customerCookie("",0)});
+  }
+  if(path==="customer/account/profile" && (method==="GET"||method==="PUT")){
+    const customer=await currentCustomer(request,env);
+    if(!customer)return json({error:"Faça login para continuar."},401);
+    if(method==="GET"){
+      const [profile,addresses]=await Promise.all([
+        env.DB.prepare("SELECT person_type,document_type,document_masked,legal_name,trade_name,state_registration,municipal_registration,taxpayer_indicator FROM customer_profiles WHERE customer_id=?").bind(customer.customer_id).first().catch(()=>null),
+        env.DB.prepare("SELECT id,address_label,address_type,recipient,postal_code,street,number,complement,district,city,state,is_default FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC,created_at DESC").bind(customer.customer_id).all().catch(()=>({results:[]}))
+      ]);
+      return json({customer:{name:customer.name,email:customer.email,phone:customer.phone||"",birthDate:customer.birth_date||"",phoneVerified:!!customer.phone_verified_at,emailMarketingConsent:!!customer.email_marketing_consent,whatsappMarketingConsent:!!customer.whatsapp_marketing_consent,personType:profile?.person_type||"individual",documentType:profile?.document_type||"",documentMasked:profile?.document_masked||"",legalName:profile?.legal_name||"",tradeName:profile?.trade_name||"",stateRegistration:profile?.state_registration||"",municipalRegistration:profile?.municipal_registration||"",taxpayerIndicator:profile?.taxpayer_indicator||""},addresses:addresses.results||[]});
+    }
+    const body=await requireBody(request);
+    if(!body)return json({error:"Dados inválidos."},400);
+    const name=text(body.name,160),phone=text(body.phone,30),birthDate=text(body.birthDate,10)||null;
+    if(!name||!normalizePhoneE164(phone)||!validBirthDate(birthDate))return json({error:"Confira o nome, telefone com DDD e data de nascimento."},400);
+    const existingProfile=await env.DB.prepare("SELECT * FROM customer_profiles WHERE customer_id=?").bind(customer.customer_id).first().catch(()=>null);
+    const personType=["individual","company"].includes(body.personType)?body.personType:(existingProfile?.person_type||"individual");
+    const legalName=text(body.legalName,180)||null,tradeName=text(body.tradeName,180)||null,
+      stateRegistration=text(body.stateRegistration,40)||null,municipalRegistration=text(body.municipalRegistration,40)||null,
+      taxpayerIndicator=["contributor","exempt","non_contributor"].includes(body.taxpayerIndicator)?body.taxpayerIndicator:null;
+    if(personType==="company"&&!legalName)return json({error:"Informe a razão social para o cadastro de pessoa jurídica."},400);
+    const documentDigits=String(body.document||"").replace(/\D/g,"");
+    let documentEnc=existingProfile?.document_enc||null,documentHash=existingProfile?.document_hash||null,documentMasked=existingProfile?.document_masked||null,documentType=existingProfile?.document_type||null;
+    if(documentDigits){
+      if(!isValidCpfCnpj(documentDigits))return json({error:"CPF/CNPJ inválido. Confira os números informados."},400);
+      if(!env.WOG_PII_ENCRYPTION_KEY)return json({error:"A proteção de dados fiscais ainda não está configurada neste ambiente."},503);
+      documentType=documentDigits.length===11?"cpf":"cnpj";
+      documentEnc=await wogPiiEncrypt(env,documentDigits);documentHash=await sha256(documentDigits);
+      documentMasked=documentDigits.length===11?documentDigits.replace(/^(\d{3})\d{6}(\d{2})$/,"$1.***.***-$2"):documentDigits.replace(/^(\d{2})\d{8}(\d{4})$/,"$1.****.****/$2");
+    }
+    const emailConsent=body.emailMarketingConsent===true,whatsappConsent=body.whatsappMarketingConsent===true;
+    const before=await env.DB.prepare("SELECT email_marketing_consent,whatsapp_marketing_consent FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    const phoneChanged=normalizePhoneE164(phone)!==normalizePhoneE164(customer.phone);
+    try{
+      await env.DB.batch([
+        env.DB.prepare("UPDATE customers SET name=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,phone,customer.customer_id),
+        env.DB.prepare(`UPDATE customer_accounts SET birth_date=?,email_marketing_consent=?,whatsapp_marketing_consent=?,
+          email_consent_at=CASE WHEN email_marketing_consent<>? THEN ? ELSE email_consent_at END,
+          whatsapp_consent_at=CASE WHEN whatsapp_marketing_consent<>? THEN ? ELSE whatsapp_consent_at END,
+          phone_verified_at=CASE WHEN ?=1 THEN NULL ELSE phone_verified_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+          .bind(birthDate,emailConsent?1:0,whatsappConsent?1:0,emailConsent?1:0,new Date().toISOString(),whatsappConsent?1:0,new Date().toISOString(),phoneChanged?1:0,customer.account_id),
+        env.DB.prepare(`INSERT INTO customer_profiles(customer_id,person_type,document_type,document_enc,document_hash,document_masked,legal_name,trade_name,state_registration,municipal_registration,taxpayer_indicator)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(customer_id) DO UPDATE SET person_type=excluded.person_type,document_type=excluded.document_type,
+          document_enc=excluded.document_enc,document_hash=excluded.document_hash,document_masked=excluded.document_masked,legal_name=excluded.legal_name,trade_name=excluded.trade_name,
+          state_registration=excluded.state_registration,municipal_registration=excluded.municipal_registration,taxpayer_indicator=excluded.taxpayer_indicator,updated_at=CURRENT_TIMESTAMP`)
+          .bind(customer.customer_id,personType,documentType,documentEnc,documentHash,documentMasked,legalName,tradeName,stateRegistration,municipalRegistration,taxpayerIndicator)
+      ]);
+    }catch(error){
+      if(String(error?.message||"").includes("UNIQUE"))return json({error:"Este CPF/CNPJ já está vinculado a outro cadastro."},409);
+      console.error("[WOG] Falha ao atualizar perfil comercial do cliente:",error?.message||error);return json({error:"Não foi possível atualizar o cadastro agora."},500);
+    }
+    if(Number(before?.email_marketing_consent||0)!==(emailConsent?1:0))await recordCustomerConsent(env,customer.account_id,"email",emailConsent,request);
+    if(Number(before?.whatsapp_marketing_consent||0)!==(whatsappConsent?1:0))await recordCustomerConsent(env,customer.account_id,"whatsapp",whatsappConsent,request);
+    await env.DB.prepare("INSERT INTO customer_profile_audit(id,customer_id,actor_type,actor_id,action,changed_fields_json,ip_hash) VALUES(?,? ,'customer',?,'profile.update',?,?)")
+      .bind(randomId(),customer.customer_id,customer.account_id,JSON.stringify(["name","phone","birthDate","personType","document","legalName","tradeName","stateRegistration","municipalRegistration","taxpayerIndicator","consents"]),await customerIpHash(request)).run();
+    return json({ok:true,message:"Cadastro e preferências atualizados com segurança."});
+  }
+
+  if(path==="customer/account/addresses" && (method==="GET"||method==="POST")){
+    const customer=await currentCustomer(request,env);if(!customer)return json({error:"Faça login para continuar."},401);
+    if(method==="GET"){const {results=[]}=await env.DB.prepare("SELECT id,address_label,address_type,recipient,postal_code,street,number,complement,district,city,state,is_default FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC,created_at DESC").bind(customer.customer_id).all();return json({addresses:results});}
+    const body=await requireBody(request);if(!body)return json({error:"Dados inválidos."},400);
+    const postalCode=String(body.postalCode||"").replace(/\D/g,""),street=text(body.street,180),number=text(body.number,30),district=text(body.district,100),city=text(body.city,100),state=text(body.state,2).toUpperCase();
+    if(postalCode.length!==8||!street||!number||!district||!city||!/^[A-Z]{2}$/.test(state))return json({error:"Informe CEP, rua, número, bairro, cidade e UF válidos."},400);
+    const id=randomId(),makeDefault=body.isDefault===true;
+    const statements=[];if(makeDefault)statements.push(env.DB.prepare("UPDATE customer_addresses SET is_default=0,updated_at=CURRENT_TIMESTAMP WHERE customer_id=?").bind(customer.customer_id));
+    statements.push(env.DB.prepare(`INSERT INTO customer_addresses(id,customer_id,recipient,postal_code,street,number,complement,district,city,state,is_default,address_label,address_type,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`).bind(id,customer.customer_id,text(body.recipient,160)||customer.name,postalCode,street,number,text(body.complement,120)||null,district,city,state,makeDefault?1:0,text(body.label,60)||"Endereço",["delivery","billing","both"].includes(body.addressType)?body.addressType:"delivery"));
+    await env.DB.batch(statements);return json({ok:true,id,message:"Endereço cadastrado."},201);
+  }
+  const customerAddressMatch=path.match(/^customer\/account\/addresses\/([a-f0-9-]+)$/i);
+  if(customerAddressMatch && (method==="PUT"||method==="DELETE")){
+    const customer=await currentCustomer(request,env);if(!customer)return json({error:"Faça login para continuar."},401);
+    const id=customerAddressMatch[1],owned=await env.DB.prepare("SELECT id,is_default FROM customer_addresses WHERE id=? AND customer_id=?").bind(id,customer.customer_id).first();
+    if(!owned)return json({error:"Endereço não encontrado."},404);
+    if(method==="DELETE"){await env.DB.prepare("DELETE FROM customer_addresses WHERE id=? AND customer_id=?").bind(id,customer.customer_id).run();if(owned.is_default){const next=await env.DB.prepare("SELECT id FROM customer_addresses WHERE customer_id=? ORDER BY created_at DESC LIMIT 1").bind(customer.customer_id).first();if(next)await env.DB.prepare("UPDATE customer_addresses SET is_default=1,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(next.id).run();}return json({ok:true,message:"Endereço removido."});}
+    const body=await requireBody(request);if(!body)return json({error:"Dados inválidos."},400);
+    const postalCode=String(body.postalCode||"").replace(/\D/g,""),street=text(body.street,180),number=text(body.number,30),district=text(body.district,100),city=text(body.city,100),state=text(body.state,2).toUpperCase();
+    if(postalCode.length!==8||!street||!number||!district||!city||!/^[A-Z]{2}$/.test(state))return json({error:"Informe CEP, rua, número, bairro, cidade e UF válidos."},400);
+    const statements=[];if(body.isDefault===true)statements.push(env.DB.prepare("UPDATE customer_addresses SET is_default=0,updated_at=CURRENT_TIMESTAMP WHERE customer_id=?").bind(customer.customer_id));
+    statements.push(env.DB.prepare(`UPDATE customer_addresses SET recipient=?,postal_code=?,street=?,number=?,complement=?,district=?,city=?,state=?,address_label=?,address_type=?,is_default=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND customer_id=?`)
+      .bind(text(body.recipient,160)||customer.name,postalCode,street,number,text(body.complement,120)||null,district,city,state,text(body.label,60)||"Endereço",["delivery","billing","both"].includes(body.addressType)?body.addressType:"delivery",body.isDefault===true?1:owned.is_default,id,customer.customer_id));
+    await env.DB.batch(statements);return json({ok:true,message:"Endereço atualizado."});
+  }
+
+  if(path==="customer/account/closure-request" && method==="POST"){
+    const customer=await currentCustomer(request,env);if(!customer)return json({error:"Faça login para continuar."},401);
+    const body=await requireBody(request),password=String(body?.password||"");if(!password)return json({error:"Confirme sua senha para solicitar o encerramento da conta."},400);
+    const account=await env.DB.prepare("SELECT password_hash,status FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    if(!account||!await verifyPassword(password,account.password_hash))return json({error:"Senha incorreta. A solicitação não foi registrada."},403);
+    const pending=await env.DB.prepare("SELECT id FROM customer_account_requests WHERE customer_account_id=? AND request_type='account_closure' AND status='pending'").bind(customer.account_id).first();
+    if(pending)return json({ok:true,message:"Já existe uma solicitação de encerramento em análise."});
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO customer_account_requests(id,customer_account_id,request_type,status,previous_account_status,details_json) VALUES(?,?,'account_closure','pending',?,?)").bind(randomId(),customer.account_id,account.status,JSON.stringify({requestedFrom:"customer_portal"})),
+      env.DB.prepare("UPDATE customer_accounts SET status='blocked',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(customer.account_id),
+      env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(customer.account_id)
+    ]);
+    await sendCustomerEmail(env,{to:customer.email,subject:"Solicitação de encerramento recebida — WOG COMPUTER",text:"Recebemos sua solicitação de encerramento da conta. A equipe analisará os dados e obrigações de conservação aplicáveis antes de concluir o atendimento.",html:"<p>Recebemos sua solicitação de encerramento da conta WOG COMPUTER. A equipe analisará os dados e obrigações de conservação aplicáveis antes de concluir o atendimento.</p>"});
+    return json({ok:true,message:"Solicitação recebida. O acesso à conta foi encerrado enquanto a equipe analisa o pedido."},202,{"set-cookie":customerCookie("",0)});
+  }
+  // Histórico de pedidos vinculado à conta autenticada do cliente.
+  if(path==="customer/orders" && method==="GET"){
+    const account=await currentCustomer(request,env);
+    if(!account)return json({error:"Faça login para consultar seus pedidos."},401);
+    const {results=[]}=await env.DB.prepare(`SELECT id,order_number,status,subtotal_cents,shipping_cents,discount_cents,
+      total_cents,payment_status,shipping_status,shipping_method,created_at,updated_at
+      FROM orders WHERE customer_id=? ORDER BY created_at DESC LIMIT 100`).bind(account.customer_id).all();
+    return json({orders:results});
+  }
+  const customerOrderMatch=path.match(/^customer\/orders\/([A-Za-z0-9-]+)$/);
+  if(customerOrderMatch && method==="GET"){
+    const account=await currentCustomer(request,env);
+    if(!account)return json({error:"Faça login para consultar seus pedidos."},401);
+    const order=await env.DB.prepare(`SELECT id,order_number,status,subtotal_cents,shipping_cents,discount_cents,
+      total_cents,payment_status,shipping_status,shipping_method,shipping_address_json,created_at,updated_at
+      FROM orders WHERE order_number=? AND customer_id=?`).bind(customerOrderMatch[1],account.customer_id).first();
+    if(!order)return json({error:"Pedido não encontrado."},404);
+    const items=await env.DB.prepare("SELECT product_name_snapshot,sku_snapshot,quantity,unit_price_cents,total_cents FROM order_items WHERE order_id=?").bind(order.id).all();
+    const shipments=await env.DB.prepare("SELECT id,carrier,tracking_code,status,shipped_at,delivered_at FROM shipments WHERE order_id=? ORDER BY rowid DESC").bind(order.id).all();
+    const tracking=await env.DB.prepare(`SELECT te.status,te.description,te.occurred_at FROM tracking_events te
+      JOIN shipments s ON s.id=te.shipment_id WHERE s.order_id=? ORDER BY te.occurred_at DESC LIMIT 100`).bind(order.id).all();
+    return json({order,items:items.results||[],shipments:shipments.results||[],tracking:tracking.results||[]});
+  }
+
+  // Lista de desejos exige conta autenticada; não armazena dados sensíveis de pagamento.
+  if(path==="customer/wishlist" && ["GET","POST"].includes(method)){
+    const account=await currentCustomer(request,env);
+    if(!account)return json({error:"Entre na sua conta para salvar favoritos."},401);
+    if(method==="GET"){
+      const {results=[]}=await env.DB.prepare(`SELECT w.variant_id AS variantId,w.created_at,
+        p.name,p.slug,v.sku,v.price_cents AS priceCents,v.sale_price_cents AS salePriceCents,
+        CASE WHEN v.is_active=1 AND p.status='ativo' AND (v.stock_quantity-v.reserved_quantity)>0 THEN 1 ELSE 0 END AS available,
+        (SELECT image_url FROM product_images i WHERE i.product_id=p.id ORDER BY sort_order,i.id LIMIT 1) AS imageUrl
+        FROM customer_wishlist_items w JOIN product_variants v ON v.id=w.variant_id
+        JOIN products p ON p.id=v.product_id WHERE w.customer_account_id=? ORDER BY w.created_at DESC`).bind(account.account_id).all();
+      return json({items:results});
+    }
+    const body=await requireBody(request),variantId=text(body?.variantId,80);
+    if(!variantId)return json({error:"Produto inválido."},400);
+    const exists=await env.DB.prepare("SELECT id FROM product_variants WHERE id=?").bind(variantId).first();
+    if(!exists)return json({error:"Produto não encontrado."},404);
+    await env.DB.prepare("INSERT OR IGNORE INTO customer_wishlist_items(id,customer_account_id,variant_id) VALUES(?,?,?)")
+      .bind(randomId(),account.account_id,variantId).run();
+    return json({ok:true},201);
+  }
+  const wishlistMatch=path.match(/^customer\/wishlist\/([A-Za-z0-9_-]+)$/);
+  if(wishlistMatch && method==="DELETE"){
+    const account=await currentCustomer(request,env);
+    if(!account)return json({error:"Entre na sua conta para gerenciar favoritos."},401);
+    await env.DB.prepare("DELETE FROM customer_wishlist_items WHERE customer_account_id=? AND variant_id=?")
+      .bind(account.account_id,wishlistMatch[1]).run();
+    return json({ok:true});
+  }
+
+  // Carrinho persistente no D1: visitante identificado por cookie HttpOnly; cliente pela conta autenticada.
+  if(path==="store/cart" && ["GET","PUT","DELETE"].includes(method)){
+    const account=await currentCustomer(request,env);
+    const cart=await getStoreCart(request,env,account);
+    const headers=cart.setCookie?{"set-cookie":cart.setCookie}:{};
+    if(method==="GET"){
+      const items=await readStoreCart(env,cart.id);
+      return json({authenticated:!!account,customer:account?{name:account.name,email:account.email}:null,items},200,headers);
+    }
+    if(method==="DELETE"){
+      await env.DB.prepare("DELETE FROM cart_items WHERE cart_id=?").bind(cart.id).run();
+      return json({ok:true,items:[]},200,headers);
+    }
+    const body=await requireBody(request);
+    if(!body||!Array.isArray(body.items)||body.items.length>30)return json({error:"Itens do carrinho inválidos."},400,headers);
+    const items=body.items.map(x=>({variantId:text(x?.variantId,80),quantity:Math.max(1,Math.min(20,Math.floor(Number(x?.quantity)||0)))}));
+    if(items.some(x=>!x.variantId)||new Set(items.map(x=>x.variantId)).size!==items.length)return json({error:"Produtos inválidos ou repetidos no carrinho."},400,headers);
+    if(items.length){
+      const ids=items.map(x=>x.variantId);
+      const found=await env.DB.prepare(`SELECT id FROM product_variants WHERE id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all();
+      if((found.results||[]).length!==items.length)return json({error:"Um produto não está mais disponível no catálogo."},409,headers);
+    }
+    const statements=[env.DB.prepare("DELETE FROM cart_items WHERE cart_id=?").bind(cart.id),
+      ...items.map(x=>env.DB.prepare("INSERT INTO cart_items(id,cart_id,variant_id,quantity) VALUES(?,?,?,?)")
+        .bind(randomId(),cart.id,x.variantId,x.quantity)),
+      env.DB.prepare("UPDATE carts SET updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(cart.id)];
+    await env.DB.batch(statements);
+    return json({ok:true,items:await readStoreCart(env,cart.id)},200,headers);
   }
 
   if (path === "store/payment-methods" && method === "GET") {
@@ -806,17 +1449,23 @@ async function route(request, env) {
     const body=await requireBody(request);
     if(!body)return json({error:"Dados inválidos."},400);
     if(!env.MP_ACCESS_TOKEN)return json({error:"Pagamento ainda não configurado. O administrador deve cadastrar as credenciais do Mercado Pago."},503);
-    const customer=body.customer||{}, name=text(customer.name,160), email=text(customer.email,190).toLowerCase(), phone=text(customer.phone,30);
-    if(!name||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!phone)return json({error:"Informe nome, e-mail e telefone válidos."},400);
-    const recipientDocument=String(customer.document||"").replace(/\D/g,"");
-    const recipientDocumentType=recipientDocument.length===11?"cpf":recipientDocument.length===14?"cnpj":"";
-    if(body.shipping?.method==="melhor_envio"&&!isValidCpfCnpj(recipientDocument))
-      return json({error:"Informe um CPF ou CNPJ válido do destinatário para a entrega pelo Melhor Envio."},400);
+    const authenticatedCustomer=await currentCustomer(request,env);
+    if(!authenticatedCustomer)return json({error:"Para concluir uma compra, entre ou crie sua conta na Área do Cliente."},401);
+    const suppliedCustomer=body.customer||{};
+    const customerProfile=await env.DB.prepare("SELECT person_type,document_type,document_enc,document_masked FROM customer_profiles WHERE customer_id=?").bind(authenticatedCustomer.customer_id).first().catch(()=>null);
+    if(!customerProfile?.document_enc)return json({error:"Complete seu cadastro com CPF/CNPJ na Área do Cliente antes de concluir a compra."},409);
+    const addressCount=await env.DB.prepare("SELECT COUNT(*) AS total FROM customer_addresses WHERE customer_id=?").bind(authenticatedCustomer.customer_id).first();
+    if(Number(addressCount?.total||0)<1)return json({error:"Cadastre ao menos um endereço na Área do Cliente antes de concluir a compra."},409);
+    const customer={name:authenticatedCustomer.name,email:authenticatedCustomer.email,phone:authenticatedCustomer.phone,document:suppliedCustomer.document};
+    const name=text(customer.name,160),email=text(customer.email,190).toLowerCase(),phone=text(customer.phone,30);
+    if(!name||! /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!phone)return json({error:"Confira nome, e-mail e telefone do cadastro."},400);
+    let recipientDocument=String(customer.document||"").replace(/\\D/g,"");
+    if(!recipientDocument){try{recipientDocument=await wogPiiDecrypt(env,customerProfile.document_enc)}catch(error){console.error("[WOG] Falha ao ler documento fiscal cadastrado:",error?.message||error);return json({error:"Não foi possível ler com segurança o CPF/CNPJ cadastrado. Atualize seu cadastro ou contate a administração."},503)}}
+    if(!isValidCpfCnpj(recipientDocument))return json({error:"O CPF/CNPJ do cadastro está inválido. Atualize os dados antes de concluir a compra."},409);
+    const recipientDocumentType=recipientDocument.length===11?"cpf":"cnpj";
     let recipientDocumentEnc=null;
-    if(recipientDocument&&body.shipping?.method==="melhor_envio"){
-      try{recipientDocumentEnc=await wogPiiEncrypt(env,recipientDocument)}
-      catch(error){console.error("[WOG] Falha ao proteger documento fiscal:",error?.message||error);return json({error:"Não foi possível proteger os dados fiscais. O pedido não foi criado; contate a administração."},503)}
-    }
+    try{recipientDocumentEnc=await wogPiiEncrypt(env,recipientDocument)}
+    catch(error){console.error("[WOG] Falha ao proteger documento fiscal:",error?.message||error);return json({error:"Não foi possível proteger os dados fiscais. O pedido não foi criado; contate a administração."},503)}
     const method=["pix","credit_card","debit_card","boleto"].includes(body.paymentMethod)?body.paymentMethod:"pix";
     const paymentSetting=await env.DB.prepare("SELECT value_json FROM store_settings WHERE key='payment_methods'").first();
     let enabledMethods={pix:true,credit_card:true,debit_card:true,boleto:true};
@@ -865,7 +1514,7 @@ async function route(request, env) {
     const total=subtotal+shipping;
     // CRM V5.2.0: reutiliza a ficha pelo e-mail normalizado para evitar duplicar o comprador.
     const existingCustomer=await env.DB.prepare("SELECT id FROM customers WHERE email=? COLLATE NOCASE ORDER BY created_at ASC LIMIT 1").bind(email).first();
-    const customerId=existingCustomer?.id||randomId(),paymentId=randomId();
+    const customerId=authenticatedCustomer?.customer_id||existingCustomer?.id||randomId(),paymentId=randomId();
     const customerStatement=existingCustomer
       ? env.DB.prepare("UPDATE customers SET name=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,phone,customerId)
       : env.DB.prepare("INSERT INTO customers(id,name,email,phone) VALUES(?,?,?,?)").bind(customerId,name,email,phone);
@@ -1022,10 +1671,13 @@ async function route(request, env) {
   if (path === "admin/session" && method === "GET") {
     const user = await currentAdmin(request, env);
     if (!user) return json({ authenticated: false });
-    const { results = [] } = await env.DB.prepare(`SELECT p.module,p.action FROM user_roles ur
-      JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id
-      WHERE ur.user_id=? ORDER BY p.module,p.action`).bind(user.id).all();
-    return json({ authenticated: true, user: { id:user.id,email:user.email,fullName:user.full_name }, permissions: results });
+    const superAdmin=await isSuperAdministrator(env,user.id);
+    const permissionQuery=superAdmin
+      ? await env.DB.prepare("SELECT module,action FROM permissions ORDER BY module,action").all()
+      : await env.DB.prepare(`SELECT p.module,p.action FROM user_roles ur
+          JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id
+          WHERE ur.user_id=? ORDER BY p.module,p.action`).bind(user.id).all();
+    return json({authenticated:true,isSuperAdmin:superAdmin,user:{id:user.id,email:user.email,fullName:user.full_name},permissions:permissionQuery.results||[]});
   }
 
   const user = await currentAdmin(request, env);
@@ -1177,6 +1829,238 @@ async function route(request, env) {
     if (!result.meta?.changes) return json({error:"Pedido não encontrado ou ainda não pago."},409);
     await audit(env,user.id,"order.status.update","order",orderMatch[1],{status},request);
     return json({ok:true});
+  }
+
+  // Acesso CRM separado das permissões do módulo Clientes.
+  if(path==="admin/crm/access" && method==="GET"){
+    const [canView,canReply,canManage]=await Promise.all([requirePermission(env,user,"crm","view"),requirePermission(env,user,"crm","reply"),requirePermission(env,user,"crm","manage")]);
+    return json({canView,canReply,canManage});
+  }
+
+  // CRM Omnichannel — caixa de entrada, respostas na janela de atendimento e funil comercial.
+  if(path==="admin/crm/conversations" && method==="GET"){
+    if(!await requirePermission(env,user,"crm","view"))return json({error:"Permissão insuficiente."},403);
+    const status=["open","pending","closed","all"].includes(url.searchParams.get("status"))?url.searchParams.get("status"):"open";
+    const q=text(url.searchParams.get("q"),100),like="%"+q+"%";
+    const filter=status==="all"?"":"AND v.status=?";
+    const params=status==="all"?[q,like,like]:[q,like,like,status];
+    const result=await env.DB.prepare(`SELECT v.id,v.status,v.channel,v.unread_count,v.last_message_at,v.last_inbound_at,v.window_expires_at,
+      c.id contact_id,c.display_name,c.phone_e164,c.customer_id,
+      (SELECT m.body FROM crm_messages m WHERE m.conversation_id=v.id ORDER BY m.created_at DESC LIMIT 1) last_message,
+      (SELECT m.direction FROM crm_messages m WHERE m.conversation_id=v.id ORDER BY m.created_at DESC LIMIT 1) last_direction
+      FROM crm_conversations v JOIN crm_contacts c ON c.id=v.contact_id
+      WHERE (?='' OR c.display_name LIKE ? OR c.phone_e164 LIKE ?) ${filter}
+      ORDER BY COALESCE(v.last_message_at,v.updated_at) DESC LIMIT 200`).bind(...params).all();
+    return json({conversations:result.results||[]});
+  }
+  const crmMessagesMatch=path.match(/^admin\/crm\/conversations\/([a-f0-9-]+)\/messages$/i);
+  if(crmMessagesMatch && method==="GET"){
+    if(!await requirePermission(env,user,"crm","view"))return json({error:"Permissão insuficiente."},403);
+    const conversation=await env.DB.prepare("SELECT id FROM crm_conversations WHERE id=?").bind(crmMessagesMatch[1]).first();
+    if(!conversation)return json({error:"Conversa não encontrada."},404);
+    const result=await env.DB.prepare("SELECT id,provider_message_id,direction,message_type,body,status,error_code,provider_timestamp,created_at,sent_at,delivered_at,read_at FROM crm_messages WHERE conversation_id=? ORDER BY created_at ASC LIMIT 500").bind(conversation.id).all();
+    await env.DB.prepare("UPDATE crm_conversations SET unread_count=0 WHERE id=?").bind(conversation.id).run();
+    return json({messages:result.results||[]});
+  }
+  if(crmMessagesMatch && method==="POST"){
+    if(!await requirePermission(env,user,"crm","reply"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),message=text(body?.message,4000);
+    if(!message)return json({error:"Digite uma mensagem."},400);
+    const conversation=await env.DB.prepare(`SELECT v.id,v.window_expires_at,c.phone_e164 FROM crm_conversations v
+      JOIN crm_contacts c ON c.id=v.contact_id WHERE v.id=? AND v.status<>'closed'`).bind(crmMessagesMatch[1]).first();
+    if(!conversation)return json({error:"Conversa não encontrada ou encerrada."},404);
+    if(!conversation.window_expires_at||Date.parse(conversation.window_expires_at)<=Date.now())
+      return json({error:"A janela de atendimento de 24 horas expirou. Para iniciar uma nova conversa, será necessário um modelo aprovado pela Meta."},409);
+    if(!env.WHATSAPP_ACCESS_TOKEN||!env.WHATSAPP_PHONE_NUMBER_ID)
+      return json({error:"A Cloud API do WhatsApp ainda não está configurada neste ambiente."},503);
+    const graphVersion=String(env.WHATSAPP_GRAPH_VERSION||"v27.0");
+    const endpoint=`https://graph.facebook.com/${graphVersion}/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
+    const response=await fetch(endpoint,{method:"POST",headers:{"Authorization":`Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,"Content-Type":"application/json"},
+      body:JSON.stringify({messaging_product:"whatsapp",to:conversation.phone_e164.replace("+",""),type:"text",text:{preview_url:false,body:message}})});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok){console.error("[WOG CRM] WhatsApp send:",response.status,JSON.stringify(data).slice(0,500));return json({error:"A Meta recusou o envio da mensagem. Confira o número Cloud API e as permissões."},502);}
+    const providerId=String(data.messages?.[0]?.id||"");
+    const messageId=randomId(),now=new Date().toISOString();
+    await env.DB.prepare(`INSERT INTO crm_messages(id,conversation_id,provider_message_id,direction,message_type,body,status,payload_json,provider_timestamp,created_at,sent_at)
+      VALUES(?,?,?,'outbound','text',?,'sent',?,?,?,?)`)
+      .bind(messageId,conversation.id,providerId||null,message,JSON.stringify(data),now,now,now).run();
+    await env.DB.prepare("UPDATE crm_conversations SET last_message_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(now,conversation.id).run();
+    await env.DB.prepare("UPDATE crm_contacts SET last_outbound_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=(SELECT contact_id FROM crm_conversations WHERE id=?)").bind(now,conversation.id).run();
+    try{await audit(env,user.id,"crm.message.send","crm_conversation",conversation.id,{messageId,providerId},request)}catch(error){console.error("[WOG CRM] Falha na auditoria da mensagem:",error?.message||error)}
+    return json({ok:true,messageId,providerMessageId:providerId,status:"sent"},201);
+  }
+  const crmConversationMatch=path.match(/^admin\/crm\/conversations\/([a-f0-9-]+)$/i);
+  if(crmConversationMatch && method==="PATCH"){
+    if(!await requirePermission(env,user,"crm","manage"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),status=text(body?.status,20),hasAssignedUser=Object.prototype.hasOwnProperty.call(body||{},"assignedUserId"),assignedUserId=body?.assignedUserId===null?null:text(body?.assignedUserId,80);
+    if(status&&!["open","pending","closed"].includes(status))return json({error:"Status de conversa inválido."},400);
+    if(assignedUserId){
+      const exists=await env.DB.prepare("SELECT id FROM admin_users WHERE id=? AND status='active'").bind(assignedUserId).first();
+      if(!exists)return json({error:"Atendente não encontrado."},404);
+    }
+    const result=await env.DB.prepare("UPDATE crm_conversations SET status=COALESCE(NULLIF(?,''),status),assigned_user_id=CASE WHEN ?=1 THEN ? ELSE assigned_user_id END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(status||"",hasAssignedUser?1:0,assignedUserId,crmConversationMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"Conversa não encontrada."},404);
+    return json({ok:true});
+  }
+  if(path==="admin/crm/stages" && method==="GET"){
+    if(!await requirePermission(env,user,"crm","view"))return json({error:"Permissão insuficiente."},403);
+    const result=await env.DB.prepare("SELECT id,name,sort_order,color FROM crm_pipeline_stages WHERE is_active=1 ORDER BY sort_order,name").all();
+    return json({stages:result.results||[]});
+  }
+  if(path==="admin/crm/leads" && method==="GET"){
+    if(!await requirePermission(env,user,"crm","view"))return json({error:"Permissão insuficiente."},403);
+    const result=await env.DB.prepare(`SELECT l.id,l.title,l.value_cents,l.source,l.notes,l.status,l.created_at,l.updated_at,
+      s.id stage_id,s.name stage_name,s.color stage_color,c.id contact_id,c.display_name,c.phone_e164,
+      v.id conversation_id
+      FROM crm_leads l JOIN crm_pipeline_stages s ON s.id=l.stage_id
+      JOIN crm_contacts c ON c.id=l.contact_id LEFT JOIN crm_conversations v ON v.id=l.conversation_id
+      ORDER BY l.updated_at DESC LIMIT 500`).all();
+    return json({leads:result.results||[]});
+  }
+  if(path==="admin/crm/leads" && method==="POST"){
+    if(!await requirePermission(env,user,"crm","manage"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),contactId=text(body?.contactId,80),stageId=text(body?.stageId,40)||"new",title=text(body?.title,180),rawValue=Number(body?.valueCents||0),valueCents=Number.isFinite(rawValue)?Math.max(0,Math.floor(rawValue)):0;
+    if(!contactId||!title)return json({error:"Informe contato e título da oportunidade."},400);
+    const contact=await env.DB.prepare("SELECT id FROM crm_contacts WHERE id=?").bind(contactId).first();
+    const stage=await env.DB.prepare("SELECT id FROM crm_pipeline_stages WHERE id=? AND is_active=1").bind(stageId).first();
+    if(!contact||!stage)return json({error:"Contato ou etapa do funil inválidos."},400);
+    const id=randomId();
+    await env.DB.prepare("INSERT INTO crm_leads(id,contact_id,conversation_id,stage_id,title,value_cents,source,notes) VALUES(?,?,?,?,?,?,?,?)")
+      .bind(id,contactId,body?.conversationId||null,stageId,title,valueCents,text(body?.source,40)||"manual",text(body?.notes,2000)).run();
+    await audit(env,user.id,"crm.lead.create","crm_lead",id,{contactId,stageId,valueCents},request);
+    return json({ok:true,id},201);
+  }
+  const crmLeadMatch=path.match(/^admin\/crm\/leads\/([a-f0-9-]+)$/i);
+  if(crmLeadMatch && method==="PATCH"){
+    if(!await requirePermission(env,user,"crm","manage"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),stageId=text(body?.stageId,40),status=text(body?.status,20),hasNotes=Object.prototype.hasOwnProperty.call(body||{},"notes"),notes=text(body?.notes,2000);
+    if(stageId&&!await env.DB.prepare("SELECT id FROM crm_pipeline_stages WHERE id=? AND is_active=1").bind(stageId).first())return json({error:"Etapa inválida."},400);
+    if(status&&!["open","won","lost"].includes(status))return json({error:"Status de oportunidade inválido."},400);
+    const result=await env.DB.prepare("UPDATE crm_leads SET stage_id=COALESCE(NULLIF(?,''),stage_id),status=COALESCE(NULLIF(?,''),status),notes=CASE WHEN ?=1 THEN ? ELSE notes END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(stageId,status,hasNotes?1:0,notes,crmLeadMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"Oportunidade não encontrada."},404);
+    await audit(env,user.id,"crm.lead.update","crm_lead",crmLeadMatch[1],{stageId,status},request);
+    return json({ok:true});
+  }
+
+  if(path==="admin/customers/marketing-audience" && method==="GET"){
+    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    const channel=["email","whatsapp"].includes(url.searchParams.get("channel"))?url.searchParams.get("channel"):"email";
+    const consentColumn=channel==="email"?"email_marketing_consent":"whatsapp_marketing_consent";
+    const contactColumn=channel==="email"?"a.email_normalized":"c.phone";
+    const verificationFilter=channel==="email"?"AND a.email_verified_at IS NOT NULL":"AND a.phone_verified_at IS NOT NULL";
+    const {results=[]}=await env.DB.prepare(`SELECT a.customer_id,c.name,${contactColumn} AS contact,a.birth_date,
+      a.email_marketing_consent,a.whatsapp_marketing_consent
+      FROM customer_accounts a JOIN customers c ON c.id=a.customer_id
+      WHERE a.status='active' AND a.${consentColumn}=1 ${verificationFilter}
+      ORDER BY c.name LIMIT 1000`).all();
+    return json({channel,customers:results});
+  }
+  if(path==="admin/customers/birthdays" && method==="GET"){
+    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    const month=String(Number(url.searchParams.get("month")||new Date().getMonth()+1)).padStart(2,"0");
+    if(!/^(0[1-9]|1[0-2])$/.test(month))return json({error:"Mês inválido."},400);
+    const {results=[]}=await env.DB.prepare(`SELECT c.id,c.name,c.email,c.phone,a.birth_date,
+      a.email_marketing_consent,a.whatsapp_marketing_consent
+      FROM customer_accounts a JOIN customers c ON c.id=a.customer_id
+      WHERE a.status='active' AND strftime('%m',a.birth_date)=?
+      ORDER BY strftime('%d',a.birth_date),c.name`).bind(month).all();
+    return json({month,customers:results});
+  }
+
+  if(path==="admin/customers/closure-requests" && method==="GET"){
+    if(!await requirePermission(env,user,"customers","manage"))return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare(`SELECT r.id,r.customer_account_id,r.status,r.created_at,r.updated_at,a.email_normalized AS email,c.name,c.phone
+      FROM customer_account_requests r JOIN customer_accounts a ON a.id=r.customer_account_id JOIN customers c ON c.id=a.customer_id
+      WHERE r.request_type='account_closure' ORDER BY r.created_at DESC LIMIT 200`).all();
+    return json({requests:results});
+  }
+  const closureRequestMatch=path.match(/^admin\/customers\/closure-requests\/([a-f0-9-]+)$/i);
+  if(closureRequestMatch && method==="PATCH"){
+    if(!await requirePermission(env,user,"customers","manage"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),decision=body?.decision;
+    if(!["approve","reject"].includes(decision))return json({error:"Informe approve ou reject."},400);
+    const requestId=closureRequestMatch[1];
+    const requestRow=await env.DB.prepare(`SELECT r.*,a.customer_id,a.email_normalized FROM customer_account_requests r
+      JOIN customer_accounts a ON a.id=r.customer_account_id WHERE r.id=? AND r.request_type='account_closure' AND r.status='pending'`).bind(requestId).first();
+    if(!requestRow)return json({error:"Solicitação pendente não encontrada."},404);
+    if(decision==="reject"){
+      await env.DB.batch([
+        env.DB.prepare("UPDATE customer_account_requests SET status='rejected',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,requestId),
+        env.DB.prepare("UPDATE customer_accounts SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(requestRow.previous_account_status||"active",requestRow.customer_account_id)
+      ]);
+      await audit(env,user.id,"customer.account_closure.rejected","customer_account",requestRow.customer_account_id,{requestId},request);
+      return json({ok:true,message:"Solicitação recusada. O status anterior da conta foi restaurado."});
+    }
+    const anonymizedEmail=`closed+${requestRow.customer_account_id}@privacy.invalid`;
+    await env.DB.batch([
+      env.DB.prepare("UPDATE customer_accounts SET email_normalized=?,password_hash=?,status='blocked',birth_date=NULL,email_marketing_consent=0,whatsapp_marketing_consent=0,email_consent_at=NULL,whatsapp_consent_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(anonymizedEmail,await passwordHash(b64url(crypto.getRandomValues(new Uint8Array(32)))),requestRow.customer_account_id),
+      env.DB.prepare("UPDATE customers SET name='Cliente com conta encerrada',email=?,phone=NULL,document_hash=NULL,status='inactive',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(anonymizedEmail,requestRow.customer_id),
+      env.DB.prepare("DELETE FROM customer_profiles WHERE customer_id=?").bind(requestRow.customer_id),
+      env.DB.prepare("DELETE FROM customer_addresses WHERE customer_id=?").bind(requestRow.customer_id),
+      env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(requestRow.customer_account_id),
+      env.DB.prepare("UPDATE customer_email_verifications SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(requestRow.customer_account_id),
+      env.DB.prepare("UPDATE customer_email_change_requests SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(requestRow.customer_account_id),
+      env.DB.prepare("UPDATE customer_password_resets SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(requestRow.customer_account_id),
+      env.DB.prepare("UPDATE customer_account_requests SET status='completed',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,requestId)
+    ]);
+    await audit(env,user.id,"customer.account_closure.completed","customer_account",requestRow.customer_account_id,{requestId,ordersPreserved:true},request);
+    return json({ok:true,message:"Conta encerrada e dados cadastrais anonimizados. Pedidos e registros que exigem conservação legal foram preservados."});
+  }
+
+  const customerAdminMatch=path.match(/^admin\/customers\/([a-f0-9-]+)$/i);
+  if(customerAdminMatch && method==="GET"){
+    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    const id=customerAdminMatch[1];
+    const [customer,profile,addresses,account,orders]=await Promise.all([
+      env.DB.prepare("SELECT id,name,email,phone,document_hash,status,created_at,updated_at FROM customers WHERE id=?").bind(id).first(),
+      env.DB.prepare("SELECT person_type,document_type,document_masked,legal_name,trade_name,state_registration,municipal_registration,taxpayer_indicator FROM customer_profiles WHERE customer_id=?").bind(id).first().catch(()=>null),
+      env.DB.prepare("SELECT id,address_label,address_type,recipient,postal_code,street,number,complement,district,city,state,is_default FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC,created_at DESC").bind(id).all(),
+      env.DB.prepare("SELECT id,status,email_verified_at,created_at,last_login_at FROM customer_accounts WHERE customer_id=?").bind(id).first(),
+      env.DB.prepare("SELECT id,order_number,status,payment_status,shipping_status,total_cents,created_at FROM orders WHERE customer_id=? ORDER BY created_at DESC LIMIT 200").bind(id).all()
+    ]);
+    if(!customer)return json({error:"Cliente não encontrado."},404);
+    return json({customer,profile:profile||null,addresses:addresses.results||[],account:account||null,orders:orders.results||[]});
+  }
+  if(customerAdminMatch && method==="PUT"){
+    if(!await requirePermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
+    const id=customerAdminMatch[1],body=await requireBody(request);if(!body)return json({error:"Dados inválidos."},400);
+    const existing=await env.DB.prepare("SELECT id,email FROM customers WHERE id=?").bind(id).first();if(!existing)return json({error:"Cliente não encontrado."},404);
+    const name=text(body.name,160),phone=text(body.phone,30),email=text(body.email,190).toLowerCase();
+    if(!name||!/^\\S+@\\S+\\.\\S+$/.test(email)||!normalizePhoneE164(phone))return json({error:"Informe nome, e-mail e telefone válidos."},400);
+    const account=await env.DB.prepare("SELECT id,email_normalized FROM customer_accounts WHERE customer_id=?").bind(id).first();
+    let emailChangePending=false;
+    if(account&&email!==String(account.email_normalized||"").toLowerCase()){
+      const duplicate=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=? AND id<>?").bind(email,account.id).first();
+      if(duplicate)return json({error:"O e-mail informado já pertence a outra conta."},409);
+      const token=b64url(crypto.getRandomValues(new Uint8Array(32)));
+      await env.DB.prepare("UPDATE customer_email_change_requests SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(account.id).run();
+      await env.DB.prepare("INSERT INTO customer_email_change_requests(id,customer_account_id,new_email_normalized,token_hash,expires_at) VALUES(?,?,?,?,datetime('now','+24 hours'))").bind(randomId(),account.id,email,await sha256(token)).run();
+      const link=new URL("/minha-conta/verificar-email/",request.url);link.searchParams.set("token",token);link.searchParams.set("change","1");
+      const sent=await sendCustomerEmail(env,{to:email,subject:"Confirme a atualização do e-mail — WOG COMPUTER",text:`A administração solicitou a atualização do e-mail da sua conta. Confirme em até 24 horas: ${link.toString()}`,html:`<p>A administração solicitou a atualização do e-mail da sua conta WOG COMPUTER.</p><p><a href="${link.toString()}">Confirmar novo e-mail</a></p>`});
+      if(!sent.sent)return json({error:sent.configured?"Não foi possível enviar a confirmação para o novo e-mail.":"O serviço de e-mail não está configurado."},503);
+      emailChangePending=true;
+    }
+    const oldProfile=await env.DB.prepare("SELECT * FROM customer_profiles WHERE customer_id=?").bind(id).first().catch(()=>null);
+    const personType=["individual","company"].includes(body.personType)?body.personType:(oldProfile?.person_type||"individual");
+    const legalName=body.legalName!==undefined?(text(body.legalName,180)||null):(oldProfile?.legal_name||null),
+      tradeName=body.tradeName!==undefined?(text(body.tradeName,180)||null):(oldProfile?.trade_name||null),
+      stateRegistration=body.stateRegistration!==undefined?(text(body.stateRegistration,40)||null):(oldProfile?.state_registration||null),
+      municipalRegistration=body.municipalRegistration!==undefined?(text(body.municipalRegistration,40)||null):(oldProfile?.municipal_registration||null),
+      taxpayerIndicator=["contributor","exempt","non_contributor"].includes(body.taxpayerIndicator)?body.taxpayerIndicator:(oldProfile?.taxpayer_indicator||null);
+    if(personType==="company"&&!legalName)return json({error:"Informe a razão social para pessoa jurídica."},400);
+    let documentEnc=oldProfile?.document_enc||null,documentHash=oldProfile?.document_hash||null,documentMasked=oldProfile?.document_masked||null,documentType=oldProfile?.document_type||null;
+    const digits=String(body.document||"").replace(/\\D/g,"");
+    if(digits){if(!isValidCpfCnpj(digits))return json({error:"CPF/CNPJ inválido."},400);if(!env.WOG_PII_ENCRYPTION_KEY)return json({error:"Chave de proteção fiscal não configurada."},503);documentType=digits.length===11?"cpf":"cnpj";documentEnc=await wogPiiEncrypt(env,digits);documentHash=await sha256(digits);documentMasked=digits.length===11?digits.replace(/^(\\d{3})\\d{6}(\\d{2})$/,"$1.***.***-$2"):digits.replace(/^(\\d{2})\\d{8}(\\d{4})$/,"$1.****.****/$2");}
+    await env.DB.prepare("UPDATE customers SET name=?,email=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,account?existing.email:email,phone,id).run();
+    await env.DB.prepare(`INSERT INTO customer_profiles(customer_id,person_type,document_type,document_enc,document_hash,document_masked,legal_name,trade_name,state_registration,municipal_registration,taxpayer_indicator)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(customer_id) DO UPDATE SET person_type=excluded.person_type,document_type=excluded.document_type,document_enc=excluded.document_enc,document_hash=excluded.document_hash,document_masked=excluded.document_masked,legal_name=excluded.legal_name,trade_name=excluded.trade_name,state_registration=excluded.state_registration,municipal_registration=excluded.municipal_registration,taxpayer_indicator=excluded.taxpayer_indicator,updated_at=CURRENT_TIMESTAMP`)
+      .bind(id,personType,documentType,documentEnc,documentHash,documentMasked,legalName,tradeName,stateRegistration,municipalRegistration,taxpayerIndicator);
+    if(account)await env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(account.id).run();
+    await env.DB.prepare("INSERT INTO customer_profile_audit(id,customer_id,actor_type,actor_id,action,changed_fields_json,ip_hash) VALUES(?,? ,'admin',?,'admin.profile.update',?,?)").bind(randomId(),id,user.id,JSON.stringify(["name","phone","personType","document","legalName","tradeName","stateRegistration","municipalRegistration","taxpayerIndicator",...(emailChangePending?["email_change_requested"]:[])]),await ipHash(request)).run();
+    await audit(env,user.id,"customer.profile.update","customer",id,{fields:["name","phone","personType","document","legalName","tradeName","stateRegistration","municipalRegistration","taxpayerIndicator"],emailChangePending},request);
+    return json({ok:true,message:emailChangePending?"Dados atualizados. Enviamos uma confirmação para o novo e-mail; ele só será alterado após a validação.":"Dados cadastrais atualizados. Sessões do cliente foram encerradas por segurança."});
   }
   if (path === "admin/customers" && method === "GET") {
     if (!await requirePermission(env,user,"customers","view")) return json({error:"Permissão insuficiente."},403);
@@ -1675,7 +2559,9 @@ async function route(request, env) {
   if (path === "admin/users" && method === "GET") {
     if (!await requirePermission(env,user,"users","view")) return json({error:"Permissão insuficiente."},403);
     const {results=[]}=await env.DB.prepare(`SELECT u.id,u.email,u.full_name,u.status,u.last_login_at,u.created_at,
-      GROUP_CONCAT(r.name, ', ') AS roles FROM admin_users u LEFT JOIN user_roles ur ON ur.user_id=u.id
+      GROUP_CONCAT(r.name, ', ') AS roles,GROUP_CONCAT(r.id, ',') AS role_ids,
+      MAX(CASE WHEN r.is_system=1 AND lower(trim(r.name))='superadministrador' THEN 1 ELSE 0 END) AS is_superadmin
+      FROM admin_users u LEFT JOIN user_roles ur ON ur.user_id=u.id
       LEFT JOIN roles r ON r.id=ur.role_id GROUP BY u.id ORDER BY u.created_at DESC`).all();
     return json({users:results});
   }
@@ -1689,7 +2575,7 @@ async function route(request, env) {
       return json({error:"Informe nome, e-mail válido, senha de pelo menos 12 caracteres e perfil."},400);
     const role=await env.DB.prepare("SELECT id,is_system FROM roles WHERE id=?").bind(roleId).first();
     if (!role) return json({error:"Perfil não encontrado."},404);
-    const actorIsSuper=!!(await env.DB.prepare("SELECT 1 AS ok FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.is_system=1 LIMIT 1").bind(user.id).first());
+    const actorIsSuper=await isSuperAdministrator(env,user.id);
     if(role.is_system && !actorIsSuper) return json({error:"Somente o Superadministrador pode atribuir o perfil de Superadministrador."},403);
     const id=randomId();
     try {
@@ -1707,12 +2593,32 @@ async function route(request, env) {
     if (!await requirePermission(env,user,"users","update")) return json({error:"Permissão insuficiente."},403);
     const id=userMatch[1], body=await requireBody(request);
     if (!body || id===user.id) return json({error:"Não é possível alterar a própria conta por esta rota."},400);
-    const status=["active","blocked","invited"].includes(body.status)?body.status:null;
-    if (!status) return json({error:"Status inválido."},400);
-    const result=await env.DB.prepare("UPDATE admin_users SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(status,id).run();
-    if (!result.meta?.changes) return json({error:"Usuário não encontrado."},404);
-    if (status!=="active") await env.DB.prepare("UPDATE admin_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=? AND revoked_at IS NULL").bind(id).run();
-    await audit(env,user.id,"user.status.update","admin_user",id,{status},request);
+    const target=await env.DB.prepare(`SELECT u.id,MAX(CASE WHEN r.is_system=1 AND lower(trim(r.name))='superadministrador' THEN 1 ELSE 0 END) AS is_superadmin
+      FROM admin_users u LEFT JOIN user_roles ur ON ur.user_id=u.id LEFT JOIN roles r ON r.id=ur.role_id
+      WHERE u.id=? GROUP BY u.id`).bind(id).first();
+    if(!target)return json({error:"Usuário não encontrado."},404);
+    if(target.is_superadmin)return json({error:"A conta do Superadministrador é protegida e não pode ser bloqueada nem rebaixada por esta rotina."},403);
+    const status=body.status===undefined?null:(["active","blocked","invited"].includes(body.status)?body.status:null);
+    const roleId=body.roleId===undefined?null:text(body.roleId,80);
+    if(body.status!==undefined&&!status)return json({error:"Status inválido."},400);
+    if(body.roleId!==undefined&&!roleId)return json({error:"Selecione um perfil válido."},400);
+    if(status){
+      await env.DB.prepare("UPDATE admin_users SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(status,id).run();
+      if(status!=="active")await env.DB.prepare("UPDATE admin_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=? AND revoked_at IS NULL").bind(id).run();
+      await audit(env,user.id,"user.status.update","admin_user",id,{status},request);
+    }
+    if(roleId){
+      const role=await env.DB.prepare("SELECT id,is_system,name FROM roles WHERE id=?").bind(roleId).first();
+      if(!role)return json({error:"Perfil não encontrado."},404);
+      if(role.is_system && !(await isSuperAdministrator(env,user.id)))return json({error:"Somente o Superadministrador pode atribuir esse perfil."},403);
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM user_roles WHERE user_id=?").bind(id),
+        env.DB.prepare("INSERT INTO user_roles(user_id,role_id) VALUES(?,?)").bind(id,roleId)
+      ]);
+      await env.DB.prepare("UPDATE admin_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=? AND revoked_at IS NULL").bind(id).run();
+      await audit(env,user.id,"user.role.update","admin_user",id,{roleId,roleName:role.name},request);
+    }
+    if(!status&&!roleId)return json({error:"Nenhuma alteração informada."},400);
     return json({ok:true});
   }
   if (path === "admin/roles" && method === "GET") {

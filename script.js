@@ -10,7 +10,7 @@
 // ======================================================
 
 const WOG_CONFIG = {
-  whatsappNumber: "5527997589719",
+  whatsappNumber: "5527996660570",
   measurementId: "G-Y3W56JDHZ1",
   sectionThreshold: 0.40,
   trackSectionsOnce: true
