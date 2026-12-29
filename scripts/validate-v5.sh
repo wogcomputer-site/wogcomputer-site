@@ -280,7 +280,7 @@ echo 'CRM Omnichannel inbox, 24-hour reply guard, sales pipeline and email-first
 echo 'Contact validation expressions and verified-channel audience guards: OK'
 
 # V5.2.5 — permissões CRM independentes do módulo Clientes e identidade visual WOG.
-grep -q 'hasPermission(env,user.id,"crm","view")' 'functions/api/[[path]].js'
+grep -q 'requirePermission(env,user,"crm","view")' 'functions/api/[[path]].js'
 grep -q 'requirePermission(env,user,"crm","reply")' 'functions/api/[[path]].js'
 grep -q 'requirePermission(env,user,"crm","manage")' 'functions/api/[[path]].js'
 grep -q 'admin/crm/access' 'functions/api/[[path]].js'
