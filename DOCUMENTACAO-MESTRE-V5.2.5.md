@@ -274,3 +274,13 @@ A V5.2.5 só pode ser declarada concluída/publicada quando os testes funcionais
 
 ### Roadmap comercial além da entrega atual
 Os itens abaixo são planejados, não devem ser anunciados como ativos até serem implementados e homologados: catálogo com variações e filtros avançados; busca com sinônimos; avaliações verificadas e moderação; comparador; cupons e campanhas; kits e recomendações; recuperação consentida de carrinho por e-mail/WhatsApp; checkout convidado e simplificado; Pix com estado e expiração; parcelamento real conforme configuração do gateway; múltiplos endereços; rastreamento integrado por transportadora; devoluções/trocas e direito de arrependimento; notas fiscais; antifraude; conciliação; SEO de produto e dados estruturados; acessibilidade; analytics de funil; integração de canais e marketplaces. Cada recurso requer auditoria de dados, provedor, custos, obrigações legais e testes próprios.
+
+## 9. Governança de usuários e permissões — revisão complementar
+
+- O Superadministrador é identificado exclusivamente pelo papel protegido `is_system=1` e nome `Superadministrador`; perfis de sistema genéricos não recebem bypass.
+- `requirePermission` e `requireBusinessPermission` reconhecem o Superadministrador e concedem acesso integral no backend. Todos os demais usuários precisam do grant específico `módulo:ação`.
+- A sessão administrativa devolve todas as permissões cadastradas ao Superadministrador para compatibilidade da interface; aos demais devolve somente as permissões atribuídas.
+- O painel permite editar perfis personalizados, ativar/desativar permissões por módulo e reatribuir perfil aos operadores. A troca de perfil revoga sessões anteriores para que os novos privilégios sejam carregados no próximo login.
+- O papel do Superadministrador é protegido: não pode ser editado, rebaixado ou bloqueado pela rotina de operadores. A atribuição desse papel é restrita ao próprio Superadministrador.
+- Alterações de perfil, status e permissões são registradas na auditoria administrativa.
+- A validação estática inclui verificações da regra de Superadministrador, editor de perfis e reatribuição de usuários. Ainda é obrigatória a homologação funcional de perfis distintos e tentativas de acesso direto às APIs.
