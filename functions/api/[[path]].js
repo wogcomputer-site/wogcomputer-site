@@ -1968,6 +1968,75 @@ async function route(request, env) {
     return json({month,customers:results});
   }
 
+  if(path==="admin/customers/closure-requests" && method==="GET"){
+    if(!await requirePermission(env,user,"customers","manage"))return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare(`SELECT r.id,r.customer_account_id,r.status,r.created_at,r.updated_at,a.email_normalized AS email,c.name,c.phone
+      FROM customer_account_requests r JOIN customer_accounts a ON a.id=r.customer_account_id JOIN customers c ON c.id=a.customer_id
+      WHERE r.request_type='account_closure' ORDER BY r.created_at DESC LIMIT 200`).all();
+    return json({requests:results});
+  }
+  const closureRequestMatch=path.match(/^admin\/customers\/closure-requests\/([a-f0-9-]+)$/i);
+  if(closureRequestMatch && method==="PATCH"){
+    if(!await requirePermission(env,user,"customers","manage"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),decision=body?.decision;
+    if(!["approve","reject"].includes(decision))return json({error:"Informe approve ou reject."},400);
+    const requestId=closureRequestMatch[1];
+    const requestRow=await env.DB.prepare(`SELECT r.*,a.customer_id,a.email_normalized FROM customer_account_requests r
+      JOIN customer_accounts a ON a.id=r.customer_account_id WHERE r.id=? AND r.request_type='account_closure' AND r.status='pending'`).bind(requestId).first();
+    if(!requestRow)return json({error:"Solicitação pendente não encontrada."},404);
+    if(decision==="reject"){
+      await env.DB.batch([
+        env.DB.prepare("UPDATE customer_account_requests SET status='rejected',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,requestId),
+        env.DB.prepare("UPDATE customer_accounts SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(requestRow.previous_account_status||"active",requestRow.customer_account_id)
+      ]);
+      await audit(env,user.id,"customer.account_closure.rejected","customer_account",requestRow.customer_account_id,{requestId},request);
+      return json({ok:true,message:"Solicitação recusada. O status anterior da conta foi restaurado."});
+    }
+    const anonymizedEmail=`closed+${requestRow.customer_account_id}@privacy.invalid`;
+    await env.DB.batch([
+      env.DB.prepare("UPDATE customer_accounts SET email_normalized=?,password_hash=?,status='blocked',birth_date=NULL,email_marketing_consent=0,whatsapp_marketing_consent=0,email_consent_at=NULL,whatsapp_consent_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(anonymizedEmail,await passwordHash(b64url(crypto.getRandomValues(new Uint8Array(32)))),requestRow.customer_account_id),
+      env.DB.prepare("UPDATE customers SET name='Cliente com conta encerrada',email=?,phone=NULL,document_hash=NULL,status='inactive',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(anonymizedEmail,requestRow.customer_id),
+      env.DB.prepare("DELETE FROM customer_profiles WHERE customer_id=?").bind(requestRow.customer_id),
+      env.DB.prepare("DELETE FROM customer_addresses WHERE customer_id=?").bind(requestRow.customer_id),
+      env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(requestRow.customer_account_id),
+      env.DB.prepare("UPDATE customer_email_verifications SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(requestRow.customer_account_id),
+      env.DB.prepare("UPDATE customer_email_change_requests SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(requestRow.customer_account_id),
+      env.DB.prepare("UPDATE customer_password_resets SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(requestRow.customer_account_id),
+      env.DB.prepare("UPDATE customer_account_requests SET status='completed',reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(user.id,requestId)
+    ]);
+    await audit(env,user.id,"customer.account_closure.completed","customer_account",requestRow.customer_account_id,{requestId,ordersPreserved:true},request);
+    return json({ok:true,message:"Conta encerrada e dados cadastrais anonimizados. Pedidos e registros que exigem conservação legal foram preservados."});
+  }
+
+  const customerAdminMatch=path.match(/^admin\/customers\/([a-f0-9-]+)$/i);
+  if(customerAdminMatch && method==="GET"){
+    if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
+    const id=customerAdminMatch[1];
+    const [customer,profile,addresses,account,orders]=await Promise.all([
+      env.DB.prepare("SELECT id,name,email,phone,document_hash,status,created_at,updated_at FROM customers WHERE id=?").bind(id).first(),
+      env.DB.prepare("SELECT person_type,document_type,document_masked,legal_name,trade_name,state_registration,municipal_registration,taxpayer_indicator FROM customer_profiles WHERE customer_id=?").bind(id).first().catch(()=>null),
+      env.DB.prepare("SELECT id,address_label,address_type,recipient,postal_code,street,number,complement,district,city,state,is_default FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC,created_at DESC").bind(id).all(),
+      env.DB.prepare("SELECT id,status,email_verified_at,created_at,last_login_at FROM customer_accounts WHERE customer_id=?").bind(id).first(),
+      env.DB.prepare("SELECT id,order_number,status,payment_status,shipping_status,total_cents,created_at FROM orders WHERE customer_id=? ORDER BY created_at DESC LIMIT 200").bind(id).all()
+    ]);
+    if(!customer)return json({error:"Cliente não encontrado."},404);
+    return json({customer,profile:profile||null,addresses:addresses.results||[],account:account||null,orders:orders.results||[]});
+  }
+  if(customerAdminMatch && method==="PUT"){
+    if(!await requirePermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
+    const id=customerAdminMatch[1],body=await requireBody(request);if(!body)return json({error:"Dados inválidos."},400);
+    const existing=await env.DB.prepare("SELECT id FROM customers WHERE id=?").bind(id).first();if(!existing)return json({error:"Cliente não encontrado."},404);
+    const name=text(body.name,160),phone=text(body.phone,30),email=text(body.email,190).toLowerCase();
+    if(!name||!/^\\S+@\\S+\\.\\S+$/.test(email)||!normalizePhoneE164(phone))return json({error:"Informe nome, e-mail e telefone válidos."},400);
+    const account=await env.DB.prepare("SELECT id FROM customer_accounts WHERE customer_id=?").bind(id).first();
+    const duplicate=account?await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=? AND id<>?").bind(email,account.id).first():null;
+    if(duplicate)return json({error:"O e-mail informado já pertence a outra conta."},409);
+    await env.DB.prepare("UPDATE customers SET name=?,email=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,email,phone,id).run();
+    if(account){await env.DB.prepare("UPDATE customer_accounts SET email_normalized=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(email,account.id).run();await env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(account.id).run();}
+    await env.DB.prepare("INSERT INTO customer_profile_audit(id,customer_id,actor_type,actor_id,action,changed_fields_json,ip_hash) VALUES(?,? ,'admin',?,'admin.profile.update',?,?)").bind(randomId(),id,user.id,JSON.stringify(["name","email","phone"]),await ipHash(request)).run();
+    await audit(env,user.id,"customer.profile.update","customer",id,{fields:["name","email","phone"]},request);
+    return json({ok:true,message:"Dados cadastrais atualizados. Sessões do cliente foram encerradas por segurança."});
+  }
   if (path === "admin/customers" && method === "GET") {
     if (!await requirePermission(env,user,"customers","view")) return json({error:"Permissão insuficiente."},403);
     const q=String(url.searchParams.get("q")||"").trim().slice(0,120), like="%"+q+"%";
