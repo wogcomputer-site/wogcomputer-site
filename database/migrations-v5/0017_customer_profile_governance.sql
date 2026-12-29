@@ -22,8 +22,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_customer_profiles_document_hash
 ALTER TABLE customer_addresses ADD COLUMN address_label TEXT;
 ALTER TABLE customer_addresses ADD COLUMN address_type TEXT NOT NULL DEFAULT 'delivery'
   CHECK(address_type IN ('delivery','billing','both'));
-ALTER TABLE customer_addresses ADD COLUMN created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP;
-ALTER TABLE customer_addresses ADD COLUMN updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE customer_addresses ADD COLUMN created_at TEXT NOT NULL DEFAULT '1970-01-01 00:00:00';
+ALTER TABLE customer_addresses ADD COLUMN updated_at TEXT NOT NULL DEFAULT '1970-01-01 00:00:00';
 CREATE INDEX IF NOT EXISTS idx_customer_addresses_customer_default
   ON customer_addresses(customer_id,is_default);
 
