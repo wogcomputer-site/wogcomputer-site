@@ -120,14 +120,16 @@ async function hasPermission(env, userId, module, action) {
     .bind(userId, module, action).first();
   return !!row;
 }
-async function requirePermission(env, user, module, action) {
-  return user && await hasPermission(env, user.id, module, action);
+async function isSuperAdministrator(env,userId){
+  if(!userId)return false;
+  const row=await env.DB.prepare("SELECT 1 AS ok FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.is_system=1 AND lower(trim(r.name))='superadministrador' LIMIT 1").bind(userId).first();
+  return !!row;
+}
+async function requirePermission(env,user,module,action){
+  return !!user && (await isSuperAdministrator(env,user.id) || await hasPermission(env,user.id,module,action));
 }
 async function requireBusinessPermission(env,user,module,action){
-  if(!user)return false;
-  if(await hasPermission(env,user.id,module,action))return true;
-  const system=await env.DB.prepare("SELECT 1 AS ok FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.is_system=1 LIMIT 1").bind(user.id).first();
-  return !!system;
+  return requirePermission(env,user,module,action);
 }
 async function requireBody(request) {
   const body = await request.json().catch(() => null);
