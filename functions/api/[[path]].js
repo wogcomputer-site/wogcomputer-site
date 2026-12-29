@@ -904,10 +904,42 @@ async function route(request, env) {
     if(!result.sent)return json({error:result.configured?"Não foi possível enviar o e-mail. Tente novamente mais tarde.":"O envio de e-mail ainda não está configurado."},503);
     return json({ok:true,message:"Enviamos um novo link de confirmação para seu e-mail."});
   }
+  if(path==="customer/account/email-change/request" && method==="POST"){
+    const customer=await currentCustomer(request,env);if(!customer)return json({error:"Faça login para continuar."},401);
+    const body=await requireBody(request),newEmail=text(body?.newEmail,190).toLowerCase(),password=String(body?.password||"");
+    if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(newEmail)||!password)return json({error:"Informe um novo e-mail válido e confirme sua senha."},400);
+    const account=await env.DB.prepare("SELECT password_hash FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    if(!account||!await verifyPassword(password,account.password_hash))return json({error:"Senha incorreta. O e-mail não foi alterado."},403);
+    if(newEmail===customer.email.toLowerCase())return json({error:"Este já é o e-mail atual da conta."},400);
+    const duplicate=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=? AND id<>?").bind(newEmail,customer.account_id).first();
+    if(duplicate)return json({error:"Este e-mail já está vinculado a outra conta."},409);
+    const token=b64url(crypto.getRandomValues(new Uint8Array(32)));
+    await env.DB.prepare("UPDATE customer_email_change_requests SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(customer.account_id).run();
+    await env.DB.prepare("INSERT INTO customer_email_change_requests(id,customer_account_id,new_email_normalized,token_hash,expires_at) VALUES(?,?,?,?,datetime('now','+24 hours'))")
+      .bind(randomId(),customer.account_id,newEmail,await sha256(token)).run();
+    const link=new URL("/minha-conta/verificar-email/",request.url);link.searchParams.set("token",token);link.searchParams.set("change","1");
+    const sent=await sendCustomerEmail(env,{to:newEmail,subject:"Confirme seu novo e-mail — WOG COMPUTER",text:`Para confirmar a alteração do e-mail da sua conta WOG COMPUTER, acesse este link em até 24 horas: ${link.toString()} Se você não solicitou a alteração, ignore esta mensagem.`,html:`<p>Confirme o novo endereço de e-mail da sua conta WOG COMPUTER.</p><p><a href="${link.toString()}">Confirmar novo e-mail</a></p><p>O link expira em 24 horas.</p>`});
+    if(!sent.sent)return json({error:sent.configured?"Não foi possível enviar a confirmação. Tente novamente mais tarde.":"O serviço de e-mail não está configurado."},503);
+    return json({ok:true,message:"Enviamos um link de confirmação para o novo e-mail. O endereço atual continua válido até a confirmação."});
+  }
   if(path==="customer/account/email-verification/confirm" && method==="POST"){
     const body=await requireBody(request),token=text(body?.token,180);
     if(!token)return json({error:"Link de confirmação inválido."},400);
     const tokenHash=await sha256(token);
+    const change=await env.DB.prepare(`SELECT r.id,r.customer_account_id,r.new_email_normalized FROM customer_email_change_requests r
+      JOIN customer_accounts a ON a.id=r.customer_account_id WHERE r.token_hash=? AND r.used_at IS NULL AND r.expires_at>CURRENT_TIMESTAMP AND a.status='active'`).bind(tokenHash).first();
+    if(change){
+      const duplicate=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=? AND id<>?").bind(change.new_email_normalized,change.customer_account_id).first();
+      if(duplicate)return json({error:"Este e-mail já foi utilizado por outra conta. Solicite uma nova alteração."},409);
+      await env.DB.batch([
+        env.DB.prepare("UPDATE customer_accounts SET email_normalized=?,email_verified_at=CURRENT_TIMESTAMP,email_marketing_consent=0,email_consent_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(change.new_email_normalized,change.customer_account_id),
+        env.DB.prepare("UPDATE customers SET email=?,updated_at=CURRENT_TIMESTAMP WHERE id=(SELECT customer_id FROM customer_accounts WHERE id=?)").bind(change.new_email_normalized,change.customer_account_id),
+        env.DB.prepare("UPDATE customer_email_change_requests SET used_at=CURRENT_TIMESTAMP WHERE id=?").bind(change.id),
+        env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(change.customer_account_id)
+      ]);
+      await recordCustomerConsent(env,change.customer_account_id,"email",false,request);
+      return json({ok:true,message:"Novo e-mail confirmado. Entre novamente com o endereço atualizado."},200,{"set-cookie":customerCookie("",0)});
+    }
     const row=await env.DB.prepare(`SELECT v.id,v.customer_account_id FROM customer_email_verifications v
       JOIN customer_accounts a ON a.id=v.customer_account_id
       WHERE v.token_hash=? AND v.used_at IS NULL AND v.expires_at>CURRENT_TIMESTAMP AND a.status='active'`).bind(tokenHash).first();
