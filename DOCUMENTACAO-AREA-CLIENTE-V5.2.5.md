@@ -198,3 +198,14 @@ A evolução do comércio V5.2.5 reutiliza a autenticação e as tabelas de carr
 
 ### Limites e requisitos para homologação
 A migration 0016 já está aplicada no D1 Preview conforme histórico remoto de 28/12/2026. A homologação funcional dos novos fluxos ainda depende de testes de persistência anônima, mesclagem pós-login, dois dispositivos, isolamento de pedidos entre contas, favoritos e estoque insuficiente. Não alterar D1 Production antes da auditoria e backup.
+
+## Complemento cadastral — migration 0017 (em desenvolvimento/homologação)
+
+- Perfil PF/PJ com CPF/CNPJ criptografado, razão social, nome fantasia, inscrições e indicador de contribuinte.
+- Agenda de endereços com múltiplos registros, identificação e finalidade de entrega/cobrança.
+- Alteração de e-mail por link de confirmação enviado ao novo endereço; senha atual exigida na solicitação.
+- Solicitação de encerramento da conta com bloqueio de sessão e análise administrativa.
+- Auditoria de alterações cadastrais e permissões administrativas específicas para criar, atualizar, excluir/anonimizar e gerenciar solicitações.
+- Migration `0017_customer_profile_governance.sql` ainda pendente no Preview. Não publicar em produção.
+
+Os dados fiscais devem ser validados conforme operação, regime tributário, UF, produto e regras do documento fiscal. CPF/CNPJ cadastrado não substitui a validação fiscal nem os dados específicos exigidos por cada integração.
