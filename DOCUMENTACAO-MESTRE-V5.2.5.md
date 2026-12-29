@@ -303,3 +303,6 @@ Observações de segurança:
 - Alteração de telefone invalida a verificação anterior. Alteração de e-mail requer confirmação no novo endereço e encerra sessões antigas.
 - A solicitação de encerramento não apaga imediatamente pedidos, pagamentos ou documentos fiscais. A decisão de anonimização deve respeitar retenção legal e regulatória.
 - O painel de clientes já dispõe de API de consulta/atualização e solicitações; a interface administrativa completa para edição de todos os campos e endereços ainda precisa ser finalizada antes da homologação final.
+### Regra de compra com cadastro completo
+
+O endpoint `POST /api/store/checkout` exige sessão autenticada e e-mail confirmado da Área do Cliente. Antes de criar pedido, exige documento CPF/CNPJ válido protegido em `customer_profiles` e ao menos um endereço salvo em `customer_addresses`. O documento é copiado criptografado para o pedido como snapshot fiscal; a alteração posterior do perfil não altera pedidos anteriores. A loja continua permitindo navegação e pesquisa sem login. A regra deve ser homologada com PF, PJ, retirada e entrega.
