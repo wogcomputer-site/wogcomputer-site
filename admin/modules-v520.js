@@ -45,7 +45,11 @@
       ["orders","▧","Pedidos e Vendas","Ciclo de vendas"],
       ["security","⚙","Administração e Segurança","Acessos e auditoria"]
     ];
-    nav.innerHTML = definitions.map(([id,icon,label]) =>
+    const permissionModules={home:["dashboard"],products:["products"],crm:["customers"],logistics:["shipments"],finance:["finance"],suppliers:["suppliers"],orders:["orders"],security:["users","roles","audit","settings"]};
+    const grants=window.__wogAdminPermissions||[];
+    const canView=id=>!!window.__wogIsSuperAdmin||(permissionModules[id]||[]).some(module=>grants.some(p=>p.module===module&&p.action==="view"));
+    const visibleDefinitions=definitions.filter(([id])=>canView(id));
+    nav.innerHTML = visibleDefinitions.map(([id,icon,label]) =>
       '<button type="button" data-v520-module="'+id+'"><span class="nav-icon" aria-hidden="true">'+icon+'</span>'+label+'</button>'
     ).join("");
     const pages = {
