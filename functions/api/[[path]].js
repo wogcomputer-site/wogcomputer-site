@@ -1450,21 +1450,22 @@ async function route(request, env) {
     if(!body)return json({error:"Dados inválidos."},400);
     if(!env.MP_ACCESS_TOKEN)return json({error:"Pagamento ainda não configurado. O administrador deve cadastrar as credenciais do Mercado Pago."},503);
     const authenticatedCustomer=await currentCustomer(request,env);
+    if(!authenticatedCustomer)return json({error:"Para concluir uma compra, entre ou crie sua conta na Área do Cliente."},401);
     const suppliedCustomer=body.customer||{};
-    const customer=authenticatedCustomer
-      ? {name:authenticatedCustomer.name,email:authenticatedCustomer.email,phone:authenticatedCustomer.phone,document:suppliedCustomer.document}
-      : suppliedCustomer;
-    const name=text(customer.name,160), email=text(customer.email,190).toLowerCase(), phone=text(customer.phone,30);
-    if(!name||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!phone)return json({error:"Informe nome, e-mail e telefone válidos."},400);
-    const recipientDocument=String(customer.document||"").replace(/\D/g,"");
-    const recipientDocumentType=recipientDocument.length===11?"cpf":recipientDocument.length===14?"cnpj":"";
-    if(body.shipping?.method==="melhor_envio"&&!isValidCpfCnpj(recipientDocument))
-      return json({error:"Informe um CPF ou CNPJ válido do destinatário para a entrega pelo Melhor Envio."},400);
+    const customerProfile=await env.DB.prepare("SELECT person_type,document_type,document_enc,document_masked FROM customer_profiles WHERE customer_id=?").bind(authenticatedCustomer.customer_id).first().catch(()=>null);
+    if(!customerProfile?.document_enc)return json({error:"Complete seu cadastro com CPF/CNPJ na Área do Cliente antes de concluir a compra."},409);
+    const addressCount=await env.DB.prepare("SELECT COUNT(*) AS total FROM customer_addresses WHERE customer_id=?").bind(authenticatedCustomer.customer_id).first();
+    if(Number(addressCount?.total||0)<1)return json({error:"Cadastre ao menos um endereço na Área do Cliente antes de concluir a compra."},409);
+    const customer={name:authenticatedCustomer.name,email:authenticatedCustomer.email,phone:authenticatedCustomer.phone,document:suppliedCustomer.document};
+    const name=text(customer.name,160),email=text(customer.email,190).toLowerCase(),phone=text(customer.phone,30);
+    if(!name||! /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!phone)return json({error:"Confira nome, e-mail e telefone do cadastro."},400);
+    let recipientDocument=String(customer.document||"").replace(/\\D/g,"");
+    if(!recipientDocument){try{recipientDocument=await wogPiiDecrypt(env,customerProfile.document_enc)}catch(error){console.error("[WOG] Falha ao ler documento fiscal cadastrado:",error?.message||error);return json({error:"Não foi possível ler com segurança o CPF/CNPJ cadastrado. Atualize seu cadastro ou contate a administração."},503)}}
+    if(!isValidCpfCnpj(recipientDocument))return json({error:"O CPF/CNPJ do cadastro está inválido. Atualize os dados antes de concluir a compra."},409);
+    const recipientDocumentType=recipientDocument.length===11?"cpf":"cnpj";
     let recipientDocumentEnc=null;
-    if(recipientDocument&&body.shipping?.method==="melhor_envio"){
-      try{recipientDocumentEnc=await wogPiiEncrypt(env,recipientDocument)}
-      catch(error){console.error("[WOG] Falha ao proteger documento fiscal:",error?.message||error);return json({error:"Não foi possível proteger os dados fiscais. O pedido não foi criado; contate a administração."},503)}
-    }
+    try{recipientDocumentEnc=await wogPiiEncrypt(env,recipientDocument)}
+    catch(error){console.error("[WOG] Falha ao proteger documento fiscal:",error?.message||error);return json({error:"Não foi possível proteger os dados fiscais. O pedido não foi criado; contate a administração."},503)}
     const method=["pix","credit_card","debit_card","boleto"].includes(body.paymentMethod)?body.paymentMethod:"pix";
     const paymentSetting=await env.DB.prepare("SELECT value_json FROM store_settings WHERE key='payment_methods'").first();
     let enabledMethods={pix:true,credit_card:true,debit_card:true,boleto:true};
