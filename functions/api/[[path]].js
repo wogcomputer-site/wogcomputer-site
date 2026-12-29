@@ -907,7 +907,7 @@ async function route(request, env) {
   if(path==="customer/account/email-change/request" && method==="POST"){
     const customer=await currentCustomer(request,env);if(!customer)return json({error:"Faça login para continuar."},401);
     const body=await requireBody(request),newEmail=text(body?.newEmail,190).toLowerCase(),password=String(body?.password||"");
-    if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(newEmail)||!password)return json({error:"Informe um novo e-mail válido e confirme sua senha."},400);
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)||!password)return json({error:"Informe um novo e-mail válido e confirme sua senha."},400);
     const account=await env.DB.prepare("SELECT password_hash FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
     if(!account||!await verifyPassword(password,account.password_hash))return json({error:"Senha incorreta. O e-mail não foi alterado."},403);
     if(newEmail===customer.email.toLowerCase())return json({error:"Este já é o e-mail atual da conta."},400);
