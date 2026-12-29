@@ -2026,17 +2026,39 @@ async function route(request, env) {
   if(customerAdminMatch && method==="PUT"){
     if(!await requirePermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
     const id=customerAdminMatch[1],body=await requireBody(request);if(!body)return json({error:"Dados inválidos."},400);
-    const existing=await env.DB.prepare("SELECT id FROM customers WHERE id=?").bind(id).first();if(!existing)return json({error:"Cliente não encontrado."},404);
+    const existing=await env.DB.prepare("SELECT id,email FROM customers WHERE id=?").bind(id).first();if(!existing)return json({error:"Cliente não encontrado."},404);
     const name=text(body.name,160),phone=text(body.phone,30),email=text(body.email,190).toLowerCase();
     if(!name||!/^\\S+@\\S+\\.\\S+$/.test(email)||!normalizePhoneE164(phone))return json({error:"Informe nome, e-mail e telefone válidos."},400);
-    const account=await env.DB.prepare("SELECT id FROM customer_accounts WHERE customer_id=?").bind(id).first();
-    const duplicate=account?await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=? AND id<>?").bind(email,account.id).first():null;
-    if(duplicate)return json({error:"O e-mail informado já pertence a outra conta."},409);
-    await env.DB.prepare("UPDATE customers SET name=?,email=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,email,phone,id).run();
-    if(account){await env.DB.prepare("UPDATE customer_accounts SET email_normalized=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(email,account.id).run();await env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(account.id).run();}
-    await env.DB.prepare("INSERT INTO customer_profile_audit(id,customer_id,actor_type,actor_id,action,changed_fields_json,ip_hash) VALUES(?,? ,'admin',?,'admin.profile.update',?,?)").bind(randomId(),id,user.id,JSON.stringify(["name","email","phone"]),await ipHash(request)).run();
-    await audit(env,user.id,"customer.profile.update","customer",id,{fields:["name","email","phone"]},request);
-    return json({ok:true,message:"Dados cadastrais atualizados. Sessões do cliente foram encerradas por segurança."});
+    const account=await env.DB.prepare("SELECT id,email_normalized FROM customer_accounts WHERE customer_id=?").bind(id).first();
+    let emailChangePending=false;
+    if(account&&email!==String(account.email_normalized||"").toLowerCase()){
+      const duplicate=await env.DB.prepare("SELECT id FROM customer_accounts WHERE email_normalized=? AND id<>?").bind(email,account.id).first();
+      if(duplicate)return json({error:"O e-mail informado já pertence a outra conta."},409);
+      const token=b64url(crypto.getRandomValues(new Uint8Array(32)));
+      await env.DB.prepare("UPDATE customer_email_change_requests SET used_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND used_at IS NULL").bind(account.id).run();
+      await env.DB.prepare("INSERT INTO customer_email_change_requests(id,customer_account_id,new_email_normalized,token_hash,expires_at) VALUES(?,?,?,?,datetime('now','+24 hours'))").bind(randomId(),account.id,email,await sha256(token)).run();
+      const link=new URL("/minha-conta/verificar-email/",request.url);link.searchParams.set("token",token);link.searchParams.set("change","1");
+      const sent=await sendCustomerEmail(env,{to:email,subject:"Confirme a atualização do e-mail — WOG COMPUTER",text:`A administração solicitou a atualização do e-mail da sua conta. Confirme em até 24 horas: ${link.toString()}`,html:`<p>A administração solicitou a atualização do e-mail da sua conta WOG COMPUTER.</p><p><a href="${link.toString()}">Confirmar novo e-mail</a></p>`});
+      if(!sent.sent)return json({error:sent.configured?"Não foi possível enviar a confirmação para o novo e-mail.":"O serviço de e-mail não está configurado."},503);
+      emailChangePending=true;
+    }
+    const personType=["individual","company"].includes(body.personType)?body.personType:"individual";
+    const legalName=text(body.legalName,180)||null,tradeName=text(body.tradeName,180)||null,stateRegistration=text(body.stateRegistration,40)||null,municipalRegistration=text(body.municipalRegistration,40)||null,
+      taxpayerIndicator=["contributor","exempt","non_contributor"].includes(body.taxpayerIndicator)?body.taxpayerIndicator:null;
+    if(personType==="company"&&!legalName)return json({error:"Informe a razão social para pessoa jurídica."},400);
+    const oldProfile=await env.DB.prepare("SELECT * FROM customer_profiles WHERE customer_id=?").bind(id).first().catch(()=>null);
+    let documentEnc=oldProfile?.document_enc||null,documentHash=oldProfile?.document_hash||null,documentMasked=oldProfile?.document_masked||null,documentType=oldProfile?.document_type||null;
+    const digits=String(body.document||"").replace(/\\D/g,"");
+    if(digits){if(!isValidCpfCnpj(digits))return json({error:"CPF/CNPJ inválido."},400);if(!env.WOG_PII_ENCRYPTION_KEY)return json({error:"Chave de proteção fiscal não configurada."},503);documentType=digits.length===11?"cpf":"cnpj";documentEnc=await wogPiiEncrypt(env,digits);documentHash=await sha256(digits);documentMasked=digits.length===11?digits.replace(/^(\\d{3})\\d{6}(\\d{2})$/,"$1.***.***-$2"):digits.replace(/^(\\d{2})\\d{8}(\\d{4})$/,"$1.****.****/$2");}
+    await env.DB.prepare("UPDATE customers SET name=?,email=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,account?existing.email:email,phone,id).run();
+    if(!account&&email!==String(existing.email||"").toLowerCase()){}
+    await env.DB.prepare(`INSERT INTO customer_profiles(customer_id,person_type,document_type,document_enc,document_hash,document_masked,legal_name,trade_name,state_registration,municipal_registration,taxpayer_indicator)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(customer_id) DO UPDATE SET person_type=excluded.person_type,document_type=excluded.document_type,document_enc=excluded.document_enc,document_hash=excluded.document_hash,document_masked=excluded.document_masked,legal_name=excluded.legal_name,trade_name=excluded.trade_name,state_registration=excluded.state_registration,municipal_registration=excluded.municipal_registration,taxpayer_indicator=excluded.taxpayer_indicator,updated_at=CURRENT_TIMESTAMP`)
+      .bind(id,personType,documentType,documentEnc,documentHash,documentMasked,legalName,tradeName,stateRegistration,municipalRegistration,taxpayerIndicator);
+    if(account)await env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(account.id).run();
+    await env.DB.prepare("INSERT INTO customer_profile_audit(id,customer_id,actor_type,actor_id,action,changed_fields_json,ip_hash) VALUES(?,? ,'admin',?,'admin.profile.update',?,?)").bind(randomId(),id,user.id,JSON.stringify(["name","phone","personType","document","legalName","tradeName","stateRegistration","municipalRegistration","taxpayerIndicator",...(emailChangePending?["email_change_requested"]:[])]),await ipHash(request)).run();
+    await audit(env,user.id,"customer.profile.update","customer",id,{fields:["name","phone","personType","document","legalName","tradeName","stateRegistration","municipalRegistration","taxpayerIndicator"],emailChangePending},request);
+    return json({ok:true,message:emailChangePending?"Dados atualizados. Enviamos uma confirmação para o novo e-mail; ele só será alterado após a validação.":"Dados cadastrais atualizados. Sessões do cliente foram encerradas por segurança."});
   }
   if (path === "admin/customers" && method === "GET") {
     if (!await requirePermission(env,user,"customers","view")) return json({error:"Permissão insuficiente."},403);
