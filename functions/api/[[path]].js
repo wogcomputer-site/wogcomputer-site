@@ -2398,12 +2398,32 @@ async function route(request, env) {
     if (!await requirePermission(env,user,"users","update")) return json({error:"Permissão insuficiente."},403);
     const id=userMatch[1], body=await requireBody(request);
     if (!body || id===user.id) return json({error:"Não é possível alterar a própria conta por esta rota."},400);
-    const status=["active","blocked","invited"].includes(body.status)?body.status:null;
-    if (!status) return json({error:"Status inválido."},400);
-    const result=await env.DB.prepare("UPDATE admin_users SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(status,id).run();
-    if (!result.meta?.changes) return json({error:"Usuário não encontrado."},404);
-    if (status!=="active") await env.DB.prepare("UPDATE admin_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=? AND revoked_at IS NULL").bind(id).run();
-    await audit(env,user.id,"user.status.update","admin_user",id,{status},request);
+    const target=await env.DB.prepare(`SELECT u.id,MAX(CASE WHEN r.is_system=1 AND lower(trim(r.name))='superadministrador' THEN 1 ELSE 0 END) AS is_superadmin
+      FROM admin_users u LEFT JOIN user_roles ur ON ur.user_id=u.id LEFT JOIN roles r ON r.id=ur.role_id
+      WHERE u.id=? GROUP BY u.id`).bind(id).first();
+    if(!target)return json({error:"Usuário não encontrado."},404);
+    if(target.is_superadmin)return json({error:"A conta do Superadministrador é protegida e não pode ser bloqueada nem rebaixada por esta rotina."},403);
+    const status=body.status===undefined?null:(["active","blocked","invited"].includes(body.status)?body.status:null);
+    const roleId=body.roleId===undefined?null:text(body.roleId,80);
+    if(body.status!==undefined&&!status)return json({error:"Status inválido."},400);
+    if(body.roleId!==undefined&&!roleId)return json({error:"Selecione um perfil válido."},400);
+    if(status){
+      await env.DB.prepare("UPDATE admin_users SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(status,id).run();
+      if(status!=="active")await env.DB.prepare("UPDATE admin_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=? AND revoked_at IS NULL").bind(id).run();
+      await audit(env,user.id,"user.status.update","admin_user",id,{status},request);
+    }
+    if(roleId){
+      const role=await env.DB.prepare("SELECT id,is_system,name FROM roles WHERE id=?").bind(roleId).first();
+      if(!role)return json({error:"Perfil não encontrado."},404);
+      if(role.is_system && !(await isSuperAdministrator(env,user.id)))return json({error:"Somente o Superadministrador pode atribuir esse perfil."},403);
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM user_roles WHERE user_id=?").bind(id),
+        env.DB.prepare("INSERT INTO user_roles(user_id,role_id) VALUES(?,?)").bind(id,roleId)
+      ]);
+      await env.DB.prepare("UPDATE admin_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE user_id=? AND revoked_at IS NULL").bind(id).run();
+      await audit(env,user.id,"user.role.update","admin_user",id,{roleId,roleName:role.name},request);
+    }
+    if(!status&&!roleId)return json({error:"Nenhuma alteração informada."},400);
     return json({ok:true});
   }
   if (path === "admin/roles" && method === "GET") {
