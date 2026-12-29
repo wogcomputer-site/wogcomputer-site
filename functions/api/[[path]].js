@@ -1569,10 +1569,13 @@ async function route(request, env) {
   if (path === "admin/session" && method === "GET") {
     const user = await currentAdmin(request, env);
     if (!user) return json({ authenticated: false });
-    const { results = [] } = await env.DB.prepare(`SELECT p.module,p.action FROM user_roles ur
-      JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id
-      WHERE ur.user_id=? ORDER BY p.module,p.action`).bind(user.id).all();
-    return json({ authenticated: true, user: { id:user.id,email:user.email,fullName:user.full_name }, permissions: results });
+    const superAdmin=await isSuperAdministrator(env,user.id);
+    const permissionQuery=superAdmin
+      ? await env.DB.prepare("SELECT module,action FROM permissions ORDER BY module,action").all()
+      : await env.DB.prepare(`SELECT p.module,p.action FROM user_roles ur
+          JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id
+          WHERE ur.user_id=? ORDER BY p.module,p.action`).bind(user.id).all();
+    return json({authenticated:true,isSuperAdmin:superAdmin,user:{id:user.id,email:user.email,fullName:user.full_name},permissions:permissionQuery.results||[]});
   }
 
   const user = await currentAdmin(request, env);
@@ -2361,7 +2364,9 @@ async function route(request, env) {
   if (path === "admin/users" && method === "GET") {
     if (!await requirePermission(env,user,"users","view")) return json({error:"Permissão insuficiente."},403);
     const {results=[]}=await env.DB.prepare(`SELECT u.id,u.email,u.full_name,u.status,u.last_login_at,u.created_at,
-      GROUP_CONCAT(r.name, ', ') AS roles FROM admin_users u LEFT JOIN user_roles ur ON ur.user_id=u.id
+      GROUP_CONCAT(r.name, ', ') AS roles,GROUP_CONCAT(r.id, ',') AS role_ids,
+      MAX(CASE WHEN r.is_system=1 AND lower(trim(r.name))='superadministrador' THEN 1 ELSE 0 END) AS is_superadmin
+      FROM admin_users u LEFT JOIN user_roles ur ON ur.user_id=u.id
       LEFT JOIN roles r ON r.id=ur.role_id GROUP BY u.id ORDER BY u.created_at DESC`).all();
     return json({users:results});
   }
@@ -2375,7 +2380,7 @@ async function route(request, env) {
       return json({error:"Informe nome, e-mail válido, senha de pelo menos 12 caracteres e perfil."},400);
     const role=await env.DB.prepare("SELECT id,is_system FROM roles WHERE id=?").bind(roleId).first();
     if (!role) return json({error:"Perfil não encontrado."},404);
-    const actorIsSuper=!!(await env.DB.prepare("SELECT 1 AS ok FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.is_system=1 LIMIT 1").bind(user.id).first());
+    const actorIsSuper=await isSuperAdministrator(env,user.id);
     if(role.is_system && !actorIsSuper) return json({error:"Somente o Superadministrador pode atribuir o perfil de Superadministrador."},403);
     const id=randomId();
     try {
