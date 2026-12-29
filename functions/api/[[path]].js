@@ -1027,33 +1027,102 @@ async function route(request, env) {
   if(path==="customer/account/profile" && (method==="GET"||method==="PUT")){
     const customer=await currentCustomer(request,env);
     if(!customer)return json({error:"Faça login para continuar."},401);
-    if(method==="GET")return json({customer:{
-      name:customer.name,email:customer.email,phone:customer.phone||"",birthDate:customer.birth_date||"",phoneVerified:!!customer.phone_verified_at,
-      emailMarketingConsent:!!customer.email_marketing_consent,
-      whatsappMarketingConsent:!!customer.whatsapp_marketing_consent
-    }});
+    if(method==="GET"){
+      const [profile,addresses]=await Promise.all([
+        env.DB.prepare("SELECT person_type,document_type,document_masked,legal_name,trade_name,state_registration,municipal_registration,taxpayer_indicator FROM customer_profiles WHERE customer_id=?").bind(customer.customer_id).first().catch(()=>null),
+        env.DB.prepare("SELECT id,address_label,address_type,recipient,postal_code,street,number,complement,district,city,state,is_default FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC,created_at DESC").bind(customer.customer_id).all().catch(()=>({results:[]}))
+      ]);
+      return json({customer:{name:customer.name,email:customer.email,phone:customer.phone||"",birthDate:customer.birth_date||"",phoneVerified:!!customer.phone_verified_at,emailMarketingConsent:!!customer.email_marketing_consent,whatsappMarketingConsent:!!customer.whatsapp_marketing_consent,personType:profile?.person_type||"individual",documentType:profile?.document_type||"",documentMasked:profile?.document_masked||"",legalName:profile?.legal_name||"",tradeName:profile?.trade_name||"",stateRegistration:profile?.state_registration||"",municipalRegistration:profile?.municipal_registration||"",taxpayerIndicator:profile?.taxpayer_indicator||""},addresses:addresses.results||[]});
+    }
     const body=await requireBody(request);
     if(!body)return json({error:"Dados inválidos."},400);
     const name=text(body.name,160),phone=text(body.phone,30),birthDate=text(body.birthDate,10)||null;
     if(!name||!normalizePhoneE164(phone)||!validBirthDate(birthDate))return json({error:"Confira o nome, telefone com DDD e data de nascimento."},400);
+    const existingProfile=await env.DB.prepare("SELECT * FROM customer_profiles WHERE customer_id=?").bind(customer.customer_id).first().catch(()=>null);
+    const personType=["individual","company"].includes(body.personType)?body.personType:(existingProfile?.person_type||"individual");
+    const legalName=text(body.legalName,180)||null,tradeName=text(body.tradeName,180)||null,
+      stateRegistration=text(body.stateRegistration,40)||null,municipalRegistration=text(body.municipalRegistration,40)||null,
+      taxpayerIndicator=["contributor","exempt","non_contributor"].includes(body.taxpayerIndicator)?body.taxpayerIndicator:null;
+    if(personType==="company"&&!legalName)return json({error:"Informe a razão social para o cadastro de pessoa jurídica."},400);
+    const documentDigits=String(body.document||"").replace(/\D/g,"");
+    let documentEnc=existingProfile?.document_enc||null,documentHash=existingProfile?.document_hash||null,documentMasked=existingProfile?.document_masked||null,documentType=existingProfile?.document_type||null;
+    if(documentDigits){
+      if(!isValidCpfCnpj(documentDigits))return json({error:"CPF/CNPJ inválido. Confira os números informados."},400);
+      if(!env.WOG_PII_ENCRYPTION_KEY)return json({error:"A proteção de dados fiscais ainda não está configurada neste ambiente."},503);
+      documentType=documentDigits.length===11?"cpf":"cnpj";
+      documentEnc=await wogPiiEncrypt(env,documentDigits);documentHash=await sha256(documentDigits);
+      documentMasked=documentDigits.length===11?documentDigits.replace(/^(\d{3})\d{6}(\d{2})$/,"$1.***.***-$2"):documentDigits.replace(/^(\d{2})\d{8}(\d{4})$/,"$1.****.****/$2");
+    }
     const emailConsent=body.emailMarketingConsent===true,whatsappConsent=body.whatsappMarketingConsent===true;
-    const before=await env.DB.prepare("SELECT email_marketing_consent,whatsapp_marketing_consent,phone_verified_at FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    const before=await env.DB.prepare("SELECT email_marketing_consent,whatsapp_marketing_consent FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
     const phoneChanged=normalizePhoneE164(phone)!==normalizePhoneE164(customer.phone);
-    await env.DB.batch([
-      env.DB.prepare("UPDATE customers SET name=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,phone,customer.customer_id),
-      env.DB.prepare(`UPDATE customer_accounts SET birth_date=?,email_marketing_consent=?,
-        whatsapp_marketing_consent=?,email_consent_at=CASE WHEN email_marketing_consent<>? THEN ? ELSE email_consent_at END,
-        whatsapp_consent_at=CASE WHEN whatsapp_marketing_consent<>? THEN ? ELSE whatsapp_consent_at END,
-        phone_verified_at=CASE WHEN ?=1 THEN NULL ELSE phone_verified_at END,
-        updated_at=CURRENT_TIMESTAMP WHERE id=?`)
-        .bind(birthDate,emailConsent?1:0,whatsappConsent?1:0,emailConsent?1:0,new Date().toISOString(),
-          whatsappConsent?1:0,new Date().toISOString(),phoneChanged?1:0,customer.account_id)
-    ]);
+    try{
+      await env.DB.batch([
+        env.DB.prepare("UPDATE customers SET name=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,phone,customer.customer_id),
+        env.DB.prepare(`UPDATE customer_accounts SET birth_date=?,email_marketing_consent=?,whatsapp_marketing_consent=?,
+          email_consent_at=CASE WHEN email_marketing_consent<>? THEN ? ELSE email_consent_at END,
+          whatsapp_consent_at=CASE WHEN whatsapp_marketing_consent<>? THEN ? ELSE whatsapp_consent_at END,
+          phone_verified_at=CASE WHEN ?=1 THEN NULL ELSE phone_verified_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+          .bind(birthDate,emailConsent?1:0,whatsappConsent?1:0,emailConsent?1:0,new Date().toISOString(),whatsappConsent?1:0,new Date().toISOString(),phoneChanged?1:0,customer.account_id),
+        env.DB.prepare(`INSERT INTO customer_profiles(customer_id,person_type,document_type,document_enc,document_hash,document_masked,legal_name,trade_name,state_registration,municipal_registration,taxpayer_indicator)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(customer_id) DO UPDATE SET person_type=excluded.person_type,document_type=excluded.document_type,
+          document_enc=excluded.document_enc,document_hash=excluded.document_hash,document_masked=excluded.document_masked,legal_name=excluded.legal_name,trade_name=excluded.trade_name,
+          state_registration=excluded.state_registration,municipal_registration=excluded.municipal_registration,taxpayer_indicator=excluded.taxpayer_indicator,updated_at=CURRENT_TIMESTAMP`)
+          .bind(customer.customer_id,personType,documentType,documentEnc,documentHash,documentMasked,legalName,tradeName,stateRegistration,municipalRegistration,taxpayerIndicator)
+      ]);
+    }catch(error){
+      if(String(error?.message||"").includes("UNIQUE"))return json({error:"Este CPF/CNPJ já está vinculado a outro cadastro."},409);
+      console.error("[WOG] Falha ao atualizar perfil comercial do cliente:",error?.message||error);return json({error:"Não foi possível atualizar o cadastro agora."},500);
+    }
     if(Number(before?.email_marketing_consent||0)!==(emailConsent?1:0))await recordCustomerConsent(env,customer.account_id,"email",emailConsent,request);
     if(Number(before?.whatsapp_marketing_consent||0)!==(whatsappConsent?1:0))await recordCustomerConsent(env,customer.account_id,"whatsapp",whatsappConsent,request);
-    return json({ok:true,message:"Dados e preferências atualizados."});
+    await env.DB.prepare("INSERT INTO customer_profile_audit(id,customer_id,actor_type,actor_id,action,changed_fields_json,ip_hash) VALUES(?,? ,'customer',?,'profile.update',?,?)")
+      .bind(randomId(),customer.customer_id,customer.account_id,JSON.stringify(["name","phone","birthDate","personType","document","legalName","tradeName","stateRegistration","municipalRegistration","taxpayerIndicator","consents"]),await customerIpHash(request)).run();
+    return json({ok:true,message:"Cadastro e preferências atualizados com segurança."});
   }
 
+  if(path==="customer/account/addresses" && (method==="GET"||method==="POST")){
+    const customer=await currentCustomer(request,env);if(!customer)return json({error:"Faça login para continuar."},401);
+    if(method==="GET"){const {results=[]}=await env.DB.prepare("SELECT id,address_label,address_type,recipient,postal_code,street,number,complement,district,city,state,is_default FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC,created_at DESC").bind(customer.customer_id).all();return json({addresses:results});}
+    const body=await requireBody(request);if(!body)return json({error:"Dados inválidos."},400);
+    const postalCode=String(body.postalCode||"").replace(/\D/g,""),street=text(body.street,180),number=text(body.number,30),district=text(body.district,100),city=text(body.city,100),state=text(body.state,2).toUpperCase();
+    if(postalCode.length!==8||!street||!number||!district||!city||!/^[A-Z]{2}$/.test(state))return json({error:"Informe CEP, rua, número, bairro, cidade e UF válidos."},400);
+    const id=randomId(),makeDefault=body.isDefault===true;
+    const statements=[];if(makeDefault)statements.push(env.DB.prepare("UPDATE customer_addresses SET is_default=0,updated_at=CURRENT_TIMESTAMP WHERE customer_id=?").bind(customer.customer_id));
+    statements.push(env.DB.prepare(`INSERT INTO customer_addresses(id,customer_id,recipient,postal_code,street,number,complement,district,city,state,is_default,address_label,address_type)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,customer.customer_id,text(body.recipient,160)||customer.name,postalCode,street,number,text(body.complement,120)||null,district,city,state,makeDefault?1:0,text(body.label,60)||"Endereço",["delivery","billing","both"].includes(body.addressType)?body.addressType:"delivery"));
+    await env.DB.batch(statements);return json({ok:true,id,message:"Endereço cadastrado."},201);
+  }
+  const customerAddressMatch=path.match(/^customer\/account\/addresses\/([a-f0-9-]+)$/i);
+  if(customerAddressMatch && (method==="PUT"||method==="DELETE")){
+    const customer=await currentCustomer(request,env);if(!customer)return json({error:"Faça login para continuar."},401);
+    const id=customerAddressMatch[1],owned=await env.DB.prepare("SELECT id,is_default FROM customer_addresses WHERE id=? AND customer_id=?").bind(id,customer.customer_id).first();
+    if(!owned)return json({error:"Endereço não encontrado."},404);
+    if(method==="DELETE"){await env.DB.prepare("DELETE FROM customer_addresses WHERE id=? AND customer_id=?").bind(id,customer.customer_id).run();if(owned.is_default){const next=await env.DB.prepare("SELECT id FROM customer_addresses WHERE customer_id=? ORDER BY created_at DESC LIMIT 1").bind(customer.customer_id).first();if(next)await env.DB.prepare("UPDATE customer_addresses SET is_default=1,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(next.id).run();}return json({ok:true,message:"Endereço removido."});}
+    const body=await requireBody(request);if(!body)return json({error:"Dados inválidos."},400);
+    const postalCode=String(body.postalCode||"").replace(/\D/g,""),street=text(body.street,180),number=text(body.number,30),district=text(body.district,100),city=text(body.city,100),state=text(body.state,2).toUpperCase();
+    if(postalCode.length!==8||!street||!number||!district||!city||!/^[A-Z]{2}$/.test(state))return json({error:"Informe CEP, rua, número, bairro, cidade e UF válidos."},400);
+    const statements=[];if(body.isDefault===true)statements.push(env.DB.prepare("UPDATE customer_addresses SET is_default=0,updated_at=CURRENT_TIMESTAMP WHERE customer_id=?").bind(customer.customer_id));
+    statements.push(env.DB.prepare(`UPDATE customer_addresses SET recipient=?,postal_code=?,street=?,number=?,complement=?,district=?,city=?,state=?,address_label=?,address_type=?,is_default=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND customer_id=?`)
+      .bind(text(body.recipient,160)||customer.name,postalCode,street,number,text(body.complement,120)||null,district,city,state,text(body.label,60)||"Endereço",["delivery","billing","both"].includes(body.addressType)?body.addressType:"delivery",body.isDefault===true?1:owned.is_default,id,customer.customer_id));
+    await env.DB.batch(statements);return json({ok:true,message:"Endereço atualizado."});
+  }
+
+  if(path==="customer/account/closure-request" && method==="POST"){
+    const customer=await currentCustomer(request,env);if(!customer)return json({error:"Faça login para continuar."},401);
+    const body=await requireBody(request),password=String(body?.password||"");if(!password)return json({error:"Confirme sua senha para solicitar o encerramento da conta."},400);
+    const account=await env.DB.prepare("SELECT password_hash,status FROM customer_accounts WHERE id=?").bind(customer.account_id).first();
+    if(!account||!await verifyPassword(password,account.password_hash))return json({error:"Senha incorreta. A solicitação não foi registrada."},403);
+    const pending=await env.DB.prepare("SELECT id FROM customer_account_requests WHERE customer_account_id=? AND request_type='account_closure' AND status='pending'").bind(customer.account_id).first();
+    if(pending)return json({ok:true,message:"Já existe uma solicitação de encerramento em análise."});
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO customer_account_requests(id,customer_account_id,request_type,status,previous_account_status,details_json) VALUES(?,?,'account_closure','pending',?,?)").bind(randomId(),customer.account_id,account.status,JSON.stringify({requestedFrom:"customer_portal"})),
+      env.DB.prepare("UPDATE customer_accounts SET status='blocked',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(customer.account_id),
+      env.DB.prepare("UPDATE customer_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE customer_account_id=? AND revoked_at IS NULL").bind(customer.account_id)
+    ]);
+    await sendCustomerEmail(env,{to:customer.email,subject:"Solicitação de encerramento recebida — WOG COMPUTER",text:"Recebemos sua solicitação de encerramento da conta. A equipe analisará os dados e obrigações de conservação aplicáveis antes de concluir o atendimento.",html:"<p>Recebemos sua solicitação de encerramento da conta WOG COMPUTER. A equipe analisará os dados e obrigações de conservação aplicáveis antes de concluir o atendimento.</p>"});
+    return json({ok:true,message:"Solicitação recebida. O acesso à conta foi encerrado enquanto a equipe analisa o pedido."},202,{"set-cookie":customerCookie("",0)});
+  }
   // Histórico de pedidos vinculado à conta autenticada do cliente.
   if(path==="customer/orders" && method==="GET"){
     const account=await currentCustomer(request,env);
