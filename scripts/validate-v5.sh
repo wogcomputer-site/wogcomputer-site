@@ -331,3 +331,7 @@ grep -q 'customer_profiles' 'database/migrations-v5/0017_customer_profile_govern
 grep -q '0017_customer_profile_governance.sql' 'database/migrations-v5/0017_customer_profile_governance.sql'
 grep -q 'customerAddresses' 'minha-conta/index.html'
 echo 'Customer profile, fiscal identity, address book, verified email change and LGPD closure: references OK'
+grep -q 'Complete seu cadastro com CPF/CNPJ' 'functions/api/[[path]].js'
+grep -q 'Cadastre ao menos um endereço' 'functions/api/[[path]].js'
+grep -q 'Para concluir uma compra, entre ou crie sua conta' 'functions/api/[[path]].js'
+echo 'Checkout: login obrigatório, perfil fiscal e endereço cadastral exigidos no servidor: OK'
