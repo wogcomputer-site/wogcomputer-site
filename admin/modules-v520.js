@@ -142,7 +142,7 @@
       const section=document.createElement("section");
       section.className="admin-page";
       section.dataset.page=id;
-      section.innerHTML='<div class="page-heading"><div><h1>'+title+'</h1><p class="muted">'+description+'</p></div><span class="category-count">V5.2.0 · HOMOLOGAÇÃO</span></div>'+body;
+      section.innerHTML='<div class="page-heading"><div><h1>'+title+'</h1><p class="muted">'+description+'</p></div><span class="category-count">V5.3.0 · HOMOLOGAÇÃO</span></div>'+body;
       return section;
     }
     async function loadInventory(){
