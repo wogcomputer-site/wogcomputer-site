@@ -60,12 +60,12 @@ Cada fornecedor terá adaptador isolado com operações padronizadas: autenticar
 
 ## 6. Primeira entrega de software (30/12/2026)
 
-- Migration 0018 aplicada manualmente no D1 Preview após export de backup; o Wrangler confirmou 36 comandos e a listagem retornou No migrations to apply.
+- Migration 0018: criada e validada em SQLite isolado pelo CI. A aplicação no D1 Preview remoto NÃO está confirmada nesta sessão e permanece bloqueada até conferência do histórico remoto, backup verificável e execução autorizada.
 - API administrativa protegida por permissões: listar/criar integrações, pausar/alterar estados não conectados, consultar execuções de sincronização e consultar subpedidos/fulfillment.
 - Cadastro de fornecedores passou a expor modelo tradicional/dropshipping/híbrido, país, moeda e modo de fulfillment.
 - Painel administrativo de fornecedores recebeu preparação de integrações e visão de subpedidos.
 - O painel não guarda credenciais e não marca integração como conectada manualmente. Nenhuma chamada real a CJ ou Dropify, importação de catálogo, sincronização de estoque ou envio de pedido está habilitada nesta entrega.
-- CI foi atualizado e está aguardando execução do runner; não declarar validação concluída enquanto o GitHub Actions estiver queued.
+- CI: validação estática e banco SQLite isolado concluídos com sucesso no commit `81db92c3feccabc538fd472354ee69b0ceebc01d`. Uma correção adicional de interface foi registrada no commit posterior `b9b4f3facf5955944659df513f2fd7433b21551b`; sua execução CI deve ser acompanhada separadamente.
 
 ## 7. Etapas de implantação
 
