@@ -180,7 +180,7 @@
       }catch(error){root.innerHTML='<div class="msg error">'+esc(error.message)+'</div>'}
     }
 
-    main.addEventListener("submit",async event=>{
+    document.addEventListener("submit",async event=>{
       const form=event.target;
       if(form.id==="v520MovementForm"){
         event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
