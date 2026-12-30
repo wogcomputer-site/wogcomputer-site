@@ -1,6 +1,7 @@
 name: Validacao WOG COMPUTER V5.3.0
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - wog-5.1.0-homologacao
@@ -35,5 +36,5 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Executar validacoes V5.2.x
+      - name: Executar validacoes V5.3.0
         run: bash scripts/validate-v5.sh
