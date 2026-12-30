@@ -368,3 +368,13 @@ grep -q 'v525-products-view' 'database/migrations-v5/0017_customer_profile_gover
 grep -q 'v525-orders-view' 'database/migrations-v5/0017_customer_profile_governance.sql'
 grep -q 'v525-settings-view' 'database/migrations-v5/0017_customer_profile_governance.sql'
 echo 'Admin module visibility grants: baseline view permissions are present or preserved: OK'
+
+# V5.3.0 regression guards: supplier form must never fall back to native POST /admin/.
+grep -Fq 'main.querySelector("#v520SupplierForm")?.addEventListener("submit",submitSupplierForm)' 'admin/modules-v520.js'
+grep -Fq 'async function submitSupplierForm(event)' 'admin/modules-v520.js'
+grep -Fq 'event.preventDefault();const b=Object.fromEntries(new FormData(form).entries())' 'admin/modules-v520.js'
+grep -Fq '/admin/modules-v520.js?v=5.3.0.2' 'admin/index.html'
+grep -Fq '["suppliers","▤","Fornecedores"' 'admin/modules-v520.js'
+grep -Fq '["crm","♙","Clientes e CRM"' 'admin/modules-v520.js'
+grep -Fq 'if(path==="admin/suppliers" && method==="POST")' 'functions/api/[[path]].js'
+echo 'V5.3.0 regression: supplier POST interception, cache-busted module loader, restored ERP navigation and API route: OK'
