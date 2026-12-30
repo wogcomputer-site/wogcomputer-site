@@ -2871,6 +2871,67 @@ async function route(request, env) {
     return json({ok:true});
   }
 
+  // WOG V5.3.0 — Integrações e operação de dropshipping.
+  if(path==="admin/supplier-integrations" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"supplier_integrations","view")) return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare(`SELECT i.id,i.supplier_id,i.provider_code,i.environment,i.status,i.external_account_id,
+      i.credential_binding_name,i.webhook_secret_binding_name,i.last_success_at,i.last_error_code,i.last_error_at,
+      i.created_at,i.updated_at,s.name AS supplier_name
+      FROM supplier_integrations i JOIN suppliers s ON s.id=i.supplier_id
+      ORDER BY s.name,i.provider_code`).all();
+    return json({integrations:results});
+  }
+  if(path==="admin/supplier-integrations" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"supplier_integrations","manage")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),supplierId=text(body?.supplierId,80);
+    const provider=["cj_dropshipping","dropify","custom"].includes(body?.providerCode)?body.providerCode:null;
+    const environment=["sandbox","production"].includes(body?.environment)?body.environment:"sandbox";
+    if(!supplierId||!provider)return json({error:"Selecione fornecedor e integração válidos."},400);
+    const supplier=await env.DB.prepare("SELECT id,status FROM suppliers WHERE id=?").bind(supplierId).first();
+    if(!supplier||supplier.status!=="active")return json({error:"O fornecedor precisa estar cadastrado e ativo."},400);
+    const status=provider==="dropify"?"awaiting_access":"awaiting_credentials";
+    const binding=provider==="cj_dropshipping"?"CJ_DROPSHIPPING_API_KEY":provider==="dropify"?"DROPIFY_API_CREDENTIAL":"WOG_CUSTOM_SUPPLIER_API_CREDENTIAL";
+    const existing=await env.DB.prepare("SELECT id FROM supplier_integrations WHERE supplier_id=? AND provider_code=?").bind(supplierId,provider).first();
+    if(existing){
+      await env.DB.prepare("UPDATE supplier_integrations SET environment=?,status=CASE WHEN status='connected' THEN status ELSE ? END,credential_binding_name=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+        .bind(environment,status,binding,existing.id).run();
+      await audit(env,user.id,"supplier.integration.update","supplier_integration",existing.id,{provider,environment},request);
+      return json({ok:true,id:existing.id,existing:true,status},200);
+    }
+    const id=randomId();
+    await env.DB.prepare("INSERT INTO supplier_integrations(id,supplier_id,provider_code,environment,status,credential_binding_name) VALUES(?,?,?,?,?,?)")
+      .bind(id,supplierId,provider,environment,status,binding).run();
+    await audit(env,user.id,"supplier.integration.create","supplier_integration",id,{provider,environment,status},request);
+    return json({ok:true,id,status},201);
+  }
+  const supplierIntegrationMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)$/i);
+  if(supplierIntegrationMatch && method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"supplier_integrations","manage")) return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),status=["paused","awaiting_access","awaiting_credentials","draft"].includes(body?.status)?body.status:null;
+    if(!status)return json({error:"Status não permitido. A conexão só será marcada como ativa após teste real de autenticação."},400);
+    const result=await env.DB.prepare("UPDATE supplier_integrations SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status<>'connected'")
+      .bind(status,supplierIntegrationMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"Integração não encontrada ou protegida contra alteração manual de conexão."},404);
+    await audit(env,user.id,"supplier.integration.status","supplier_integration",supplierIntegrationMatch[1],{status},request);
+    return json({ok:true,status});
+  }
+  if(path==="admin/supplier-sync-runs" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"supplier_integrations","view")) return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare(`SELECT r.*,i.provider_code,s.name AS supplier_name
+      FROM supplier_sync_runs r JOIN supplier_integrations i ON i.id=r.integration_id
+      JOIN suppliers s ON s.id=i.supplier_id ORDER BY r.created_at DESC LIMIT 100`).all();
+    return json({runs:results});
+  }
+  if(path==="admin/supplier-fulfillments" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"supplier_fulfillment","view")) return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare(`SELECT f.id,f.order_id,f.supplier_id,f.integration_id,f.fulfillment_number,
+      f.provider_order_id,f.status,f.currency,f.supplier_cost_cents,f.shipping_cost_cents,f.tracking_code,
+      f.tracking_url,f.error_code,f.created_at,f.updated_at,s.name AS supplier_name,o.order_number
+      FROM supplier_order_fulfillments f JOIN suppliers s ON s.id=f.supplier_id
+      JOIN orders o ON o.id=f.order_id ORDER BY f.created_at DESC LIMIT 200`).all();
+    return json({fulfillments:results});
+  }
+
   // V5.2.0 — Financeiro gerencial. Não duplica transações de gateways.
   if(path==="admin/finance/transactions" && method==="GET"){
     if(!await requireBusinessPermission(env,user,"finance","view")) return json({error:"Permissão insuficiente."},403);
