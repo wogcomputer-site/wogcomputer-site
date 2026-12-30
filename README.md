@@ -1,11 +1,17 @@
-# WOG COMPUTER — Plataforma V5.2.5
+# WOG COMPUTER — Plataforma em evolução V5.3.0
 
-**Estado:** revisão final e homologação pendentes; não publicada em produção.  
+**Estado:** V5.2.5 em revisão/homologação; V5.3.0 em desenvolvimento isolado; não publicada em produção.  
+**Branch de desenvolvimento V5.3.0:** `wog-v5.3.0-homologacao`  
+**Documento mestre V5.3.0:** [DOCUMENTACAO-MESTRE-V5.3.0.md](DOCUMENTACAO-MESTRE-V5.3.0.md)  
 **Branch de integração:** `wog-v5.2.5-production-integration`  
 **Pull Request:** [#11 — V5.2.5 Área do Cliente, CRM independente e identidade visual](https://github.com/wogcomputer-site/wogcomputer-site/pull/11)  
 **Documento principal:** [DOCUMENTACAO-MESTRE-V5.2.5.md](DOCUMENTACAO-MESTRE-V5.2.5.md)
 
 ## Objetivo desta versão
+
+A V5.3.0 evolui o marketplace para modelo híbrido, reutilizando fornecedores e produtos de fornecedores já existentes. O plano e o estado da implantação estão documentados em `DOCUMENTACAO-MESTRE-V5.3.0.md`.
+
+
 
 Consolidar Área do Cliente, cadastro e autenticação, recuperação de senha, consentimentos, verificação de e-mail, eventos de WhatsApp, CRM Omnichannel, permissões independentes, identidade visual e documentação operacional, preservando a base institucional e os dados comerciais existentes.
 
