@@ -2829,7 +2829,7 @@ async function route(request, env) {
   if(path==="admin/suppliers" && method==="GET"){
     if(!await requireBusinessPermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
     const q=text(url.searchParams.get("q"),120), like="%"+q+"%";
-    const {results=[]}=await env.DB.prepare("SELECT id,supplier_type,name,legal_name,trade_name,contact_name,email,phone,city,state,status,created_at,updated_at FROM suppliers WHERE (?='' OR name LIKE ? OR legal_name LIKE ? OR trade_name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 500").bind(q,like,like,like,like,like).all();
+    const {results=[]}=await env.DB.prepare("SELECT id,supplier_type,supplier_kind,country_code,default_currency,fulfillment_mode,name,legal_name,trade_name,contact_name,email,phone,city,state,status,created_at,updated_at FROM suppliers WHERE (?='' OR name LIKE ? OR legal_name LIKE ? OR trade_name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 500").bind(q,like,like,like,like,like).all();
     return json({suppliers:results});
   }
   if(path==="admin/suppliers" && method==="POST"){
@@ -2838,9 +2838,13 @@ async function route(request, env) {
     const email=text(body?.email,190).toLowerCase(), phone=text(body?.phone,40);
     if(!name||!supplierType||(!email&&!phone)) return json({error:"Informe nome, tipo e ao menos um contato (e-mail ou telefone)."},400);
     const id=randomId(), status=["active","inactive","blocked"].includes(body?.status)?body.status:"pending";
+    const supplierKind=["traditional","dropshipping","hybrid"].includes(body?.supplierKind)?body.supplierKind:"traditional";
+    const countryCode=/^[A-Z]{2}$/.test(text(body?.countryCode,2).toUpperCase())?text(body.countryCode,2).toUpperCase():"BR";
+    const currency=/^[A-Z]{3}$/.test(text(body?.defaultCurrency,3).toUpperCase())?text(body.defaultCurrency,3).toUpperCase():"BRL";
+    const fulfillmentMode=["manual","api"].includes(body?.fulfillmentMode)?body.fulfillmentMode:"manual";
     try{
-      await env.DB.prepare("INSERT INTO suppliers(id,supplier_type,name,legal_name,trade_name,contact_name,email,phone,postal_code,street,number,complement,district,city,state,status,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id,supplierType,name,text(body.legalName,180),text(body.tradeName,180),text(body.contactName,160),email,phone,text(body.postalCode,9),text(body.street,180),text(body.number,30),text(body.complement,100),text(body.district,100),text(body.city,100),text(body.state,2).toUpperCase(),status,text(body.notes,2000)).run();
+      await env.DB.prepare("INSERT INTO suppliers(id,supplier_type,supplier_kind,country_code,default_currency,fulfillment_mode,name,legal_name,trade_name,contact_name,email,phone,postal_code,street,number,complement,district,city,state,status,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id,supplierType,supplierKind,countryCode,currency,fulfillmentMode,name,text(body.legalName,180),text(body.tradeName,180),text(body.contactName,160),email,phone,text(body.postalCode,9),text(body.street,180),text(body.number,30),text(body.complement,100),text(body.district,100),text(body.city,100),text(body.state,2).toUpperCase(),status,text(body.notes,2000)).run();
       await audit(env,user.id,"supplier.create","supplier",id,{name,status},request);
       return json({ok:true,id},201);
     }catch(error){return json({error:"Não foi possível cadastrar o fornecedor. Verifique os dados e tente novamente."},400)}
@@ -2848,7 +2852,7 @@ async function route(request, env) {
   const supplierMatch=path.match(/^admin\/suppliers\/([a-f0-9-]+)$/i);
   if(supplierMatch && method==="GET"){
     if(!await requireBusinessPermission(env,user,"suppliers","view")) return json({error:"Permissão insuficiente."},403);
-    const supplier=await env.DB.prepare("SELECT id,supplier_type,name,legal_name,trade_name,contact_name,email,phone,postal_code,street,number,complement,district,city,state,status,notes,created_at,updated_at FROM suppliers WHERE id=?").bind(supplierMatch[1]).first();
+    const supplier=await env.DB.prepare("SELECT id,supplier_type,supplier_kind,country_code,default_currency,fulfillment_mode,name,legal_name,trade_name,contact_name,email,phone,postal_code,street,number,complement,district,city,state,status,notes,created_at,updated_at FROM suppliers WHERE id=?").bind(supplierMatch[1]).first();
     if(!supplier)return json({error:"Fornecedor não encontrado."},404);
     return json({supplier});
   }
@@ -2857,8 +2861,12 @@ async function route(request, env) {
     const id=supplierMatch[1], body=await requireBody(request), name=text(body?.name,180), supplierType=["individual","company"].includes(body?.supplierType)?body.supplierType:null;
     if(!name||!supplierType) return json({error:"Informe nome e tipo de fornecedor."},400);
     const status=["pending","active","inactive","blocked"].includes(body.status)?body.status:"pending";
-    const result=await env.DB.prepare("UPDATE suppliers SET supplier_type=?,name=?,legal_name=?,trade_name=?,contact_name=?,email=?,phone=?,postal_code=?,street=?,number=?,complement=?,district=?,city=?,state=?,status=?,notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-      .bind(supplierType,name,text(body.legalName,180),text(body.tradeName,180),text(body.contactName,160),text(body.email,190).toLowerCase(),text(body.phone,40),text(body.postalCode,9),text(body.street,180),text(body.number,30),text(body.complement,100),text(body.district,100),text(body.city,100),text(body.state,2).toUpperCase(),status,text(body.notes,2000),id).run();
+    const supplierKind=["traditional","dropshipping","hybrid"].includes(body.supplierKind)?body.supplierKind:"traditional";
+    const countryCode=/^[A-Z]{2}$/.test(text(body.countryCode,2).toUpperCase())?text(body.countryCode,2).toUpperCase():"BR";
+    const currency=/^[A-Z]{3}$/.test(text(body.defaultCurrency,3).toUpperCase())?text(body.defaultCurrency,3).toUpperCase():"BRL";
+    const fulfillmentMode=["manual","api"].includes(body.fulfillmentMode)?body.fulfillmentMode:"manual";
+    const result=await env.DB.prepare("UPDATE suppliers SET supplier_type=?,supplier_kind=?,country_code=?,default_currency=?,fulfillment_mode=?,name=?,legal_name=?,trade_name=?,contact_name=?,email=?,phone=?,postal_code=?,street=?,number=?,complement=?,district=?,city=?,state=?,status=?,notes=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(supplierType,supplierKind,countryCode,currency,fulfillmentMode,name,text(body.legalName,180),text(body.tradeName,180),text(body.contactName,160),text(body.email,190).toLowerCase(),text(body.phone,40),text(body.postalCode,9),text(body.street,180),text(body.number,30),text(body.complement,100),text(body.district,100),text(body.city,100),text(body.state,2).toUpperCase(),status,text(body.notes,2000),id).run();
     if(!result.meta?.changes)return json({error:"Fornecedor não encontrado."},404);
     await audit(env,user.id,"supplier.update","supplier",id,{name,status},request);
     return json({ok:true});
