@@ -19,7 +19,7 @@ from pathlib import Path
 root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
-files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/migrations-v5/0015_crm_independent_permissions.sql',root/'database/migrations-v5/0016_customer_commerce_experience.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
+files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/migrations-v5/0015_crm_independent_permissions.sql',root/'database/migrations-v5/0016_customer_commerce_experience.sql',root/'database/migrations-v5/0017_customer_profile_governance.sql',root/'database/migrations-v5/0018_supplier_dropshipping_foundation.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
 for file in files:
     # A migration 0008 atualiza os Superadministradores já existentes no D1.
     # Simula esse estado real antes de aplicar a nova migration no banco isolado.
@@ -95,6 +95,17 @@ assert {'customer_account_id','variant_id','created_at'} <= {r[1] for r in db.ex
 assert db.execute("select count(*) from permissions where module='crm' and action in ('view','reply','manage')").fetchone()[0] == 3
 assert db.execute("select count(*) from sqlite_master where type='index' and name in ('idx_carts_customer_status_updated','idx_carts_session_status_updated','idx_customer_wishlist_account')").fetchone()[0] == 3
 print('Persistent cart indexes, customer wishlist and independent CRM permissions migrations 0015-0016: OK')
+assert {'person_type','document_type','document_enc','document_hash','document_masked'} <= {r[1] for r in db.execute('pragma table_info(customer_profiles)')}
+assert {'address_label','address_type','created_at','updated_at'} <= {r[1] for r in db.execute('pragma table_info(customer_addresses)')}
+assert db.execute("select count(*) from sqlite_master where type='table' and name in ('customer_email_change_requests','customer_account_requests','customer_profile_audit')").fetchone()[0] == 3
+print('Customer profile governance migration 0017: OK')
+assert {'supplier_kind','country_code','default_currency','fulfillment_mode'} <= {r[1] for r in db.execute('pragma table_info(suppliers)')}
+assert {'external_product_id','external_variant_id','external_sku','supplier_stock_quantity','supplier_stock_status','dropship_enabled','sync_status'} <= {r[1] for r in db.execute('pragma table_info(supplier_products)')}
+assert db.execute("select count(*) from sqlite_master where type='table' and name in ('supplier_integrations','supplier_sync_runs','supplier_inventory_snapshots','supplier_order_fulfillments','supplier_order_fulfillment_items','supplier_webhook_events')").fetchone()[0] == 6
+assert db.execute("select count(*) from permissions where id in ('v530-supplier-integrations-view','v530-supplier-integrations-manage','v530-supplier-fulfillment-view','v530-supplier-fulfillment-manage')").fetchone()[0] == 4
+assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id where lower(r.name)='superadministrador' and rp.permission_id like 'v530-%'").fetchone()[0] == 4
+assert not db.execute('pragma foreign_key_check').fetchall()
+print('Hybrid marketplace + dropshipping foundation migration 0018: OK')
 
 
 # Verify checkout reservation does not deduct physical stock.
