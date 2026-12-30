@@ -1,6 +1,6 @@
 # WOG COMPUTER — Plataforma em evolução V5.3.0
 
-**Estado:** V5.2.5 em revisão/homologação; V5.3.0 em desenvolvimento isolado; não publicada em produção.  
+**Estado:** V5.3.0 em homologação isolada; não publicada em produção.  
 **Branch de desenvolvimento V5.3.0:** `wog-v5.3.0-homologacao`  
 **Documento mestre V5.3.0:** [DOCUMENTACAO-MESTRE-V5.3.0.md](DOCUMENTACAO-MESTRE-V5.3.0.md)  
 **Branch de integração:** `wog-v5.2.5-production-integration`  
@@ -55,11 +55,11 @@ Não executar `migrations apply` sem revisar o banco-alvo e confirmar exatamente
 
 ## Histórico e preservação documental
 
-A documentação anterior da V5.1.0 foi preservada em [README-HISTORICO-V5.1.0.md](README-HISTORICO-V5.1.0.md). Documentos de versões anteriores permanecem como registros históricos e não devem ser tratados como estado atual quando divergirem do Documento Mestre V5.2.5.
+A documentação anterior da V5.1.0 foi preservada em [README-HISTORICO-V5.1.0.md](README-HISTORICO-V5.1.0.md). Documentos de versões anteriores permanecem como registros históricos e não devem ser tratados como estado atual quando divergirem do Documento Mestre V5.3.0.
 
 ## Identificação da versão
 
-O painel administrativo e o CRM devem exibir explicitamente **ERP V5.2.5**. A versão institucional do site público segue seu versionamento próprio e não deve ser confundida com a versão do ERP.
+O painel administrativo, o CRM e a loja devem exibir explicitamente **ERP V5.3.0**. A versão institucional do site público segue seu versionamento próprio e não deve ser confundida com a versão do ERP.
 
 
 ## Experiência de comércio V5.2.5

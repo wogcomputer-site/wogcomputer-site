@@ -200,8 +200,23 @@
       }
       if(form.id==="v520SupplierForm"){
         event.preventDefault();const b=Object.fromEntries(new FormData(form).entries()),id=b.id;delete b.id;
-        try{await api(id?"admin/suppliers/"+id:"admin/suppliers",{method:id?"PUT":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});resetSupplierForm();msg("v520SupplierMsg",id?"Fornecedor atualizado com sucesso.":"Fornecedor cadastrado com sucesso.");loadSuppliers();}
-        catch(e){msg("v520SupplierMsg",e.message,true)}
+        if(!id&&!String(b.email||"").trim()&&!String(b.phone||"").trim()){
+          msg("v520SupplierMsg","Informe pelo menos um contato: e-mail ou telefone.",true);
+          form.elements.email.focus();return;
+        }
+        const submit=form.querySelector('[type="submit"]');
+        if(submit){submit.disabled=true;submit.textContent="Salvando...";}
+        try{
+          const result=await api(id?"admin/suppliers/"+id:"admin/suppliers",{method:id?"PUT":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+          resetSupplierForm();
+          const rows=await loadSuppliers();
+          if(Array.isArray(rows)&&result.id&&!rows.some(r=>String(r.id)===String(result.id))){
+            msg("v520SupplierMsg","A API confirmou o cadastro, mas o fornecedor não apareceu na consulta. Atualize a página e verifique o D1 Preview.",true);
+          }else{
+            msg("v520SupplierMsg",id?"Fornecedor atualizado e lista sincronizada.":"Fornecedor cadastrado e confirmado na listagem.");
+          }
+        }catch(e){msg("v520SupplierMsg",e.message,true)}
+        finally{if(submit){submit.disabled=false;submit.textContent=form.elements.id.value?"Salvar alterações":"Cadastrar fornecedor";}}
       }
       if(form.id==="v520AccountForm"){
         event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
@@ -249,12 +264,25 @@
       catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
     }
     async function loadSuppliers(){
-      const root=document.getElementById("v520Suppliers");if(!root)return;root.innerHTML="<p class='muted'>Consultando fornecedores...</p>";
-      try{const q=document.getElementById("v520SupplierSearch")?.value||"",data=await api("admin/suppliers?q="+encodeURIComponent(q)),rows=data.suppliers||[];
-        const supplierSelect=document.getElementById("v520PurchaseSupplier");if(supplierSelect){const current=supplierSelect.value,opts=rows.filter(r=>r.status==="active").map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join("");supplierSelect.innerHTML='<option value="">Selecione fornecedor ativo</option>'+opts;if(current)supplierSelect.value=current;}
-        const linkSupplier=document.getElementById("v520LinkSupplier");if(linkSupplier){const current=linkSupplier.value,opts=rows.filter(r=>r.status==="active").map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join("");linkSupplier.innerHTML='<option value="">Selecione fornecedor ativo</option>'+opts;if(current)linkSupplier.value=current;}const integrationSupplier=document.getElementById("v530IntegrationSupplier");if(integrationSupplier){const current=integrationSupplier.value,opts=rows.filter(r=>r.status==="active").map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join("");integrationSupplier.innerHTML='<option value="">Selecione fornecedor ativo</option>'+opts;if(current)integrationSupplier.value=current;}
-        root.innerHTML="<table><thead><tr><th>Fornecedor</th><th>Contato</th><th>Telefone</th><th>Localidade</th><th>Status</th><th>Ações</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.name)+"</td><td>"+esc(r.email||r.contact_name||"—")+"</td><td>"+esc(r.phone||"—")+"</td><td>"+esc([r.city,r.state].filter(Boolean).join("/"))+"</td><td>"+esc(r.status)+"</td><td><button type='button' data-supplier-edit='"+esc(r.id)+"'>Editar</button> "+(r.status!=="inactive"?"<button type='button' class='secondary' data-supplier-disable='"+esc(r.id)+"'>Desativar</button>":"—")+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='6'>Nenhum fornecedor cadastrado.</td></tr>")+"</tbody></table>";
-      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+      const root=document.getElementById("v520Suppliers");if(!root)return [];
+      root.innerHTML="<p class='muted'>Consultando fornecedores...</p>";
+      try{
+        const q=document.getElementById("v520SupplierSearch")?.value||"",data=await api("admin/suppliers?q="+encodeURIComponent(q));
+        if(!Array.isArray(data.suppliers))throw new Error("A API retornou uma resposta inválida ao consultar fornecedores.");
+        const rows=data.suppliers;
+        const fillActiveSelect=(id,label)=>{
+          const select=document.getElementById(id);if(!select)return;
+          const current=select.value,opts=rows.filter(r=>r.status==="active").map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join("");
+          select.innerHTML='<option value="">'+label+'</option>'+opts;if(current)select.value=current;
+        };
+        fillActiveSelect("v520PurchaseSupplier","Selecione fornecedor ativo");
+        fillActiveSelect("v520LinkSupplier","Selecione fornecedor ativo");
+        fillActiveSelect("v530IntegrationSupplier","Selecione fornecedor ativo");
+        root.innerHTML="<table><thead><tr><th>Fornecedor</th><th>Contato</th><th>Telefone</th><th>Localidade</th><th>Status</th><th>Ações</th></tr></thead><tbody>"+
+          rows.map(r=>"<tr><td>"+esc(r.name)+"</td><td>"+esc(r.email||r.contact_name||"—")+"</td><td>"+esc(r.phone||"—")+"</td><td>"+esc([r.city,r.state].filter(Boolean).join("/"))+"</td><td>"+esc(r.status)+"</td><td><button type='button' data-supplier-edit='"+esc(r.id)+"'>Editar</button> "+(r.status!=="inactive"?"<button type='button' class='secondary' data-supplier-disable='"+esc(r.id)+"'>Desativar</button>":"—")+"</td></tr>").join("")+
+          (rows.length?"":"<tr><td colspan='6'>Nenhum fornecedor cadastrado.</td></tr>")+"</tbody></table>";
+        return rows;
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>';return null}
     }
     async function loadSupplierIntegrations(){
       const root=document.getElementById("v530Integrations");if(!root)return;

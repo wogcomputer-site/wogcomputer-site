@@ -2843,11 +2843,16 @@ async function route(request, env) {
     const currency=/^[A-Z]{3}$/.test(text(body?.defaultCurrency,3).toUpperCase())?text(body.defaultCurrency,3).toUpperCase():"BRL";
     const fulfillmentMode=["manual","api"].includes(body?.fulfillmentMode)?body.fulfillmentMode:"manual";
     try{
-      await env.DB.prepare("INSERT INTO suppliers(id,supplier_type,supplier_kind,country_code,default_currency,fulfillment_mode,name,legal_name,trade_name,contact_name,email,phone,postal_code,street,number,complement,district,city,state,status,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id,supplierType,supplierKind,countryCode,currency,fulfillmentMode,name,text(body.legalName,180),text(body.tradeName,180),text(body.contactName,160),email,phone,text(body.postalCode,9),text(body.street,180),text(body.number,30),text(body.complement,100),text(body.district,100),text(body.city,100),text(body.state,2).toUpperCase(),status,text(body.notes,2000)).run();
-      await audit(env,user.id,"supplier.create","supplier",id,{name,status},request);
+      const supplierInsert=env.DB.prepare("INSERT INTO suppliers(id,supplier_type,supplier_kind,country_code,default_currency,fulfillment_mode,name,legal_name,trade_name,contact_name,email,phone,postal_code,street,number,complement,district,city,state,status,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id,supplierType,supplierKind,countryCode,currency,fulfillmentMode,name,text(body.legalName,180),text(body.tradeName,180),text(body.contactName,160),email,phone,text(body.postalCode,9),text(body.street,180),text(body.number,30),text(body.complement,100),text(body.district,100),text(body.city,100),text(body.state,2).toUpperCase(),status,text(body.notes,2000));
+      const auditInsert=env.DB.prepare("INSERT INTO audit_logs(id,actor_user_id,action,entity_type,entity_id,details_json,ip_hash) VALUES(?,?,?,?,?,?,?)")
+        .bind(randomId(),user.id,"supplier.create","supplier",id,JSON.stringify({name,status}),await ipHash(request));
+      await env.DB.batch([supplierInsert,auditInsert]);
       return json({ok:true,id},201);
-    }catch(error){return json({error:"Não foi possível cadastrar o fornecedor. Verifique os dados e tente novamente."},400)}
+    }catch(error){
+      console.error("[WOG V5.3.0] Falha ao cadastrar fornecedor no D1:",{message:error?.message||String(error),stack:error?.stack||null});
+      return json({error:"Não foi possível gravar o fornecedor no banco de homologação. Consulte os logs da API.",code:"SUPPLIER_CREATE_FAILED"},500);
+    }
   }
   const supplierMatch=path.match(/^admin\/suppliers\/([a-f0-9-]+)$/i);
   if(supplierMatch && method==="GET"){
