@@ -249,7 +249,6 @@
         try{await api("admin/freight/rates",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:b.name,city:b.city,state:b.state,deliveryMode:b.deliveryMode,basePriceCents:Math.round(Number(b.base)*100),perKmCents:Math.round(Number(b.perKm)*100),minimumPriceCents:Math.round(Number(b.minimum)*100),pricePerKgCents:Math.round(Number(b.perKg)*100)})});msg("v520RateMsg","Regra de frete cadastrada.");loadRates();}
         catch(e){msg("v520RateMsg",e.message,true)}
       }
-    });
     },true);
     main.addEventListener("change",event=>{if(event.target.id==="v520FinanceType")loadFinance()});
     function msg(id,value,error=false){const el=document.getElementById(id);if(el){el.hidden=false;el.textContent=value;el.classList.toggle("error",error)}}
