@@ -66,6 +66,7 @@
         '<div class="panel"><div class="quick-actions"><button type="button" data-v520-legacy="users">Usuários e permissões</button><button type="button" class="secondary" data-v520-audit>Consultar auditoria</button><button type="button" class="secondary" data-v520-legacy="settings">Configurações</button></div><div id="v520Audit" class="table-wrap" style="margin-top:16px"></div></div>')
     };
     Object.values(pages).forEach(p=>main.append(p));
+    main.querySelector("#v520SupplierForm")?.addEventListener("submit",submitSupplierForm);
     const navSet = id => {
       nav.querySelectorAll("[data-v520-module]").forEach(b=>{
         const active=b.dataset.v520Module===id;
@@ -180,6 +181,29 @@
       }catch(error){root.innerHTML='<div class="msg error">'+esc(error.message)+'</div>'}
     }
 
+    async function submitSupplierForm(event){
+      const form=event.currentTarget;
+      event.preventDefault();const b=Object.fromEntries(new FormData(form).entries()),id=b.id;delete b.id;
+      if(!id&&!String(b.email||"").trim()&&!String(b.phone||"").trim()){
+        msg("v520SupplierMsg","Informe pelo menos um contato: e-mail ou telefone.",true);
+        form.elements.email.focus();return;
+      }
+      const submit=form.querySelector('[type="submit"]');
+      if(submit){submit.disabled=true;submit.textContent="Salvando...";}
+      try{
+        const result=await api(id?"admin/suppliers/"+id:"admin/suppliers",{method:id?"PUT":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+        resetSupplierForm();
+        const rows=await loadSuppliers();
+        if(rows===null){
+          msg("v520SupplierMsg","A gravação foi aceita, mas a listagem não pôde ser atualizada. Confira o erro exibido na tabela antes de repetir o cadastro.",true);
+        }else if(Array.isArray(rows)&&result.id&&!rows.some(r=>String(r.id)===String(result.id))){
+          msg("v520SupplierMsg","A API confirmou o cadastro, mas o fornecedor não apareceu na consulta. Verifique o D1 Preview antes de repetir.",true);
+        }else{
+          msg("v520SupplierMsg",id?"Fornecedor atualizado e lista sincronizada.":"Fornecedor cadastrado e confirmado na listagem.");
+        }
+      }catch(e){msg("v520SupplierMsg",e.message,true)}
+      finally{if(submit){submit.disabled=false;submit.textContent=form.elements.id.value?"Salvar alterações":"Cadastrar fornecedor";}}
+    }
     document.addEventListener("submit",async event=>{
       const form=event.target;
       if(form.id==="v520MovementForm"){
@@ -201,28 +225,6 @@
         event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
         try{const result=await api("admin/supplier-integrations",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});msg("v530IntegrationMsg",result.status==="awaiting_access"?"Integração registrada. A Dropify exige liberação/homologação de acesso.":"Integração registrada. Configure o Secret no ambiente Preview antes de testar autenticação.");await loadSupplierIntegrations();}
         catch(e){msg("v530IntegrationMsg",e.message,true)}
-      }
-      if(form.id==="v520SupplierForm"){
-        event.preventDefault();const b=Object.fromEntries(new FormData(form).entries()),id=b.id;delete b.id;
-        if(!id&&!String(b.email||"").trim()&&!String(b.phone||"").trim()){
-          msg("v520SupplierMsg","Informe pelo menos um contato: e-mail ou telefone.",true);
-          form.elements.email.focus();return;
-        }
-        const submit=form.querySelector('[type="submit"]');
-        if(submit){submit.disabled=true;submit.textContent="Salvando...";}
-        try{
-          const result=await api(id?"admin/suppliers/"+id:"admin/suppliers",{method:id?"PUT":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
-          resetSupplierForm();
-          const rows=await loadSuppliers();
-          if(rows===null){
-            msg("v520SupplierMsg","A gravação foi aceita, mas a listagem não pôde ser atualizada. Confira o erro exibido na tabela antes de repetir o cadastro.",true);
-          }else if(Array.isArray(rows)&&result.id&&!rows.some(r=>String(r.id)===String(result.id))){
-            msg("v520SupplierMsg","A API confirmou o cadastro, mas o fornecedor não apareceu na consulta. Verifique o D1 Preview antes de repetir.",true);
-          }else{
-            msg("v520SupplierMsg",id?"Fornecedor atualizado e lista sincronizada.":"Fornecedor cadastrado e confirmado na listagem.");
-          }
-        }catch(e){msg("v520SupplierMsg",e.message,true)}
-        finally{if(submit){submit.disabled=false;submit.textContent=form.elements.id.value?"Salvar alterações":"Cadastrar fornecedor";}}
       }
       if(form.id==="v520AccountForm"){
         event.preventDefault();const b=Object.fromEntries(new FormData(form).entries());
