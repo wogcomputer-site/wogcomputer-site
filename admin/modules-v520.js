@@ -210,8 +210,10 @@
           const result=await api(id?"admin/suppliers/"+id:"admin/suppliers",{method:id?"PUT":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
           resetSupplierForm();
           const rows=await loadSuppliers();
-          if(Array.isArray(rows)&&result.id&&!rows.some(r=>String(r.id)===String(result.id))){
-            msg("v520SupplierMsg","A API confirmou o cadastro, mas o fornecedor não apareceu na consulta. Atualize a página e verifique o D1 Preview.",true);
+          if(rows===null){
+            msg("v520SupplierMsg","A gravação foi aceita, mas a listagem não pôde ser atualizada. Confira o erro exibido na tabela antes de repetir o cadastro.",true);
+          }else if(Array.isArray(rows)&&result.id&&!rows.some(r=>String(r.id)===String(result.id))){
+            msg("v520SupplierMsg","A API confirmou o cadastro, mas o fornecedor não apareceu na consulta. Verifique o D1 Preview antes de repetir.",true);
           }else{
             msg("v520SupplierMsg",id?"Fornecedor atualizado e lista sincronizada.":"Fornecedor cadastrado e confirmado na listagem.");
           }
