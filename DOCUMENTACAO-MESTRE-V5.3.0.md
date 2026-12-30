@@ -53,12 +53,21 @@ A migration:
 Candidata técnica inicial. A documentação oficial da API V2 descreve autenticação, consulta de produtos/variantes/estoque, criação e consulta de pedidos e rastreamento. Antes de produção, obter credenciais da conta, validar limites, saldo, fluxo de pagamento, logística para o Brasil e testar em Sandbox.
 
 ### Dropify
-Candidata nacional. A integração customizada depende de contato comercial/técnico e homologação como integrador. Não presumir acesso a chaves ou documentação pública de autoatendimento. Até obter autorização, o conector permanece em estado `awaiting_access`; não implementar chamadas baseadas em endpoints presumidos.
+Candidata nacional. O site oficial mantém um programa Seja um Integrador, descreve uma API JSON/REST com pedidos, frete, estoque por usuário, preços, produtos/categorias, notas fiscais, etiquetas e webhooks, e informa que a homologação exige cadastro de desenvolvedor, CNPJ válido, portfólio e termo de homologação. A página oficial informa que não há custo de uso da integração para o integrador, mas o lojista possui condições comerciais próprias. A WOG deverá solicitar homologação e receber documentação técnica/credenciais antes de implementar chamadas. Até a aprovação, o conector permanece em estado awaiting_access; não implementar chamadas baseadas em endpoints presumidos.
 
 ### Adaptadores
 Cada fornecedor terá adaptador isolado com operações padronizadas: autenticar, consultar catálogo, consultar variante/estoque/preço, calcular frete quando disponível, criar pedido, consultar status, consultar rastreio e processar webhook. O marketplace não dependerá de payloads específicos do fornecedor.
 
-## 6. Etapas de implantação
+## 6. Primeira entrega de software (30/12/2026)
+
+- Migration 0018 aplicada manualmente no D1 Preview após export de backup; o Wrangler confirmou 36 comandos e a listagem retornou No migrations to apply.
+- API administrativa protegida por permissões: listar/criar integrações, pausar/alterar estados não conectados, consultar execuções de sincronização e consultar subpedidos/fulfillment.
+- Cadastro de fornecedores passou a expor modelo tradicional/dropshipping/híbrido, país, moeda e modo de fulfillment.
+- Painel administrativo de fornecedores recebeu preparação de integrações e visão de subpedidos.
+- O painel não guarda credenciais e não marca integração como conectada manualmente. Nenhuma chamada real a CJ ou Dropify, importação de catálogo, sincronização de estoque ou envio de pedido está habilitada nesta entrega.
+- CI foi atualizado e está aguardando execução do runner; não declarar validação concluída enquanto o GitHub Actions estiver queued.
+
+## 7. Etapas de implantação
 
 1. Auditar branches, PRs e histórico remoto D1 de Preview/Production.
 2. Validar migrações 0017 e 0018 em banco SQLite isolado.
@@ -71,7 +80,7 @@ Cada fornecedor terá adaptador isolado com operações padronizadas: autenticar
 9. Revisar segurança, LGPD, obrigações fiscais e contratos de fornecedores.
 10. Planejar promoção seletiva para produção, com backup, rollback e autorização específica.
 
-## 7. Estado de bancos e limitações de auditoria
+## 8. Estado de bancos e limitações de auditoria
 
 O documento/PR V5.2.5 registra 0010–0016 no Preview e 0010–0016 pendentes em Production em 28/12/2026. A PR #11 também descreve a 0017 como pendente no Preview no seu corpo atual. Há informação mais recente do responsável pelo projeto de que 0017 foi aplicada e está funcionando em homologação.
 
@@ -82,7 +91,7 @@ e
 
 Nenhuma ferramenta Cloudflare D1 está conectada nesta sessão; portanto, não declarar o estado remoto como verificado até que o comando seja executado e o resultado registrado.
 
-## 8. Proteções de release
+## 9. Proteções de release
 
 - Não alterar `main`, D1 Production, domínio público, pagamentos ou secrets de Production nesta etapa.
 - Não mesclar nem encerrar a PR #11 como parte automática da V5.3.0.
