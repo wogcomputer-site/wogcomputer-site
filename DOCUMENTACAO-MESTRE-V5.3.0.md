@@ -64,7 +64,7 @@ Cada fornecedor terá adaptador isolado com operações padronizadas: autenticar
 - API administrativa protegida por permissões: listar/criar integrações, pausar/alterar estados não conectados, consultar execuções de sincronização e consultar subpedidos/fulfillment.
 - Cadastro de fornecedores passou a expor modelo tradicional/dropshipping/híbrido, país, moeda e modo de fulfillment.
 - Painel administrativo de fornecedores recebeu preparação de integrações, histórico de sincronizações e visão de subpedidos.
-- O painel não guarda credenciais e não marca integração como conectada manualmente. Nenhuma chamada real a CJ ou Dropify, importação de catálogo, sincronização de estoque ou envio de pedido está habilitada nesta entrega.
+- O painel não guarda credenciais. A integração CJ possui teste real de autenticação via Secret `CJ_DROPSHIPPING_API_KEY` no Preview e consulta somente leitura do catálogo V2 com filtro de estoque no Brasil. A consulta não importa produtos nem sincroniza estoque/preços. Dropify permanece aguardando homologação de acesso; nenhum envio de pedido ou pagamento a fornecedor está habilitado.
 - CI: validação estática e banco SQLite isolado concluídos com sucesso no commit `81db92c3feccabc538fd472354ee69b0ceebc01d`. Uma correção adicional de interface foi registrada no commit posterior `b9b4f3facf5955944659df513f2fd7433b21551b`; sua execução CI deve ser acompanhada separadamente.
 
 ## 7. Etapas de implantação

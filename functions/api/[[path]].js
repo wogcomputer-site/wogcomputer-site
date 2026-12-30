@@ -2917,6 +2917,77 @@ async function route(request, env) {
     await audit(env,user.id,"supplier.integration.create","supplier_integration",id,{provider,environment,status},request);
     return json({ok:true,id,status},201);
   }
+
+  const supplierIntegrationTestMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)\/test$/i);
+  if(supplierIntegrationTestMatch && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"supplier_integrations","manage")) return json({error:"Permissão insuficiente."},403);
+    const id=supplierIntegrationTestMatch[1];
+    const integration=await env.DB.prepare("SELECT i.id,i.provider_code,i.environment FROM supplier_integrations i WHERE i.id=?").bind(id).first();
+    if(!integration)return json({error:"Integração não encontrada."},404);
+    if(integration.provider_code!=="cj_dropshipping")return json({error:"Teste automático disponível somente para CJdropshipping."},409);
+    const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();
+    if(!apiKey)return json({error:"Secret CJ_DROPSHIPPING_API_KEY não configurado no ambiente Preview."},503);
+    const runId=randomId();
+    await env.DB.prepare("INSERT INTO supplier_sync_runs(id,integration_id,sync_type,status,started_at) VALUES(?,?,?,'running',CURRENT_TIMESTAMP)").bind(runId,id,"catalog").run();
+    try{
+      const authResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})});
+      const auth=await authResponse.json().catch(()=>null);
+      const token=String(auth?.data?.accessToken||"");
+      if(!authResponse.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_"+String(auth?.code||authResponse.status));
+      const probeResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/getCategory",{headers:{"CJ-Access-Token":token}});
+      const probe=await probeResponse.json().catch(()=>null);
+      if(!probeResponse.ok||probe?.success!==true)throw new Error("CJ_API_"+String(probe?.code||probeResponse.status));
+      const count=Array.isArray(probe.data)?probe.data.length:0;
+      await env.DB.prepare("UPDATE supplier_integrations SET status='connected',external_account_id=?,last_success_at=CURRENT_TIMESTAMP,last_error_code=NULL,last_error_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(String(auth?.data?.openId||""),id).run();
+      await env.DB.prepare("UPDATE supplier_sync_runs SET status='succeeded',items_seen=?,items_updated=0,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(count,runId).run();
+      await audit(env,user.id,"supplier.integration.test","supplier_integration",id,{provider:"cj_dropshipping",environment:integration.environment,probe:"product.getCategory",categoryCount:count},request);
+      return json({ok:true,status:"connected",categoryCount:count,runId});
+    }catch(error){
+      const errorCode=String(error?.message||"CJ_CONNECTION_FAILED").slice(0,80);
+      await env.DB.prepare("UPDATE supplier_integrations SET status='error',last_error_code=?,last_error_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(errorCode,id).run();
+      await env.DB.prepare("UPDATE supplier_sync_runs SET status='failed',error_code=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(errorCode,runId).run();
+      await audit(env,user.id,"supplier.integration.test.failed","supplier_integration",id,{provider:"cj_dropshipping",errorCode},request);
+      console.error("[WOG V5.3.0] CJ connection test failed:",{integrationId:id,errorCode});
+      return json({error:"Falha na autenticação ou consulta da API CJ. Confira a Secret do Preview e a chave na conta CJ.",code:errorCode},502);
+    }
+  }
+  const supplierCatalogMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)\/catalog$/i);
+  if(supplierCatalogMatch && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"supplier_integrations","view")) return json({error:"Permissão insuficiente."},403);
+    const id=supplierCatalogMatch[1],integration=await env.DB.prepare("SELECT id,provider_code,status FROM supplier_integrations WHERE id=?").bind(id).first();
+    if(!integration)return json({error:"Integração não encontrada."},404);
+    if(integration.provider_code!=="cj_dropshipping")return json({error:"Consulta de catálogo disponível somente para CJdropshipping."},409);
+    if(integration.status!=="connected")return json({error:"Teste a conexão CJ antes de consultar o catálogo."},409);
+    const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();
+    if(!apiKey)return json({error:"Secret CJ_DROPSHIPPING_API_KEY não configurado no ambiente Preview."},503);
+    const page=Math.max(1,Math.min(1000,Number(url.searchParams.get("page")||1)));
+    const size=Math.max(1,Math.min(50,Number(url.searchParams.get("size")||20)));
+    const keyword=text(url.searchParams.get("q"),100);
+    const params=new URLSearchParams({page:String(page),size:String(size),countryCode:"BR"});
+    if(keyword)params.set("keyWord",keyword);
+    try{
+      const authResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})});
+      const auth=await authResponse.json().catch(()=>null);
+      const token=String(auth?.data?.accessToken||"");
+      if(!authResponse.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_"+String(auth?.code||authResponse.status));
+      const response=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/listV2?"+params.toString(),{headers:{"CJ-Access-Token":token}});
+      const result=await response.json().catch(()=>null);
+      if(!response.ok||result?.success!==true)throw new Error("CJ_CATALOG_"+String(result?.code||response.status));
+      const contents=Array.isArray(result?.data?.content)?result.data.content:[];
+      const products=contents.flatMap(group=>Array.isArray(group?.productList)?group.productList:[]).map(p=>({
+        externalProductId:text(p.id,200),sku:text(p.sku||p.spu,100),name:text(p.nameEn,200),
+        imageUrl:text(p.bigImage,1000),priceUsd:Number(p.nowPrice||p.sellPrice||0),
+        stock:Number(p.warehouseInventoryNum||0),category:text(p.threeCategoryName,160),
+        deliveryCycle:text(p.deliveryCycle,40)
+      })).filter(p=>p.externalProductId&&p.name);
+      await audit(env,user.id,"supplier.catalog.search","supplier_integration",id,{provider:"cj_dropshipping",page,size,keyword,resultCount:products.length},request);
+      return json({ok:true,page,size,totalRecords:Number(result?.data?.totalRecords||0),totalPages:Number(result?.data?.totalPages||0),products});
+    }catch(error){
+      const errorCode=String(error?.message||"CJ_CATALOG_FAILED").slice(0,80);
+      console.error("[WOG V5.3.0] CJ catalog query failed:",{integrationId:id,errorCode});
+      return json({error:"Falha ao consultar catálogo CJ. Confira autenticação e tente novamente.",code:errorCode},502);
+    }
+  }
   const supplierIntegrationMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)$/i);
   if(supplierIntegrationMatch && method==="PATCH"){
     if(!await requireBusinessPermission(env,user,"supplier_integrations","manage")) return json({error:"Permissão insuficiente."},403);
