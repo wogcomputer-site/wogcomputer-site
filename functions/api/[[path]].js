@@ -3180,6 +3180,10 @@ async function route(request, env) {
       if(!rows.length)return json({error:"As variantes selecionadas não pertencem ao produto CJ consultado."},400);
       const already=await env.DB.prepare("SELECT sp.product_id FROM supplier_products sp WHERE sp.supplier_id=? AND sp.external_product_id=? LIMIT 1").bind(integration.supplier_id,productId).first();
       const localProductId=already?.product_id||randomId();
+      if(already){
+        await env.DB.prepare("UPDATE products SET model=COALESCE(NULLIF(model,''),?),manufacturer=COALESCE(NULLIF(manufacturer,''),'CJdropshipping'),updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(text(p.model||p.productModel,120)||null,localProductId).run();
+      }
       const slugBase=slugify(productName)||"produto-cj";
       const slug=slugBase+"-"+slugify(productId).slice(-18);
       const packageWeightGrams=cjNumber(p.packWeight);
@@ -3235,7 +3239,10 @@ async function route(request, env) {
         if(text(v.img||v.variantImage,1000))statements.push(env.DB.prepare("INSERT INTO product_images(product_id,variant_id,image_url,alt_text,image_type,sort_order) VALUES(?,?,?,?,?,?)").bind(localProductId,variantLocalId,text(v.img||v.variantImage,1000),productName,"variant",imported+1));
         imported++;
       }
-      if(!imported)return json({ok:true,productId:localProductId,importedVariants:0,skippedVariants:skipped,updatedExistingVariants:updatedExisting,message:updatedExisting?"Variantes já vinculadas foram complementadas com peso/dimensões que estavam ausentes; nenhum duplicado foi criado.":"Todas as variantes selecionadas já estavam vinculadas; nenhum duplicado foi criado."});
+      if(!imported){
+        if(updatedExisting)await audit(env,user.id,"supplier.catalog.backfill","product",localProductId,{provider:"cj_dropshipping",externalProductId:productId,updatedExistingVariants:updatedExisting,categoryId},request);
+        return json({ok:true,productId:localProductId,importedVariants:0,skippedVariants:skipped,updatedExistingVariants:updatedExisting,message:updatedExisting?"Variantes já vinculadas foram complementadas com peso/dimensões que estavam ausentes; nenhum duplicado foi criado.":"Todas as variantes selecionadas já estavam vinculadas; nenhum duplicado foi criado."});
+      }
       await env.DB.batch(statements);
       await audit(env,user.id,"supplier.catalog.import","product",localProductId,{provider:"cj_dropshipping",externalProductId:productId,importedVariants:imported,skippedVariants:skipped,updatedExistingVariants:updatedExisting,categoryId,exchangeRate,marginPercent,originCountryCode,status:"indisponivel",shippingDataPending,unit:unit||null,packageWeightGrams},request);
       return json({ok:true,productId:localProductId,importedVariants:imported,skippedVariants:skipped,updatedExistingVariants:updatedExisting,shippingDataPending,productStatus:"indisponivel",
