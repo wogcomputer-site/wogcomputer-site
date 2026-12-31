@@ -1607,15 +1607,24 @@ async function route(request, env) {
     const ids=items.map(x=>text(x.variantId,80));
     if(ids.some(x=>!x)||new Set(ids).size!==ids.length)return json({error:"Itens inválidos ou repetidos."},400);
     const variants=await env.DB.prepare(`SELECT v.id,v.product_id,v.sku,v.price_cents,v.stock_quantity,v.reserved_quantity,v.is_active,
-      p.name,p.status FROM product_variants v JOIN products p ON p.id=v.product_id
+      p.name,p.status,sp.id AS supplier_product_id,sp.supplier_id,sp.dropship_enabled,sp.supplier_stock_quantity,sp.supplier_stock_status,sp.min_stock_buffer,sp.last_stock_sync_at,sp.sync_status,
+      si.id AS supplier_integration_id,si.status AS supplier_integration_status
+      FROM product_variants v JOIN products p ON p.id=v.product_id
+      LEFT JOIN supplier_products sp ON sp.variant_id=v.id AND sp.dropship_enabled=1
+      LEFT JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping'
       WHERE v.id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all();
     if((variants.results||[]).length!==items.length)return json({error:"Um ou mais produtos não estão disponíveis."},409);
     let subtotal=0,normalized=[];
     for(const it of items){
       const v=variants.results.find(x=>x.id===it.variantId),qty=Math.max(1,Math.min(20,Math.floor(Number(it.quantity)||0)));
-      if(!v||v.is_active!==1||v.status!=="ativo"||(v.stock_quantity-v.reserved_quantity)<qty||v.price_cents<=0)
-        return json({error:`${v?.name||"Um produto"} está indisponível ou sem estoque suficiente.`},409);
-      subtotal+=v.price_cents*qty;normalized.push({...v,quantity:qty,total:v.price_cents*qty});
+      const physicalAvailable=Number(v?.stock_quantity||0)-Number(v?.reserved_quantity||0);
+      const remoteFresh=v?.last_stock_sync_at&&Number.isFinite(Date.parse(v.last_stock_sync_at))&&Date.now()-Date.parse(v.last_stock_sync_at)<=30*60*1000;
+      const remoteAvailable=Number(v?.supplier_stock_quantity||0)-Number(v?.min_stock_buffer||0);
+      const dropshipReady=Boolean(v?.dropship_enabled===1&&v?.supplier_integration_status==="connected"&&v?.sync_status==="ok"&&remoteFresh&&v?.supplier_stock_status==="in_stock"&&remoteAvailable>=qty);
+      const physicalReady=physicalAvailable>=qty;
+      if(!v||v.is_active!==1||v.status!=="ativo"||(!physicalReady&&!dropshipReady)||v.price_cents<=0)
+        return json({error:`${v?.name||"Um produto"} está indisponível, com estoque insuficiente ou com disponibilidade remota desatualizada. Atualize o carrinho ou tente novamente mais tarde.`},409);
+      subtotal+=v.price_cents*qty;normalized.push({...v,quantity:qty,total:v.price_cents*qty,is_dropship:!physicalReady&&dropshipReady});
     }
     let shipping=0,shippingMethod="pickup",address=null;
     if(body.shipping?.method==="melhor_envio"){
@@ -1661,10 +1670,26 @@ async function route(request, env) {
         WHERE NOT EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=? AND postal_code=? AND street=? AND number=?)`)
         .bind(randomId(),customerId,name,postalCode,text(address.street,180),text(address.number,30),text(address.complement,120),text(address.district,100),text(address.city,100),text(address.state,2),customerId,customerId,postalCode,text(address.street,180),text(address.number,30)));
     }
+    const reservationChecks=[],fulfillmentGroups=new Map();
     for(const v of normalized){
-      statements.push(env.DB.prepare("UPDATE product_variants SET reserved_quantity=reserved_quantity+? WHERE id=? AND (stock_quantity-reserved_quantity)>=?").bind(v.quantity,v.id,v.quantity));
+      if(!v.is_dropship){
+        reservationChecks.push({item:v,index:statements.length});
+        statements.push(env.DB.prepare("UPDATE product_variants SET reserved_quantity=reserved_quantity+? WHERE id=? AND (stock_quantity-reserved_quantity)>=?").bind(v.quantity,v.id,v.quantity));
+      }
+      const orderItemId=randomId();
       statements.push(env.DB.prepare("INSERT INTO order_items(id,order_id,variant_id,product_name_snapshot,sku_snapshot,quantity,unit_price_cents,total_cents) VALUES(?,?,?,?,?,?,?,?)")
-        .bind(randomId(),orderId,v.id,v.name,v.sku,v.quantity,v.price_cents,v.total));
+        .bind(orderItemId,orderId,v.id,v.name,v.sku,v.quantity,v.price_cents,v.total));
+      if(v.is_dropship&&v.supplier_id&&v.supplier_product_id){
+        if(!fulfillmentGroups.has(v.supplier_id))fulfillmentGroups.set(v.supplier_id,{supplierId:v.supplier_id,integrationId:v.supplier_integration_id||null,items:[]});
+        fulfillmentGroups.get(v.supplier_id).items.push({orderItemId,supplierProductId:v.supplier_product_id,quantity:v.quantity,unitCostCents:Number(v.cost_price_cents||0)});
+      }
+    }
+    for(const group of fulfillmentGroups.values()){
+      const fulfillmentId=randomId(),fulfillmentNumber=`WOG-F-${orderNumber}-${fulfillmentId.slice(0,6).toUpperCase()}`;
+      statements.push(env.DB.prepare("INSERT INTO supplier_order_fulfillments(id,order_id,supplier_id,integration_id,fulfillment_number,idempotency_key,status,currency,supplier_cost_cents) VALUES(?,?,?,?,?,?,'pending','BRL',?)")
+        .bind(fulfillmentId,orderId,group.supplierId,group.integrationId,fulfillmentNumber,`${orderId}:${group.supplierId}`,group.items.reduce((sum,item)=>sum+item.unitCostCents*item.quantity,0)));
+      for(const item of group.items)statements.push(env.DB.prepare("INSERT INTO supplier_order_fulfillment_items(id,fulfillment_id,order_item_id,supplier_product_id,quantity,unit_cost_cents,total_cost_cents) VALUES(?,?,?,?,?,?,?)")
+        .bind(randomId(),fulfillmentId,item.orderItemId,item.supplierProductId,item.quantity,item.unitCostCents,item.unitCostCents*item.quantity));
     }
     statements.push(env.DB.prepare("INSERT INTO payments(id,order_id,provider,method,status,amount_cents) VALUES(?,?,'mercadopago',?,'pending',?)").bind(paymentId,orderId,method,total));
     let reservationResults;
@@ -1676,15 +1701,15 @@ async function route(request, env) {
     }
     // UPDATE ... WHERE estoque_suficiente pode afetar zero linhas sem gerar erro SQL.
     // Conferimos cada UPDATE para impedir pedido com estoque não reservado.
-    const failedReservation = normalized.some((item, index) =>
-      !(reservationResults?.[2 + index * 2]?.meta?.changes > 0)
+    const failedReservation = reservationChecks.some(check =>
+      !(reservationResults?.[check.index]?.meta?.changes > 0)
     );
     if (failedReservation) {
-      const releases = normalized.map((item, index) => {
-        const changed = reservationResults?.[2 + index * 2]?.meta?.changes > 0;
+      const releases = reservationChecks.map(check => {
+        const changed = reservationResults?.[check.index]?.meta?.changes > 0;
         return changed ? env.DB.prepare(
           "UPDATE product_variants SET reserved_quantity=MAX(0,reserved_quantity-?) WHERE id=?"
-        ).bind(item.quantity, item.id) : null;
+        ).bind(check.item.quantity, check.item.id) : null;
       }).filter(Boolean);
       if (releases.length) await env.DB.batch(releases);
       await env.DB.prepare("UPDATE orders SET status='stock_conflict',payment_status='failed',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId).run();
@@ -3514,6 +3539,43 @@ async function route(request, env) {
       console.error("[WOG V5.3.0] CJ controlled import failed:",{integrationId,productId,errorCode});
       return json({error:"Falha ao importar produto CJ. Nenhum segredo foi exposto.",code:errorCode},502);
     }
+  }
+  const supplierProductDropshipMatch=path.match(/^admin\/supplier-products\/([a-f0-9-]+)\/dropship$/i);
+  if(supplierProductDropshipMatch && method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"supplier_integrations","manage"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),enabled=body?.enabled;
+    if(typeof enabled!=="boolean")return json({error:"Informe enabled como verdadeiro ou falso."},400);
+    const link=await env.DB.prepare(`SELECT sp.id,sp.supplier_id,sp.product_id,sp.variant_id,sp.dropship_enabled,sp.supplier_stock_quantity,sp.supplier_stock_status,sp.min_stock_buffer,sp.last_stock_sync_at,sp.sync_status,
+      v.price_cents,v.stock_quantity,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm,
+      s.status AS supplier_status,i.id AS integration_id,i.status AS integration_status
+      FROM supplier_products sp JOIN suppliers s ON s.id=sp.supplier_id
+      LEFT JOIN product_variants v ON v.id=sp.variant_id
+      LEFT JOIN supplier_integrations i ON i.supplier_id=sp.supplier_id AND i.provider_code='cj_dropshipping'
+      WHERE sp.id=? LIMIT 1`).bind(supplierProductDropshipMatch[1]).first();
+    if(!link)return json({error:"Vínculo de produto e fornecedor não encontrado."},404);
+    if(enabled){
+      const fresh=link.last_stock_sync_at&&Number.isFinite(Date.parse(link.last_stock_sync_at))&&Date.now()-Date.parse(link.last_stock_sync_at)<=30*60*1000;
+      const stock=Number(link.supplier_stock_quantity||0),buffer=Number(link.min_stock_buffer||0);
+      if(link.integration_status!=="connected"||link.supplier_status!=="active")return json({error:"O fornecedor e a integração CJ precisam estar ativos e conectados."},409);
+      if(link.sync_status!=="ok"||!fresh)return json({error:"Sincronize o estoque remoto novamente. A última leitura precisa ter até 30 minutos e status OK."},409);
+      if(link.supplier_stock_status!=="in_stock"||stock<=buffer)return json({error:"Estoque remoto insuficiente após considerar o estoque de segurança."},409);
+      if(!link.variant_id||Number(link.price_cents)<=0)return json({error:"A variante precisa estar vinculada e possuir preço de venda válido."},409);
+      if(!link.weight_grams||!link.package_height_cm||!link.package_width_cm||!link.package_length_cm)return json({error:"Complete peso e dimensões da variante antes de liberar o dropshipping."},409);
+      await env.DB.batch([
+        env.DB.prepare("UPDATE supplier_products SET dropship_enabled=1 WHERE id=?").bind(link.id),
+        env.DB.prepare("UPDATE product_variants SET is_active=1 WHERE id=?").bind(link.variant_id),
+        env.DB.prepare("UPDATE products SET status='ativo' WHERE id=?").bind(link.product_id)
+      ]);
+    }else{
+      await env.DB.prepare("UPDATE supplier_products SET dropship_enabled=0 WHERE id=?").bind(link.id).run();
+      const remaining=await env.DB.prepare("SELECT COUNT(*) AS total FROM supplier_products WHERE product_id=? AND dropship_enabled=1").bind(link.product_id).first();
+      if(!Number(remaining?.total||0)){
+        await env.DB.prepare("UPDATE products SET status=CASE WHEN EXISTS(SELECT 1 FROM product_variants WHERE product_id=? AND stock_quantity>reserved_quantity) THEN 'ativo' ELSE 'indisponivel' END WHERE id=?")
+          .bind(link.product_id,link.product_id).run();
+      }
+    }
+    await audit(env,user.id,enabled?"supplier.product.dropship.enable":"supplier.product.dropship.disable","supplier_product",link.id,{enabled,remoteStock:Number(link.supplier_stock_quantity||0)},request);
+    return json({ok:true,enabled,message:enabled?"Dropshipping liberado para esta variante. O checkout exigirá estoque remoto sincronizado há no máximo 30 minutos.":"Dropshipping desativado para esta variante."});
   }
   const supplierProductFreightMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)\/products\/([a-zA-Z0-9-]+)\/freight$/i);
   if(supplierProductFreightMatch && method==="POST"){
