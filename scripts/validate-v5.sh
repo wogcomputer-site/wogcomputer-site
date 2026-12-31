@@ -404,3 +404,8 @@ echo 'CJ: clean descriptions, unit/carton separation, variant dimensions and seq
 grep -q 'updatedExistingVariants' 'functions/api/[[path]].js'
 grep -q 'Dados comerciais e de embalagem CJ:' 'functions/api/[[path]].js'
 echo 'CJ: existing imported products can be safely backfilled without duplicate variants: OK'
+
+grep -q 'function translateCjDescription' 'functions/api/[[path]].js'
+grep -q 'Dimensões da caixa de transporte' 'functions/api/[[path]].js'
+grep -q 'Quantidade por caixa' 'functions/api/[[path]].js'
+echo 'CJ: common product specification labels are localized to pt-BR: OK'
