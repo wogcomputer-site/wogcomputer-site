@@ -2393,7 +2393,7 @@ async function route(request, env) {
   if (path === "admin/inventory" && method === "GET") {
     if (!await requirePermission(env,user,"inventory","view")) return json({error:"Permissão insuficiente."},403);
     const q=String(url.searchParams.get("q")||"").trim().slice(0,120), like="%"+q+"%";
-    const result=await env.DB.prepare("SELECT p.id AS product_id,p.name,v.id AS variant_id,v.sku,v.stock_quantity,v.reserved_quantity,MAX(0,v.stock_quantity-v.reserved_quantity) AS available_quantity,v.minimum_stock,v.maximum_stock,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm FROM products p JOIN product_variants v ON v.product_id=p.id WHERE (?='' OR p.name LIKE ? OR v.sku LIKE ? OR p.manufacturer LIKE ? OR p.model LIKE ?) ORDER BY p.name LIMIT 1000").bind(q,like,like,like,like).all();
+    const result=await env.DB.prepare("SELECT p.id AS product_id,p.name AS product_name,v.id AS variant_id,v.variant_name,v.sku,v.stock_quantity,v.reserved_quantity,MAX(0,v.stock_quantity-v.reserved_quantity) AS available_quantity,v.minimum_stock,v.maximum_stock,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm FROM products p JOIN product_variants v ON v.product_id=p.id WHERE (?='' OR p.name LIKE ? OR v.sku LIKE ? OR p.manufacturer LIKE ? OR p.model LIKE ?) ORDER BY p.name LIMIT 1000").bind(q,like,like,like,like).all();
     return json({inventory:result.results||[]});
   }
 
