@@ -1647,6 +1647,47 @@ async function route(request, env) {
     catch{return json({error:"Falha ao processar notificação."},500);}
   }
 
+
+  if (path === "store/shipping/profile" && method === "POST") {
+    const body=await requireBody(request),items=Array.isArray(body?.items)?body.items.slice(0,30):[];
+    if(!items.length)return json({error:"Carrinho vazio."},400);
+    const ids=items.map(item=>text(item?.variantId,80));
+    if(ids.some(id=>!id)||new Set(ids).size!==ids.length)return json({error:"Itens inválidos."},400);
+    const rows=await env.DB.prepare("SELECT v.id,(SELECT sp.dropship_enabled FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' WHERE sp.variant_id=v.id ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS dropship_enabled,(SELECT si.status FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' WHERE sp.variant_id=v.id ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS integration_status,v.attributes_json FROM product_variants v WHERE v.id IN ("+ids.map(()=>"?").join(",")+")").bind(...ids).all();
+    if((rows.results||[]).length!==ids.length)return json({error:"Produto não encontrado."},404);
+    const drops=rows.results.filter(row=>Number(row.dropship_enabled)===1);
+    if(!drops.length)return json({mode:"wog",message:"Produtos do estoque WOG."});
+    if(drops.length!==rows.results.length)return json({mode:"mixed",message:"O carrinho contém produtos WOG e dropshipping. As entregas precisam ser separadas."});
+    if(drops.some(row=>row.integration_status!=="connected"))return json({mode:"unavailable",message:"A integração do fornecedor não está conectada."});
+    const origins=new Set();
+    for(const row of drops){let a={};try{a=JSON.parse(row.attributes_json||"{}")||{};}catch{}const origin=String(a.originCountryCode||"").toUpperCase();if(!/^[A-Z]{2}$/.test(origin))return json({mode:"unavailable",message:"O país de origem do produto CJ não está configurado."});origins.add(origin);}
+    if(origins.size!==1)return json({mode:"mixed",message:"Os produtos CJ têm armazéns de origem diferentes. Separe os pedidos para calcular cada entrega corretamente."});
+    return json({mode:"cj",originCountryCode:[...origins][0],message:"Entrega e frete calculados diretamente pela CJ."});
+  }
+  if (path === "store/shipping/cj-quote" && method === "POST") {
+    const body=await requireBody(request),cep=text(body?.postalCode,9).replace(/\D/g,""),items=Array.isArray(body?.items)?body.items.slice(0,30):[];
+    if(cep.length!==8)return json({error:"Informe um CEP brasileiro válido."},400);
+    if(!items.length)return json({error:"Carrinho vazio."},400);
+    const ids=items.map(item=>text(item?.variantId,80));
+    if(ids.some(id=>!id)||new Set(ids).size!==ids.length)return json({error:"Itens inválidos."},400);
+    const rows=await env.DB.prepare("SELECT v.id,v.attributes_json,sp.external_product_id,sp.external_variant_id,si.status AS integration_status FROM product_variants v JOIN supplier_products sp ON sp.variant_id=v.id JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' WHERE v.id IN ("+ids.map(()=>"?").join(",")+") AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC").bind(...ids).all();
+    const byId=new Map();for(const row of rows.results||[])if(!byId.has(row.id))byId.set(row.id,row);
+    if(byId.size!==ids.length)return json({error:"Todos os itens precisam estar vinculados ao dropshipping CJ."},409);
+    const products=[],origins=new Set();let exchangeRate=0;
+    for(const item of items){const row=byId.get(text(item.variantId,80));if(!row||row.integration_status!=="connected")return json({error:"Integração CJ indisponível para um dos produtos."},503);let a={};try{a=JSON.parse(row.attributes_json||"{}")||{};}catch{}const origin=String(a.originCountryCode||"").toUpperCase(),rate=Number(a.exchangeRate||0);if(!/^[A-Z]{2}$/.test(origin)||!row.external_product_id||!row.external_variant_id||!Number.isFinite(rate)||rate<=0)return json({error:"Origem, variante ou câmbio de referência ausente no cadastro do produto CJ."},409);origins.add(origin);if(!exchangeRate)exchangeRate=rate;products.push({quantity:Math.max(1,Math.min(20,Math.floor(Number(item.quantity)||1))),vid:row.external_variant_id});}
+    if(origins.size!==1)return json({error:"Os itens têm armazéns de origem diferentes. Faça pedidos separados para consultar os fretes."},409);
+    const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();if(!apiKey)return json({error:"Integração CJ sem credencial no ambiente Preview."},503);
+    try{
+      const ar=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})}),auth=await ar.json().catch(()=>null),token=String(auth?.data?.accessToken||"");
+      if(!ar.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_FAILED");
+      const fr=await fetch("https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify({startCountryCode:[...origins][0],endCountryCode:"BR",zip:cep,products})}),freight=await fr.json().catch(()=>null);
+      if(!fr.ok||(freight?.result!==true&&freight?.success!==true))throw new Error("CJ_FREIGHT_FAILED");
+      const quotes=(Array.isArray(freight?.data)?freight.data:[]).map(row=>{const usd=Number(row.totalPostageFee??((Number(row.logisticPrice)||0)+(Number(row.taxesFee)||0)+(Number(row.clearanceOperationFee)||0))),name=text(row.logisticName||row.option?.enName||row.channel?.enName,200);return{id:name,name,company:"CJ Dropshipping",price:Number.isFinite(usd)&&usd>=0?Number((usd*exchangeRate).toFixed(2)):null,currency:"BRL",originalPriceUsd:Number.isFinite(usd)?usd:null,delivery_time:text(row.logisticAging||row.arrivalTime||row.option?.arrivalTime,80)};}).filter(row=>row.id&&row.price!==null);
+      if(!quotes.length)return json({error:"A CJ não retornou método de envio para este produto e CEP."},422);
+      return json({quotes,provider:"cj_dropshipping",originCountryCode:[...origins][0],destinationCountryCode:"BR",exchangeRate,message:"Frete estimado pela CJ em reais usando o câmbio de referência registrado no produto. O valor será recalculado antes da criação do pedido."});
+    }catch(error){console.error("[WOG CHECKOUT] CJ freight quote failed:",error?.message||error);return json({error:"Não foi possível consultar o frete da CJ agora. Tente novamente."},502);}
+  }
+
   // Cotação Melhor Envio; o servidor consulta novamente no checkout antes de criar o pedido.
   if (path === "store/shipping/quote" && method === "POST") {
     const melhorEnvioUrl = getMelhorEnvioSandboxUrl(env);
@@ -1900,7 +1941,20 @@ async function route(request, env) {
        subtotal+=v.price_cents*qty;normalized.push({...v,quantity:qty,total:v.price_cents*qty,is_dropship:!physicalReady&&dropshipReady});
      }
      let shipping=0,shippingMethod="pickup",address=null;
-    if(body.shipping?.method==="melhor_envio"){
+    if(body.shipping?.method==="cj_dropshipping"){
+      if(normalized.some(item=>!item.is_dropship))return json({error:"O carrinho contém produtos de estoque WOG e CJ. As entregas precisam ser separadas; finalize os grupos em pedidos distintos."},409);
+      const cep=text(body.shipping.postalCode,9).replace(/\D/g,""),origins=new Set(),cjProducts=[];let exchangeRate=0;
+      if(cep.length!==8)return json({error:"CEP de destino inválido para a entrega CJ."},400);
+      for(const item of normalized){let a={};try{a=JSON.parse(item.attributes_json||"{}")||{};}catch{}const origin=String(a.originCountryCode||"").toUpperCase(),rate=Number(a.exchangeRate||0);if(!/^[A-Z]{2}$/.test(origin)||!item.external_variant_id||!Number.isFinite(rate)||rate<=0)return json({error:"Origem ou câmbio do produto CJ não configurado. Nenhuma cobrança foi iniciada."},409);origins.add(origin);if(!exchangeRate)exchangeRate=rate;cjProducts.push({quantity:item.quantity,vid:item.external_variant_id});}
+      if(origins.size!==1)return json({error:"Os produtos CJ têm armazéns de origem diferentes. Separe os pedidos para calcular os fretes."},409);
+      const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();if(!apiKey)return json({error:"A integração CJ está sem credencial no ambiente Preview."},503);
+      try{const ar=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})}),auth=await ar.json().catch(()=>null),token=String(auth?.data?.accessToken||"");if(!ar.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_FAILED");
+        const fr=await fetch("https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify({startCountryCode:[...origins][0],endCountryCode:"BR",zip:cep,products:cjProducts})}),freight=await fr.json().catch(()=>null);if(!fr.ok||(freight?.result!==true&&freight?.success!==true))throw new Error("CJ_FREIGHT_FAILED");
+        const selected=(Array.isArray(freight?.data)?freight.data:[]).find(row=>String(row.logisticName||row.option?.enName||row.channel?.enName||"")===String(body.shipping.serviceId)),usd=Number(selected?.totalPostageFee??((Number(selected?.logisticPrice)||0)+(Number(selected?.taxesFee)||0)+(Number(selected?.clearanceOperationFee)||0)));
+        if(!selected||!Number.isFinite(usd)||usd<0)return json({error:"Método de envio CJ inválido ou cotação expirada. Calcule novamente."},409);
+        shipping=Math.round(usd*exchangeRate*100);shippingMethod="cj_dropshipping";address={...(body.shipping.address||{}),postalCode:cep};
+      }catch(error){console.error("[WOG CHECKOUT] CJ freight revalidation failed:",error?.message||error);return json({error:"A CJ não confirmou o frete no fechamento. Nenhuma cobrança foi iniciada; recalcule a entrega."},503);}
+    } else if(body.shipping?.method==="melhor_envio"){
       const melhorEnvioUrl=getMelhorEnvioSandboxUrl(env);
       let melhorEnvioToken=null;
       try { melhorEnvioToken=await getMelhorEnvioAccessToken(env); } catch {
@@ -1922,7 +1976,7 @@ async function route(request, env) {
       if(!selected||!Number.isFinite(Number(selected.price)))return json({error:"Opção de frete inválida ou expirada. Faça nova cotação."},409);
       shipping=Math.round(Number(selected.custom_price??selected.price)*100);shippingMethod="melhor_envio";address={...(body.shipping.address||{}),postalCode:cep};
     } else if(body.shipping?.method==="pickup"){shippingMethod="retirada";} else return json({error:"Selecione frete ou retirada na loja."},400);
-    if(shippingMethod==="melhor_envio"&&(!address||!text(address.street,180)||!text(address.number,30)||!text(address.district,100)||!text(address.city,100)||!text(address.state,2)))return json({error:"Endereço de entrega incompleto."},400);
+    if(["melhor_envio","cj_dropshipping"].includes(shippingMethod)&&(!address||!text(address.street,180)||!text(address.number,30)||!text(address.district,100)||!text(address.city,100)||!text(address.state,2)))return json({error:"Endereço de entrega incompleto."},400);
     const orderId=randomId(),orderNumber=`WOG-${new Date().toISOString().slice(2,10).replace(/-/g,"")}-${crypto.randomUUID().slice(0,6).toUpperCase()}`;
     const total=subtotal+shipping;
     // CRM V5.2.0: reutiliza a ficha pelo e-mail normalizado para evitar duplicar o comprador.
