@@ -3146,6 +3146,86 @@ async function route(request, env) {
       return json({error:"Falha na autenticação ou consulta da API CJ. Confira a Secret do Preview e a chave na conta CJ.",code:errorCode},502);
     }
   }
+  const supplierInventorySyncMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)\/sync-inventory$/i);
+  if(supplierInventorySyncMatch && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"supplier_integrations","manage")) return json({error:"Permissão insuficiente."},403);
+    const integrationId=supplierInventorySyncMatch[1];
+    const integration=await env.DB.prepare("SELECT id,supplier_id,provider_code,status FROM supplier_integrations WHERE id=?").bind(integrationId).first();
+    if(!integration)return json({error:"Integração não encontrada."},404);
+    if(integration.provider_code!=="cj_dropshipping"||integration.status!=="connected")return json({error:"A sincronização exige uma integração CJ conectada."},409);
+    const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();
+    if(!apiKey)return json({error:"Secret CJ_DROPSHIPPING_API_KEY não configurado no ambiente Preview."},503);
+    const runId=randomId();
+    await env.DB.prepare("INSERT INTO supplier_sync_runs(id,integration_id,sync_type,status,started_at) VALUES(?,?,?,'running',CURRENT_TIMESTAMP)").bind(runId,integrationId,"inventory").run();
+    let itemsSeen=0,itemsUpdated=0,failedProducts=0;
+    const errors=[];
+    try{
+      const authResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})});
+      const auth=await authResponse.json().catch(()=>null),token=String(auth?.data?.accessToken||"");
+      if(!authResponse.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_"+String(auth?.code||authResponse.status));
+      const {results:linked=[]}=await env.DB.prepare(`SELECT sp.id AS supplier_product_id,sp.external_product_id,sp.external_variant_id,sp.currency,sp.unit_cost_cents,sp.min_stock_buffer,pv.attributes_json
+        FROM supplier_products sp LEFT JOIN product_variants pv ON pv.id=sp.variant_id
+        WHERE sp.supplier_id=? AND sp.external_product_id IS NOT NULL AND sp.external_variant_id IS NOT NULL
+        ORDER BY COALESCE(sp.last_stock_sync_at,'') ASC LIMIT 100`).bind(integration.supplier_id).all();
+      const groups=new Map();
+      for(const item of linked){if(!groups.has(item.external_product_id))groups.set(item.external_product_id,[]);groups.get(item.external_product_id).push(item);}
+      const productIds=[...groups.keys()].slice(0,20);
+      for(const productId of productIds){
+        const productLinks=groups.get(productId)||[];
+        itemsSeen+=productLinks.length;
+        try{
+          const response=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/productDetail/query",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify({id:productId})});
+          const detail=await response.json().catch(()=>null);
+          if(!response.ok||(detail?.result!==true&&detail?.success!==true))throw new Error("CJ_DETAIL_"+String(detail?.code||response.status));
+          const product=detail?.data||{};
+          const variants=Array.isArray(product.variants)?product.variants:(Array.isArray(product.stanProducts)?product.stanProducts:[]);
+          const inventoryRows=Array.isArray(product.variantInventory)?product.variantInventory:[];
+          for(const item of productLinks){
+            let attributes={};try{attributes=JSON.parse(item.attributes_json||"{}")||{};}catch{}
+            const originCountryCode=String(attributes.originCountryCode||"").toUpperCase();
+            const variant=variants.find(v=>String(v.vid||v.id||"")===String(item.external_variant_id));
+            if(!variant||!/^[A-Z]{2}$/.test(originCountryCode)){
+              failedProducts++;errors.push({productId,variantId:item.external_variant_id,code:!variant?"VARIANT_NOT_RETURNED":"ORIGIN_NOT_RECORDED"});
+              await env.DB.prepare("UPDATE supplier_products SET sync_status='stale' WHERE id=?").bind(item.supplier_product_id).run();continue;
+            }
+            const fallbackInventory=inventoryRows.find(x=>String(x.vid||"")===String(item.external_variant_id))?.inventory;
+            const inventory=Array.isArray(variant.inventories)?variant.inventories:(Array.isArray(fallbackInventory)?fallbackInventory:[]);
+            const stockRow=inventory.find(x=>String(x.countryCode||"").toUpperCase()===originCountryCode);
+            const rawQuantity=stockRow?.totalInventory??stockRow?.inventory,quantity=Number(rawQuantity);
+            if(!stockRow||!Number.isFinite(quantity)||quantity<0){
+              failedProducts++;errors.push({productId,variantId:item.external_variant_id,code:"INVENTORY_NOT_CONFIRMED",originCountryCode});
+              await env.DB.prepare("UPDATE supplier_products SET sync_status='stale' WHERE id=?").bind(item.supplier_product_id).run();continue;
+            }
+            const safeQuantity=Math.floor(quantity),buffer=Math.max(0,Number(item.min_stock_buffer)||0),availability=safeQuantity>buffer?"in_stock":"out_of_stock";
+            await env.DB.batch([
+              env.DB.prepare("UPDATE supplier_products SET supplier_stock_quantity=?,supplier_stock_status=?,last_stock_sync_at=CURRENT_TIMESTAMP,sync_status='ok' WHERE id=?").bind(safeQuantity,availability,item.supplier_product_id),
+              env.DB.prepare("INSERT INTO supplier_inventory_snapshots(id,supplier_product_id,quantity,availability,unit_cost_cents,currency,source_updated_at) VALUES(?,?,?,?,?,?,?)")
+                .bind(randomId(),item.supplier_product_id,safeQuantity,availability,item.unit_cost_cents??null,item.currency||"USD",text(stockRow.updatedAt||stockRow.updateTime,80)||null)
+            ]);
+            itemsUpdated++;
+          }
+        }catch(error){
+          failedProducts+=productLinks.length;
+          const code=String(error?.message||"CJ_INVENTORY_FAILED").slice(0,80);errors.push({productId,code});
+          for(const item of productLinks)await env.DB.prepare("UPDATE supplier_products SET sync_status='error' WHERE id=?").bind(item.supplier_product_id).run();
+        }
+      }
+      const omitted=Math.max(0,groups.size-productIds.length),status=failedProducts||omitted?"partial":"succeeded";
+      await env.DB.prepare("UPDATE supplier_sync_runs SET status=?,items_seen=?,items_updated=?,error_code=?,finished_at=CURRENT_TIMESTAMP WHERE id=?")
+        .bind(status,itemsSeen,itemsUpdated,errors.length?String(errors[0].code||"PARTIAL").slice(0,80):omitted?"BATCH_LIMIT":"",runId).run();
+      await env.DB.prepare("UPDATE supplier_integrations SET last_success_at=CURRENT_TIMESTAMP,last_error_code=?,last_error_at=CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE last_error_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+        .bind(failedProducts?String(errors[0]?.code||"CJ_INVENTORY_PARTIAL").slice(0,80):null,failedProducts?1:0,integrationId).run();
+      await audit(env,user.id,"supplier.inventory.sync","supplier_integration",integrationId,{provider:"cj_dropshipping",runId,itemsSeen,itemsUpdated,failedProducts,productsProcessed:productIds.length,productsPending:omitted},request);
+      return json({ok:true,runId,status,itemsSeen,itemsUpdated,failedProducts,productsProcessed:productIds.length,productsPending:omitted,
+        message:"Sincronização concluída sem alterar o estoque local ou ativar produtos. "+itemsUpdated+" vínculo(s) atualizado(s); "+failedProducts+" com pendência."});
+    }catch(error){
+      const errorCode=String(error?.message||"CJ_INVENTORY_SYNC_FAILED").slice(0,80);
+      await env.DB.prepare("UPDATE supplier_sync_runs SET status='failed',error_code=?,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(errorCode,runId).run();
+      await audit(env,user.id,"supplier.inventory.sync.failed","supplier_integration",integrationId,{provider:"cj_dropshipping",runId,errorCode},request);
+      console.error("[WOG V5.3.0] CJ inventory sync failed:",{integrationId,errorCode});
+      return json({error:"Falha na sincronização de estoque remoto CJ. O estoque local e o status comercial não foram alterados.",code:errorCode},502);
+    }
+  }
   const supplierCatalogMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)\/catalog$/i);
   if(supplierCatalogMatch && method==="GET"){
     if(!await requireBusinessPermission(env,user,"supplier_integrations","view")) return json({error:"Permissão insuficiente."},403);
