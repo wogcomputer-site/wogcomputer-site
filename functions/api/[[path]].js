@@ -2927,7 +2927,7 @@ async function route(request, env) {
     if(!await requireBusinessPermission(env,user,"supplier_integrations","view")) return json({error:"Permissão insuficiente."},403);
     const providers=[
       {name:"AwesomeAPI",url:"https://economia.awesomeapi.com.br/json/last/USD-BRL",read:data=>({rate:Number(data?.USDBRL?.bid),quotedAt:data?.USDBRL?.create_date||null})},
-      {name:"Frankfurter / Banco Central Europeu",url:"https://api.frankfurter.app/latest?from=USD&to=BRL",read:data=>({rate:Number(data?.rates?.BRL),quotedAt:data?.date||null})}
+      {name:"Frankfurter / Banco Central Europeu",url:"https://open.er-api.com/v6/latest/USD",read:data=>({rate:Number(data?.rates?.BRL),quotedAt:data?.time_last_update_utc||null})}
     ];
     for(const provider of providers){
       try{
