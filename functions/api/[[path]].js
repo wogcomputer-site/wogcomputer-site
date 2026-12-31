@@ -3285,7 +3285,7 @@ async function route(request, env) {
             JSON.stringify({provider:"cj_dropshipping",externalProductId:productId,source:"official_api",unit,unitPriceUsdMeaning:unit?"CJ variant sell price per "+unit:"unit_not_confirmed",packageWeightGrams,packageWeightSource:p.packingWeight!==undefined?"packingWeight":"packWeight",packaging:text(p.packingNameEnSet||p.packingEn||p.packing,300)})));
         if(text(p.bigImage||p.bigimg||p.productImage,1000))statements.push(env.DB.prepare("INSERT INTO product_images(product_id,image_url,alt_text,image_type,sort_order) VALUES(?,?,?,?,0)").bind(localProductId,text(p.bigimg||p.bigImage||p.productImage,1000),productName,"main"));
       }
-      let imported=0,skipped=0,updatedExisting=0,shippingDataPending=0;
+      let imported=0,skipped=0,updatedExisting=0,shippingDataPending=0,variantLookupCount=0;
       for(const v of rows){
         const externalVariantId=text(v.vid||v.id,200),chosen=selectedMap.get(externalVariantId),freightUsd=Number(chosen.freightUsd);
         const invRow=inventory.find(x=>String(x.vid||"")===externalVariantId);
@@ -3296,8 +3296,9 @@ async function route(request, env) {
         let weightGrams=cjNumber(v.variantWeight??v.weight);
         let heightCm=cjNumber(v.variantHeight??v.height,10),widthCm=cjNumber(v.variantWidth??v.width,10),lengthCm=cjNumber(v.variantLength??v.length,10);
         let variantVolumeMm3=cjNumber(v.variantVolume);
-        if(!(weightGrams&&heightCm&&widthCm&&lengthCm)){
+        if(!(weightGrams&&heightCm&&widthCm&&lengthCm)&&variantLookupCount<10){
           const authoritativeVariant=await fetchCjVariantByVid(token,externalVariantId);
+          variantLookupCount++;
           if(authoritativeVariant){
             weightGrams=weightGrams??cjNumber(authoritativeVariant.variantWeight);
             heightCm=heightCm??cjNumber(authoritativeVariant.variantHeight,10);
@@ -3313,9 +3314,13 @@ async function route(request, env) {
         if(existing){
           let localVariantId=existing.variant_id||null;
           if(!localVariantId){
-            const matches=await env.DB.prepare("SELECT id FROM product_variants WHERE product_id=? AND attributes_json LIKE ? LIMIT 2").bind(existing.product_id,"%"+externalVariantId+"%").all();
-            if((matches.results||[]).length===1){
-              localVariantId=matches.results[0].id;
+            const externalSku=text(v.variantSku||v.sku,60)||externalVariantId;
+            const expectedSku=("CJ-"+externalSku).replace(/[^a-zA-Z0-9._-]/g,"-").slice(0,90)+"-"+externalVariantId.slice(-6);
+            const exact=await env.DB.prepare("SELECT id FROM product_variants WHERE product_id=? AND sku=? LIMIT 2").bind(existing.product_id,expectedSku).all();
+            let matches=exact.results||[];
+            if(matches.length!==1)matches=(await env.DB.prepare("SELECT id FROM product_variants WHERE product_id=? AND attributes_json LIKE ? LIMIT 2").bind(existing.product_id,"%"+externalVariantId+"%").all()).results||[];
+            if(matches.length===1){
+              localVariantId=matches[0].id;
               await env.DB.prepare("UPDATE supplier_products SET variant_id=? WHERE id=? AND variant_id IS NULL").bind(localVariantId,existing.id).run();
             }
           }
@@ -3343,8 +3348,8 @@ async function route(request, env) {
         return json({ok:true,productId:localProductId,importedVariants:0,skippedVariants:skipped,updatedExistingVariants:updatedExisting,message:updatedExisting?"Variantes já vinculadas foram complementadas com peso/dimensões que estavam ausentes; nenhum duplicado foi criado.":"Todas as variantes selecionadas já estavam vinculadas; nenhum duplicado foi criado."});
       }
       await env.DB.batch(statements);
-      await audit(env,user.id,"supplier.catalog.import","product",localProductId,{provider:"cj_dropshipping",externalProductId:productId,importedVariants:imported,skippedVariants:skipped,updatedExistingVariants:updatedExisting,categoryId,exchangeRate,marginPercent,originCountryCode,status:"indisponivel",shippingDataPending,unit:unit||null,packageWeightGrams},request);
-      return json({ok:true,productId:localProductId,importedVariants:imported,skippedVariants:skipped,updatedExistingVariants:updatedExisting,shippingDataPending,productStatus:"indisponivel",
+      await audit(env,user.id,"supplier.catalog.import","product",localProductId,{provider:"cj_dropshipping",externalProductId:productId,importedVariants:imported,skippedVariants:skipped,updatedExistingVariants:updatedExisting,variantLookups:variantLookupCount,categoryId,exchangeRate,marginPercent,originCountryCode,status:"indisponivel",shippingDataPending,unit:unit||null,packageWeightGrams},request);
+      return json({ok:true,productId:localProductId,importedVariants:imported,skippedVariants:skipped,updatedExistingVariants:updatedExisting,variantLookups:variantLookupCount,shippingDataPending,productStatus:"indisponivel",
         message:"Produto importado como indisponível e sem estoque local. "+shippingDataPending+" variante(s) precisam de conferência de peso/dimensões antes da liberação logística."},201);
     }catch(error){
       const errorCode=String(error?.message||"CJ_IMPORT_FAILED").slice(0,80);
