@@ -3244,9 +3244,9 @@ async function route(request, env) {
       const response=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/productDetail/query",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify({id:productId})});
       const result=await response.json().catch(()=>null);
       if(!response.ok||(result?.result!==true&&result?.success!==true))throw new Error("CJ_DETAIL_"+String(result?.code||response.status));
-      const p=result?.data||{},variants=Array.isArray(p.stanProducts)?p.stanProducts:(Array.isArray(p.variants)?p.variants:[]);
+      const p=result?.data||{},variants=Array.isArray(p.variants)?p.variants:(Array.isArray(p.stanProducts)?p.stanProducts:[]);
       const inventory=Array.isArray(p.variantInventory)?p.variantInventory:[];
-      const productName=text(p.nameEn||p.nameen||p.name,200),unit=text(p.unit||p.productUnit,40);
+      const productName=text(p.productNameEn||p.nameEn||p.nameen||p.name,200),unit=text(p.productUnit||p.unit,40);
       const sourceDescription=cleanCjDescription(p.description,8000);
       const packagingInfo=parseCjPackagingInfo(sourceDescription);
       const productDescription=translateCjDescription(sourceDescription);
@@ -3266,7 +3266,7 @@ async function route(request, env) {
       }
       const slugBase=slugify(productName)||"produto-cj";
       const slug=slugBase+"-"+slugify(productId).slice(-18);
-      const packageWeightGrams=cjNumber(p.packWeight);
+      const packageWeightRaw=cjRangeText(p.packingWeight??p.packWeight),packageWeightGrams=cjNumber(packageWeightRaw);
       const packagingDescription=[
         packageWeightGrams?"Peso de embalagem informado pela CJ: "+packageWeightGrams+" g (não utilizado como peso unitário).":"",
         packagingInfo.quantityPerCarton?"Quantidade por caixa informada pela CJ: "+packagingInfo.quantityPerCarton+" unidades (não significa que o preço CJ seja por caixa).":"",
@@ -3282,27 +3282,46 @@ async function route(request, env) {
           .bind(localProductId,categoryId,productName,"CJ-"+slugify(productId).slice(-18)+"-"+slug,"CJdropshipping",text(p.model||p.productModel,120)||null,
             productDescription.slice(0,500)||"Produto importado da CJdropshipping. Especificações pendentes de validação.",
             [productDescription,unitDescription,packagingDescription].filter(Boolean).join("\n\n"),"novo","indisponivel",0,"cj_dropshipping",
-            JSON.stringify({provider:"cj_dropshipping",externalProductId:productId,source:"official_api",unit,unitPriceUsdMeaning:unit?"CJ variant sell price per "+unit:"unit_not_confirmed",packageWeightGrams,packageWeightSource:"packWeight",packaging:text(p.packingEn||p.packing,300)})));
-        if(text(p.bigimg||p.bigImage||p.productImage,1000))statements.push(env.DB.prepare("INSERT INTO product_images(product_id,image_url,alt_text,image_type,sort_order) VALUES(?,?,?,?,0)").bind(localProductId,text(p.bigimg||p.bigImage||p.productImage,1000),productName,"main"));
+            JSON.stringify({provider:"cj_dropshipping",externalProductId:productId,source:"official_api",unit,unitPriceUsdMeaning:unit?"CJ variant sell price per "+unit:"unit_not_confirmed",packageWeightGrams,packageWeightSource:p.packingWeight!==undefined?"packingWeight":"packWeight",packaging:text(p.packingNameEnSet||p.packingEn||p.packing,300)})));
+        if(text(p.bigImage||p.bigimg||p.productImage,1000))statements.push(env.DB.prepare("INSERT INTO product_images(product_id,image_url,alt_text,image_type,sort_order) VALUES(?,?,?,?,0)").bind(localProductId,text(p.bigimg||p.bigImage||p.productImage,1000),productName,"main"));
       }
       let imported=0,skipped=0,updatedExisting=0,shippingDataPending=0;
       for(const v of rows){
-        const externalVariantId=text(v.id||v.vid,200),chosen=selectedMap.get(externalVariantId),freightUsd=Number(chosen.freightUsd);
+        const externalVariantId=text(v.vid||v.id,200),chosen=selectedMap.get(externalVariantId),freightUsd=Number(chosen.freightUsd);
         const invRow=inventory.find(x=>String(x.vid||"")===externalVariantId);
-        const stockRows=Array.isArray(invRow?.inventory)?invRow.inventory:[];
+        const stockRows=Array.isArray(v.inventories)?v.inventories:(Array.isArray(invRow?.inventory)?invRow.inventory:[]);
         const stockRow=stockRows.find(x=>String(x.countryCode||"").toUpperCase()===originCountryCode);
         const supplierStock=Math.max(0,Number(stockRow?.totalInventory??0)||0);
-        const priceUsd=Number(v.nowPrice??v.sellprice??v.variantSellPrice??0);
-        const weightGrams=cjNumber(v.variantWeight??v.weight)??cjNumber(p.weight);
-        const heightCm=cjNumber(v.variantHeight??v.height,10),widthCm=cjNumber(v.variantWidth??v.width,10),lengthCm=cjNumber(v.variantLength??v.length,10);
+        const priceUsd=Number(v.variantSellPrice??v.nowPrice??v.sellprice??0);
+        let weightGrams=cjNumber(v.variantWeight??v.weight);
+        let heightCm=cjNumber(v.variantHeight??v.height,10),widthCm=cjNumber(v.variantWidth??v.width,10),lengthCm=cjNumber(v.variantLength??v.length,10);
+        let variantVolumeMm3=cjNumber(v.variantVolume);
+        if(!(weightGrams&&heightCm&&widthCm&&lengthCm)){
+          const authoritativeVariant=await fetchCjVariantByVid(token,externalVariantId);
+          if(authoritativeVariant){
+            weightGrams=weightGrams??cjNumber(authoritativeVariant.variantWeight);
+            heightCm=heightCm??cjNumber(authoritativeVariant.variantHeight,10);
+            widthCm=widthCm??cjNumber(authoritativeVariant.variantWidth,10);
+            lengthCm=lengthCm??cjNumber(authoritativeVariant.variantLength,10);
+            variantVolumeMm3=variantVolumeMm3??cjNumber(authoritativeVariant.variantVolume);
+          }
+        }
         const dimensionsComplete=Boolean(weightGrams&&heightCm&&widthCm&&lengthCm);
         if(!dimensionsComplete)shippingDataPending++;
         if(!Number.isFinite(priceUsd)||priceUsd<=0||!Number.isFinite(freightUsd)||freightUsd<0||freightUsd>10000)return json({error:"Preço ou frete inválido em uma das variantes selecionadas."},400);
         const existing=await env.DB.prepare("SELECT id,product_id,variant_id FROM supplier_products WHERE supplier_id=? AND external_product_id=? AND external_variant_id=?").bind(integration.supplier_id,productId,externalVariantId).first();
         if(existing){
-          if(existing.variant_id&&(weightGrams||heightCm||widthCm||lengthCm)){
+          let localVariantId=existing.variant_id||null;
+          if(!localVariantId){
+            const matches=await env.DB.prepare("SELECT id FROM product_variants WHERE product_id=? AND attributes_json LIKE ? LIMIT 2").bind(existing.product_id,"%"+externalVariantId+"%").all();
+            if((matches.results||[]).length===1){
+              localVariantId=matches.results[0].id;
+              await env.DB.prepare("UPDATE supplier_products SET variant_id=? WHERE id=? AND variant_id IS NULL").bind(localVariantId,existing.id).run();
+            }
+          }
+          if(localVariantId&&(weightGrams||heightCm||widthCm||lengthCm)){
             await env.DB.prepare("UPDATE product_variants SET weight_grams=CASE WHEN weight_grams IS NULL OR weight_grams<=0 THEN ? ELSE weight_grams END,package_height_cm=CASE WHEN package_height_cm IS NULL OR package_height_cm<=0 THEN ? ELSE package_height_cm END,package_width_cm=CASE WHEN package_width_cm IS NULL OR package_width_cm<=0 THEN ? ELSE package_width_cm END,package_length_cm=CASE WHEN package_length_cm IS NULL OR package_length_cm<=0 THEN ? ELSE package_length_cm END WHERE id=?")
-              .bind(weightGrams,heightCm,widthCm,lengthCm,existing.variant_id).run();
+              .bind(weightGrams,heightCm,widthCm,lengthCm,localVariantId).run();
             updatedExisting++;
           }
           skipped++;continue;
