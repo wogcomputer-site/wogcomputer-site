@@ -1606,7 +1606,7 @@ async function route(request, env) {
     if(!items.length)return json({error:"Carrinho vazio."},400);
     const ids=items.map(x=>text(x.variantId,80));
     if(ids.some(x=>!x)||new Set(ids).size!==ids.length)return json({error:"Itens inválidos ou repetidos."},400);
-    const variants=await env.DB.prepare(`SELECT v.id,v.product_id,v.sku,v.price_cents,v.stock_quantity,v.reserved_quantity,v.is_active,
+    const variants=await env.DB.prepare(`SELECT v.id,v.product_id,v.sku,v.price_cents,v.cost_price_cents,v.stock_quantity,v.reserved_quantity,v.is_active,
       p.name,p.status,sp.id AS supplier_product_id,sp.supplier_id,sp.dropship_enabled,sp.supplier_stock_quantity,sp.supplier_stock_status,sp.min_stock_buffer,sp.last_stock_sync_at,sp.sync_status,
       si.id AS supplier_integration_id,si.status AS supplier_integration_status
       FROM product_variants v JOIN products p ON p.id=v.product_id
