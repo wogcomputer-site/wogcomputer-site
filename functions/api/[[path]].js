@@ -1695,9 +1695,17 @@ async function route(request, env) {
     if(serviceId&&!await env.DB.prepare("SELECT id FROM wog_services WHERE id=? AND active=1").bind(serviceId).first())
       return json({error:"O serviço selecionado não está disponível."},404);
     const customer=await env.DB.prepare("SELECT id FROM customers WHERE lower(email)=? AND status='active' ORDER BY created_at DESC LIMIT 1").bind(email).first();
+    const phoneDigits=phone.replace(/\\D/g,""),phoneE164=phone.startsWith("+")?"+"+phoneDigits:(phoneDigits.length>=10&&phoneDigits.length<=11?"+55"+phoneDigits:"+"+phoneDigits);
+    if(phoneDigits.length<10||phoneDigits.length>15)return json({error:"Informe um telefone com DDD e número válidos."},400);
     const id=randomId();
     await env.DB.prepare("INSERT INTO service_quote_requests(id,service_id,customer_id,customer_name,customer_email,customer_phone,company_name,description,preferred_contact,status,source) VALUES(?,?,?,?,?,?,?,?,?,'new','store')")
-      .bind(id,serviceId,customer?.id||null,name,email,phone,text(body?.companyName,180),description,["whatsapp","email","phone"].includes(body?.preferredContact)?body.preferredContact:"whatsapp").run();
+      .bind(id,serviceId,customer?.id||null,name,email,phone, text(body?.companyName,180),description,["whatsapp","email","phone"].includes(body?.preferredContact)?body.preferredContact:"whatsapp").run();
+    // Integra a solicitação ao funil comercial existente, sem criar um segundo cadastro de CRM.
+    await env.DB.prepare("INSERT INTO crm_contacts(id,customer_id,phone_e164,display_name) VALUES(?,?,?,?) ON CONFLICT(phone_e164) DO UPDATE SET customer_id=COALESCE(excluded.customer_id,crm_contacts.customer_id),display_name=CASE WHEN excluded.display_name<>'' THEN excluded.display_name ELSE crm_contacts.display_name END,updated_at=CURRENT_TIMESTAMP")
+      .bind(randomId(),customer?.id||null,phoneE164,name).run();
+    const contact=await env.DB.prepare("SELECT id FROM crm_contacts WHERE phone_e164=?").bind(phoneE164).first();
+    if(contact)await env.DB.prepare("INSERT INTO crm_leads(id,contact_id,stage_id,title,value_cents,source,notes) VALUES(?,?, 'new',?,0,'site_servicos',?)")
+      .bind(randomId(),contact.id,"Solicitação de orçamento — "+text(body?.serviceName||"Serviços WOG",120),"Solicitação #"+id+" · "+email+" · "+description).run();
     return json({ok:true,id,message:"Solicitação recebida. A equipe WOG COMPUTER entrará em contato."},201);
   }
   const user = await currentAdmin(request, env);
@@ -3201,12 +3209,15 @@ async function route(request, env) {
   }
   if(path==="admin/service-proposals"&&method==="POST"){
     if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
-    const b=await requireBody(request),title=text(b?.title,180),customerId=text(b?.customerId,80)||null,total=Math.round(Number(b?.totalCents)||0);
+    const b=await requireBody(request),title=text(b?.title,180),quoteId=text(b?.quoteRequestId,80)||null,total=Math.round(Number(b?.totalCents)||0);
+    let customerId=text(b?.customerId,80)||null;
     if(!title||total<0||!Number.isSafeInteger(total))return json({error:"Informe título e valor válido."},400);
+    if(quoteId){const quote=await env.DB.prepare("SELECT id,customer_id FROM service_quote_requests WHERE id=?").bind(quoteId).first();if(!quote)return json({error:"Solicitação de orçamento não encontrada."},404);customerId=customerId||quote.customer_id||null;}
     if(customerId&&!await env.DB.prepare("SELECT id FROM customers WHERE id=?").bind(customerId).first())return json({error:"Cliente não encontrado."},404);
     const number="PROP-"+new Date().toISOString().slice(0,10).replace(/-/g,"")+"-"+crypto.randomUUID().slice(0,6).toUpperCase(),id=randomId();
     await env.DB.prepare("INSERT INTO service_proposals(id,quote_request_id,customer_id,proposal_number,title,description,total_cents,status,valid_until,created_by) VALUES(?,?,?,?,?,?,?,'draft',?,?)")
-      .bind(id,text(b?.quoteRequestId,80)||null,customerId,number,title,text(b?.description,5000),total,text(b?.validUntil,10)||null,user.id).run();
+      .bind(id,quoteId,customerId,number,title,text(b?.description,5000),total,text(b?.validUntil,10)||null,user.id).run();
+    if(quoteId)await env.DB.prepare("UPDATE service_quote_requests SET status='proposal_sent',customer_id=COALESCE(customer_id,?),updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(customerId,quoteId).run();
     await audit(env,user.id,"service_proposal.create","service_proposal",id,{number,total},request);
     return json({ok:true,id,proposalNumber:number},201);
   }
