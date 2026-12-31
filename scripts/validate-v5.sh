@@ -384,7 +384,7 @@ echo 'Admin module visibility grants: baseline view permissions are present or p
 grep -Fq 'main.querySelector("#v520SupplierForm")?.addEventListener("submit",submitSupplierForm)' 'admin/modules-v520.js'
 grep -Fq 'async function submitSupplierForm(event)' 'admin/modules-v520.js'
 grep -Fq 'event.preventDefault();const b=Object.fromEntries(new FormData(form).entries())' 'admin/modules-v520.js'
-grep -Fq '/admin/modules-v520.js?v=5.3.0.3' 'admin/index.html'
+grep -Fq '/admin/modules-v520.js?v=5.3.0.4' 'admin/index.html'
 grep -Fq '["suppliers","▤","Fornecedores"' 'admin/modules-v520.js'
 grep -Fq '["crm","♙","Clientes e CRM"' 'admin/modules-v520.js'
 grep -Fq 'if(path==="admin/suppliers" && method==="POST")' 'functions/api/[[path]].js'
