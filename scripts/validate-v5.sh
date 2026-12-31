@@ -25,7 +25,7 @@ assert 'CJ live inventory refresh failed' in api
 assert 'CJ catalog inventory refresh failed' in api
 assert 'Atualiza somente vínculos CJ vencidos da página solicitada' in api
 assert 'AS supplier_product_id' in api and 'AS external_variant_id' in api
-store_catalog=api.split('if (path === "store/products" and method === "GET")',1)[1].split('const publicProductMatch',1)[0]
+store_catalog=api.split('if (path === "store/products" && method === "GET")',1)[1].split('const publicProductMatch',1)[0]
 for field in ('AS supplier_product_id','AS external_product_id','AS external_variant_id','AS min_stock_buffer','AS last_stock_sync_at','v.attributes_json'):
     assert field in store_catalog, f"Store catalog refresh is missing {field}"
 assert 'if(!item.supplier_product_id||!item.external_product_id||!item.external_variant_id)continue' in store_catalog
