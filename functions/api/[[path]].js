@@ -3202,6 +3202,20 @@ async function route(request, env) {
     await audit(env,user.id,"service_quote.status","service_quote_request",quoteMatch[1],{status},request);
     return json({ok:true});
   }
+  const quoteConvertMatch=path.match(/^admin\\/service-quote-requests\\/([a-f0-9-]+)\\/convert-customer$/i);
+  if(quoteConvertMatch&&method==="POST"){
+    if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
+    const quote=await env.DB.prepare("SELECT * FROM service_quote_requests WHERE id=?").bind(quoteConvertMatch[1]).first();
+    if(!quote)return json({error:"Solicitação não encontrada."},404);
+    if(quote.customer_id)return json({ok:true,customerId:quote.customer_id,existing:true});
+    let customer=await env.DB.prepare("SELECT id FROM customers WHERE lower(email)=? ORDER BY created_at DESC LIMIT 1").bind(quote.customer_email.toLowerCase()).first();
+    if(!customer){const id=randomId();await env.DB.prepare("INSERT INTO customers(id,name,email,phone,status) VALUES(?,?,?,?, 'active')").bind(id,quote.customer_name,quote.customer_email,quote.customer_phone).run();customer={id};}
+    await env.DB.prepare("UPDATE service_quote_requests SET customer_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(customer.id,quote.id).run();
+    const digits=String(quote.customer_phone||"").replace(/\\D/g,""),phoneE164=String(quote.customer_phone||"").startsWith("+")?"+"+digits:(digits.length>=10&&digits.length<=11?"+55"+digits:"+"+digits);
+    if(digits.length>=10&&digits.length<=15)await env.DB.prepare("INSERT INTO crm_contacts(id,customer_id,phone_e164,display_name) VALUES(?,?,?,?) ON CONFLICT(phone_e164) DO UPDATE SET customer_id=excluded.customer_id,updated_at=CURRENT_TIMESTAMP").bind(randomId(),customer.id,phoneE164,quote.customer_name).run();
+    await audit(env,user.id,"service_quote.convert_customer","customer",customer.id,{quoteId:quote.id,email:quote.customer_email},request);
+    return json({ok:true,customerId:customer.id});
+  }
   if(path==="admin/service-proposals"&&method==="GET"){
     if(!await requireBusinessPermission(env,user,"service_quotes","view"))return json({error:"Permissão insuficiente."},403);
     const {results=[]}=await env.DB.prepare("SELECT p.*,c.name AS customer_name FROM service_proposals p LEFT JOIN customers c ON c.id=p.customer_id ORDER BY p.created_at DESC LIMIT 500").all();
