@@ -168,7 +168,7 @@ Arquivo: `database/migrations-v5/0020_services_catalog_proposal_document.sql`.
 
 - Ao reprocessar uma variante CJ já vinculada, a integração complementa somente peso/dimensões ausentes e o modelo quando disponível, preserva descrições manuais existentes e acrescenta um bloco explicativo de unidade comercial/caixa; a operação é auditada e não cria duplicatas.
 
-- O texto técnico de origem CJ passa por tradução local de rótulos e expressões técnicas comuns para português brasileiro (sem serviço externo ou credencial); valores, códigos, medidas e trechos desconhecidos são preservados. A tradução local é assistiva, não substitui revisão comercial do produto.
+- O texto técnico de origem CJ passa por tradução local de rótulos, cabeçalhos e expressões técnicas comuns para português brasileiro (sem serviço externo ou credencial), incluindo informações do produto, especificações, tamanho/resolução da tela, monitores e termos AV; valores, códigos, medidas e trechos desconhecidos são preservados. A tradução é aplicada também na leitura administrativa de produtos já importados e fica persistida quando o gestor salva a ficha; não substitui revisão comercial do produto.
 
 ### Correção adicional CJ — consulta por variante e auditoria de unidade/embalagem
 

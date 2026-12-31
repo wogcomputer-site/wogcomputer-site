@@ -419,6 +419,12 @@ grep -q 'function translateCjDescription' 'functions/api/[[path]].js'
 grep -q 'Dimensões da caixa de transporte' 'functions/api/[[path]].js'
 grep -q 'Quantidade por caixa' 'functions/api/[[path]].js'
 echo 'CJ: common product specification labels are localized to pt-BR: OK'
+grep -q 'Product information' 'functions/api/[[path]].js'
+grep -q 'Screen size' 'functions/api/[[path]].js'
+grep -q 'Technical specifications' 'functions/api/[[path]].js'
+grep -q 'Tamanho da tela' 'functions/api/[[path]].js'
+grep -q 'Especificações técnicas' 'functions/api/[[path]].js'
+echo 'CJ: headings, screen dimensions and common AV/monitor terminology are localized to pt-BR: OK'
 
 # CJ official variant detail and legacy variant-link backfill.
 grep -q 'fetchCjVariantByVid' 'functions/api/[[path]].js'
