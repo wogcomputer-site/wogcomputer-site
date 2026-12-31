@@ -79,20 +79,20 @@ function cjRangeText(value) {
   return raw||null;
 }
 function cleanCjDescription(value, max = 8000) {
-  return text(value, max * 3)
-    .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\/\s*\1\s*>/gi, " ")
-    .replace(/<\s*img\b[^>]*>/gi, " ")
-    .replace(/<\s*br\s*\/?>/gi, "\n")
-    .replace(/<\s*\/(p|div|li|tr|h[1-6])\s*>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;|&#160;/gi, " ")
-    .replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
-    .replace(/&times;/gi, "×").replace(/&deg;/gi, "°").replace(/&sup3;/gi, "³")
-    .replace(/&#(\\d+);/g, (_, n) => {const cp=Number(n);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";})
-    .replace(/<[^>]+>/g, " ")
-    .replace(/[ \t\f\v]+/g, " ").replace(/ *\n */g, "\n")
-    .replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
+  let output=String(value??"").slice(0,max*4);
+  output=output
+    .replace(/<\\s*(script|style)\\b[^>]*>[\\s\\S]*?<\\s*\\/\\s*\\1\\s*>/gi," ")
+    .replace(/<\\s*img\\b[^>]*>/gi," ")
+    .replace(/<\\s*br\\s*\\/?>/gi,"\\n")
+    .replace(/<\\s*\\/(p|div|li|tr|h[1-6])\\s*>/gi,"\\n")
+    .replace(/&nbsp;|&#160;|&#xA0;/gi," ")
+    .replace(/&amp;/gi,"&").replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'")
+    .replace(/&lt;/gi,"<").replace(/&gt;/gi,">")
+    .replace(/&times;/gi,"×").replace(/&deg;/gi,"°").replace(/&sup3;/gi,"³");
+  output=output.replace(/<[^>]*>/g," ");
+  output=output.replace(/&#(\\d+);/g,(_,n)=>{const cp=Number(n);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";});
+  output=output.replace(/&#x([0-9a-f]+);/gi,(_,n)=>{const cp=parseInt(n,16);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";});
+  return output.replace(/[ \\t\\f\\v]+/g," ").replace(/ *\\n */g,"\\n").replace(/\\n{3,}/g,"\\n\\n").trim().slice(0,max);
 }
 function parseCjPackagingInfo(description) {
   const source=String(description||"").replace(/<[^>]+>/g," ").replace(/&nbsp;/gi," ");
@@ -2544,6 +2544,7 @@ async function route(request, env) {
     if (!await requirePermission(env,user,"products","view")) return json({error:"Permissão insuficiente."},403);
     const { results = [] } = await env.DB.prepare(`SELECT p.id,p.name,p.slug,p.manufacturer,p.model,p.short_description,
       p.description,p.status,p.is_indexable,p.is_featured,p.category_id,
+      EXISTS(SELECT 1 FROM supplier_products sp WHERE sp.product_id=p.id AND sp.external_product_id IS NOT NULL) AS is_cj_imported,
       CASE WHEN c.parent_id IS NULL THEN c.id ELSE pc.id END AS parent_category_id,
       CASE WHEN c.parent_id IS NULL THEN NULL ELSE c.id END AS subcategory_id,
       CASE WHEN c.parent_id IS NULL THEN c.name ELSE pc.name || ' › ' || c.name END AS category,
@@ -2551,7 +2552,13 @@ async function route(request, env) {
       (SELECT image_url FROM product_images i WHERE i.product_id=p.id ORDER BY sort_order LIMIT 1) AS image_url
       FROM products p JOIN categories c ON c.id=p.category_id LEFT JOIN categories pc ON pc.id=c.parent_id
       LEFT JOIN product_variants v ON v.product_id=p.id ORDER BY p.created_at DESC LIMIT 1000`).all();
-    return json({ products: results });
+    const products=results.map(product=>{
+      if(!product.is_cj_imported)return product;
+      const short=translateCjDescription(cleanCjDescription(product.short_description,500));
+      const full=translateCjDescription(cleanCjDescription(product.description,5000));
+      return {...product,short_description:short,description:full};
+    });
+    return json({ products });
   }
 
   if (path === "products" && method === "POST") {
