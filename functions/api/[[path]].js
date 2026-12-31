@@ -3246,7 +3246,7 @@ async function route(request, env) {
       if(!response.ok||(result?.result!==true&&result?.success!==true))throw new Error("CJ_DETAIL_"+String(result?.code||response.status));
       const p=result?.data||{},variants=Array.isArray(p.variants)?p.variants:(Array.isArray(p.stanProducts)?p.stanProducts:[]);
       const inventory=Array.isArray(p.variantInventory)?p.variantInventory:[];
-      const productName=text(p.productNameEn||p.nameEn||p.nameen||p.name,200),unit=text(p.productUnit||p.unit,40);
+      const productName=text(p.productNameEn||p.nameEn||p.nameen||p.name,200),unit=text(p.productUnit||p.unit,40),productWeightRaw=cjRangeText(p.productWeight??p.weight);
       const sourceDescription=cleanCjDescription(p.description,8000);
       const packagingInfo=parseCjPackagingInfo(sourceDescription);
       const productDescription=translateCjDescription(sourceDescription);
@@ -3259,10 +3259,14 @@ async function route(request, env) {
       if(already){
         const commercialNote=["Dados comerciais e de embalagem CJ:",unit?"Unidade de venda informada pela CJ: "+unit+".":"Unidade de venda não informada pela CJ; confirmar se o preço é por peça, conjunto ou caixa antes de ativar.",
           packagingInfo.quantityPerCarton?"Quantidade por caixa de transporte: "+packagingInfo.quantityPerCarton+" unidades (não define a unidade do preço).":"",
+          packagingInfo.productDimensionsRaw?"Dimensões do produto conforme descrição: "+packagingInfo.productDimensionsRaw+" (referência do fornecedor; conferir com a variante).":"",
           packagingInfo.cartonDimensionsRaw?"Dimensões externas da caixa: "+packagingInfo.cartonDimensionsRaw+" (não usar como dimensão unitária).":"",
-          packagingInfo.cartonGrossWeightGrams?"Peso bruto da caixa: "+packagingInfo.cartonGrossWeightGrams+" g (não usar como peso unitário).":""].filter(Boolean).join(" ");
-        await env.DB.prepare("UPDATE products SET model=COALESCE(NULLIF(model,''),?),manufacturer=COALESCE(NULLIF(manufacturer,''),'CJdropshipping'),description=CASE WHEN instr(COALESCE(description,''),'Dados comerciais e de embalagem CJ:')=0 THEN trim(COALESCE(description,''))||char(10)||char(10)||? ELSE description END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-          .bind(text(p.model||p.productModel,120)||null,commercialNote,localProductId).run();
+          packagingInfo.cartonGrossWeightGrams?"Peso bruto da caixa: "+packagingInfo.cartonGrossWeightGrams+" g (não usar como peso unitário).":"",
+          packagingInfo.netWeightGrams?"Peso líquido informado na descrição: "+packagingInfo.netWeightGrams+" g (confirmar a que embalagem/unidade se refere).":""].filter(Boolean).join(" ");
+        const sourceBlock=sourceDescription?"Referência técnica CJ (origem):\n"+sourceDescription:"";
+        const sourceAppend=sourceBlock?"\n\n"+sourceBlock:"";
+        await env.DB.prepare("UPDATE products SET model=COALESCE(NULLIF(model,''),?),manufacturer=COALESCE(NULLIF(manufacturer,''),'CJdropshipping'),description=CASE WHEN instr(COALESCE(description,''),'Dados comerciais e de embalagem CJ:')=0 THEN trim(COALESCE(description,''))||char(10)||char(10)||? ELSE description END,description=CASE WHEN ?<>'' AND instr(COALESCE(description,''),'Referência técnica CJ (origem):')=0 THEN trim(COALESCE(description,''))||? ELSE description END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(text(p.model||p.productModel,120)||null,commercialNote,sourceBlock,sourceAppend,localProductId).run();
       }
       const slugBase=slugify(productName)||"produto-cj";
       const slug=slugBase+"-"+slugify(productId).slice(-18);
@@ -3282,7 +3286,7 @@ async function route(request, env) {
           .bind(localProductId,categoryId,productName,"CJ-"+slugify(productId).slice(-18)+"-"+slug,"CJdropshipping",text(p.model||p.productModel,120)||null,
             productDescription.slice(0,500)||"Produto importado da CJdropshipping. Especificações pendentes de validação.",
             [productDescription,unitDescription,packagingDescription].filter(Boolean).join("\n\n"),"novo","indisponivel",0,"cj_dropshipping",
-            JSON.stringify({provider:"cj_dropshipping",externalProductId:productId,source:"official_api",unit,unitPriceUsdMeaning:unit?"CJ variant sell price per "+unit:"unit_not_confirmed",packageWeightGrams,packageWeightSource:p.packingWeight!==undefined?"packingWeight":"packWeight",packaging:text(p.packingNameEnSet||p.packingEn||p.packing,300)})));
+            JSON.stringify({provider:"cj_dropshipping",externalProductId:productId,source:"official_api",unit,unitPriceUsdMeaning:unit?"CJ variant sell price per "+unit:"unit_not_confirmed",packageWeightGrams,packageWeightSource:p.packingWeight!==undefined?"packingWeight":"packWeight",productWeightRaw,packaging:text(p.packingNameEnSet||p.packingEn||p.packing,300),packagingInfo})));
         if(text(p.bigImage||p.bigimg||p.productImage,1000))statements.push(env.DB.prepare("INSERT INTO product_images(product_id,image_url,alt_text,image_type,sort_order) VALUES(?,?,?,?,0)").bind(localProductId,text(p.bigimg||p.bigImage||p.productImage,1000),productName,"main"));
       }
       let imported=0,skipped=0,updatedExisting=0,shippingDataPending=0,variantLookupCount=0;
