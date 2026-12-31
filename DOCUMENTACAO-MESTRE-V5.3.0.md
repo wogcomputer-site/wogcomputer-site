@@ -194,3 +194,15 @@ Correção incremental na homologação para produtos CJ já vinculados e import
 - A importação continua sem duplicar variantes, com estoque local zero e status indisponível até validação e liberação manual.
 
 Esta alteração não aplica migrations, não altera D1 Production e não altera a branch `main`. Requer validação funcional em Preview para confirmar os dados reais retornados pela CJ e o preenchimento do formulário administrativo.
+
+## 13. Liberação controlada de dropshipping e checkout — homologação
+
+- O vínculo fornecedor/produto CJ pode ser liberado individualmente pelo Superadministrador em **Fornecedores → Produtos fornecidos**; a ação não é ativada automaticamente na importação.
+- A liberação exige fornecedor ativo, integração CJ conectada, sincronização com status OK realizada há no máximo 30 minutos, estoque remoto acima do buffer configurado, variante vinculada, preço de venda positivo e peso/dimensões logísticas completos.
+- O checkout consulta a disponibilidade remota registrada e bloqueia a compra se a sincronização estiver vencida, houver estoque remoto insuficiente, status de estoque não confirmado ou integração desconectada.
+- Produtos físicos continuam usando reserva de estoque local. Para linhas dropshipping sem saldo físico suficiente, não há reserva nem baixa de estoque local.
+- Ao criar um pedido com itens dropshipping, o sistema registra subpedidos pendentes e seus itens em `supplier_order_fulfillments` / `supplier_order_fulfillment_items`, agrupados por fornecedor e com chave idempotente.
+- O registro de subpedido não envia ordem à CJ nem realiza pagamento ao fornecedor. O envio externo continua bloqueado até a homologação específica de pagamento, criação de pedido CJ, retentativas, webhooks e conciliação.
+- O painel permite ativar/desativar a liberação por vínculo e exibe estoque remoto e data/status da última sincronização.
+- O CI valida sintaxe, migrations isoladas e presença dos gates de checkout e criação de subpedidos.
+- Esta entrega não aplica migration, não altera D1 remoto, não muda a `main` e não envia pedidos reais a fornecedores.
