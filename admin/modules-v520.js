@@ -156,6 +156,16 @@
           await loadSupplierIntegrations();await loadSupplierSyncRuns();await loadSupplierProducts();
         }catch(e){msg("v530IntegrationMsg",e.message,true);cjStockSync.disabled=false;cjStockSync.textContent="Sincronizar estoque remoto";}
       }
+      const dropshipToggle=event.target.closest("[data-dropship-toggle]");
+      if(dropshipToggle){
+        const enabled=dropshipToggle.dataset.enabled!=="1";
+        dropshipToggle.disabled=true;
+        try{
+          const result=await api("admin/supplier-products/"+dropshipToggle.dataset.dropshipToggle+"/dropship",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled})});
+          msg("v530IntegrationMsg",result.message||"Disponibilidade dropshipping atualizada.");
+          await loadSupplierProducts();
+        }catch(e){msg("v530IntegrationMsg",e.message,true);dropshipToggle.disabled=false;}
+      }
       if(event.target.closest("#v530CatalogSearchButton"))searchSupplierCatalog();
       const cjFreight=event.target.closest("[data-cj-freight]");
       if(cjFreight){
@@ -452,8 +462,17 @@
     function resetSupplierForm(){const form=document.getElementById("v520SupplierForm");if(!form)return;form.reset();form.elements.id.value="";document.getElementById("v520SupplierHeading").textContent="Cadastrar fornecedor";document.getElementById("v520SupplierSubmit").textContent="Cadastrar fornecedor";document.getElementById("v520SupplierCancel").hidden=true;}
     async function loadSupplierProducts(){
       const root=document.getElementById("v520SupplierProducts");if(!root)return;
-      try{const data=await api("admin/supplier-products"),rows=data.items||[];root.innerHTML="<h3>Produtos fornecidos</h3><table><thead><tr><th>Fornecedor</th><th>Produto</th><th>SKU</th><th>Custo</th><th>Prazo</th><th>Preferencial</th></tr></thead><tbody>"+rows.map(r=>"<tr><td>"+esc(r.supplier_name)+"</td><td>"+esc(r.product_name)+"</td><td>"+esc(r.sku||"—")+"</td><td>"+money(r.unit_cost_cents)+"</td><td>"+Number(r.lead_time_days)+" dias</td><td>"+(r.is_preferred?"Sim":"Não")+"</td></tr>").join("")+(rows.length?"":"<tr><td colspan='6'>Nenhum vínculo cadastrado.</td></tr>")+"</tbody></table>";}
-      catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
+      try{
+        const data=await api("admin/supplier-products"),rows=data.items||[];
+        root.innerHTML="<h3>Produtos fornecidos</h3><table><thead><tr><th>Fornecedor</th><th>Produto</th><th>SKU</th><th>Custo</th><th>Prazo</th><th>Estoque remoto</th><th>Sincronização</th><th>Dropshipping</th></tr></thead><tbody>"+
+          rows.map(r=>{
+            const isCj=Boolean(r.external_variant_id&&r.external_product_id);
+            const remote=Number(r.supplier_stock_quantity||0);
+            const ready=isCj&&r.sync_status==="ok"&&r.supplier_stock_status==="in_stock"&&remote>Number(r.min_stock_buffer||0);
+            const action=isCj?"<button type='button' class='"+(r.dropship_enabled?"secondary":"")+"' data-dropship-toggle='"+esc(r.id)+"' data-enabled='"+(r.dropship_enabled? "1":"0")+"' "+(!r.dropship_enabled&&!ready?"disabled title='Exige estoque remoto sincronizado e confirmado'":"")+">"+(r.dropship_enabled?"Desativar":"Liberar")+"</button>":"—";
+            return "<tr><td>"+esc(r.supplier_name)+"</td><td>"+esc(r.product_name)+"</td><td>"+esc(r.sku||"—")+"</td><td>"+money(r.unit_cost_cents)+"</td><td>"+Number(r.lead_time_days)+" dias</td><td>"+(isCj?remote+" · "+esc(r.supplier_stock_status||"unknown"):"—")+"</td><td>"+(isCj?esc(r.sync_status||"—")+" · "+esc(r.last_stock_sync_at||"sem leitura"):"—")+"</td><td>"+(r.dropship_enabled?"Ativo":"Desativado")+" "+action+"</td></tr>";
+          }).join("")+(rows.length?"":"<tr><td colspan='8'>Nenhum vínculo cadastrado.</td></tr>")+"</tbody></table><p class='muted'>A liberação exige integração conectada, estoque remoto sincronizado há no máximo 30 minutos, saldo acima do estoque de segurança e dados logísticos completos. O pedido será criado como subpedido pendente; nenhum pedido será enviado automaticamente ao fornecedor.</p>";
+      }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
     }
     async function loadPurchaseVariants(){
       const selects=[document.getElementById("v520PurchaseVariant"),document.getElementById("v520LinkVariant")].filter(Boolean);
