@@ -22,6 +22,9 @@ assert api.count('sp.dropship_enabled=1') >= 3
 assert api.count('julianday(\'now\')-julianday(sp.last_stock_sync_at)') >= 2
 assert 'AS supplier_integration_status' in api
 assert 'CJ live inventory refresh failed' in api
+assert 'CJ catalog inventory refresh failed' in api
+assert 'Atualiza somente vínculos CJ vencidos da página solicitada' in api
+assert 'AS supplier_product_id' in api and 'AS external_variant_id' in api
 assert 'supplierLink && !inventoryIsFresh' in api
 assert '2.0/1440.0' in api
 assert 'UPDATE supplier_products SET supplier_stock_quantity=?,supplier_stock_status=?,last_stock_sync_at=CURRENT_TIMESTAMP,sync_status=\'ok\' WHERE id=?' in api
