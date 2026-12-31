@@ -102,6 +102,26 @@
       if(id==="v530-proposals"){showNew(id);window.WOGOpenServiceProposals?.();return;}
       showNew(id);
     });
+    main.addEventListener("change",async event=>{
+      if(event.target?.id!=="v530CjImportCategory"||!event.target.value)return;
+      const detailRoot=document.getElementById("v530CatalogProductDetail");
+      const selected=[...(detailRoot?.querySelectorAll("[data-cj-variant-select]:checked")||[])];
+      const hasFreight=selected.some(box=>Number.isFinite(Number(detailRoot.querySelector("[data-cj-freight-value='"+CSS.escape(box.dataset.cjVariantSelect)+"']")?.value))&&String(detailRoot.querySelector("[data-cj-freight-value='"+CSS.escape(box.dataset.cjVariantSelect)+"']")?.value||"").trim()!=="");
+      const exchangeField=document.getElementById("v530CjExchangeRate");
+      if(!hasFreight||!exchangeField||exchangeField.dataset.fxLoaded)return;
+      exchangeField.placeholder="Consultando câmbio após frete e categoria...";
+      try{
+        const fx=await api("admin/exchange-rates/usd-brl");
+        exchangeField.value=Number(fx.rate).toFixed(4);exchangeField.dataset.fxLoaded="1";
+        const note=document.createElement("p");note.className="muted";note.dataset.cjFxNote="1";note.style.marginTop="6px";
+        note.textContent="Câmbio de referência: R$ "+Number(fx.rate).toLocaleString("pt-BR",{minimumFractionDigits:4,maximumFractionDigits:4})+" por US$ 1 · Fonte: "+fx.source+(fx.quotedAt?" · Atualizado em "+fx.quotedAt:"")+". Valor editável pelo gestor.";
+        exchangeField.parentElement.querySelector("[data-cj-fx-note]")?.remove();exchangeField.parentElement.appendChild(note);
+      }catch(error){
+        exchangeField.placeholder="Informe o câmbio manualmente";
+        const note=document.createElement("p");note.className="msg error";note.dataset.cjFxNote="1";note.textContent="Câmbio automático indisponível nas fontes consultadas. Informe manualmente: "+error.message;
+        exchangeField.parentElement.querySelector("[data-cj-fx-note]")?.remove();exchangeField.parentElement.appendChild(note);
+      }
+    });
     main.addEventListener("click",async event=>{
       const legacyButton=event.target.closest("[data-v520-legacy]");
       if(legacyButton){showLegacy(legacyButton.dataset.v520Legacy);return}
@@ -146,9 +166,27 @@
       }
       const cjUseFreight=event.target.closest("[data-cj-use-freight]");
       if(cjUseFreight){
-        const field=document.querySelector("[data-cj-freight-value='"+CSS.escape(cjUseFreight.dataset.cjUseFreight)+"']");
+        const detailRoot=document.getElementById("v530CatalogProductDetail");
+        const field=detailRoot?.querySelector("[data-cj-freight-value='"+CSS.escape(cjUseFreight.dataset.cjUseFreight)+"']");
         if(field)field.value=cjUseFreight.dataset.cjFreightUsd||"";
         cjUseFreight.textContent="Selecionado";cjUseFreight.disabled=true;
+        const categorySelect=document.getElementById("v530CjImportCategory"),exchangeField=document.getElementById("v530CjExchangeRate");
+        if(categorySelect?.value&&field?.value&&exchangeField&&!exchangeField.dataset.fxLoaded){
+          exchangeField.placeholder="Consultando câmbio após frete e categoria...";
+          try{
+            const fx=await api("admin/exchange-rates/usd-brl");
+            exchangeField.value=Number(fx.rate).toFixed(4);exchangeField.dataset.fxLoaded="1";
+            const note=document.createElement("p");note.className="muted";note.style.marginTop="6px";
+            note.textContent="Câmbio de referência: R$ "+Number(fx.rate).toLocaleString("pt-BR",{minimumFractionDigits:4,maximumFractionDigits:4})+" por US$ 1 · Fonte: "+fx.source+(fx.quotedAt?" · Atualizado em "+fx.quotedAt:"")+". Valor editável pelo gestor.";
+            exchangeField.parentElement.querySelector("[data-cj-fx-note]")?.remove();note.dataset.cjFxNote="1";exchangeField.parentElement.appendChild(note);
+          }catch(fxError){
+            exchangeField.placeholder="Informe o câmbio manualmente";
+            const note=document.createElement("p");note.className="msg error";note.dataset.cjFxNote="1";note.textContent="Câmbio automático indisponível nas fontes consultadas. Informe manualmente: "+fxError.message;
+            exchangeField.parentElement.querySelector("[data-cj-fx-note]")?.remove();exchangeField.parentElement.appendChild(note);
+          }
+        }else if(!categorySelect?.value){
+          msg("v530CjImportMsg","Frete selecionado. Escolha a categoria WOG para liberar a cotação cambial automática.");
+        }
       }
       const cjImport=event.target.closest("[data-cj-import]");
       if(cjImport){
@@ -195,22 +233,28 @@
               const cats=await api("store/categories");
               const categories=Array.isArray(cats.categories)?cats.categories:[];
               categorySelect.innerHTML="<option value=''>Selecione a categoria</option>"+categories.map(c=>"<option value='"+esc(c.id)+"'>"+esc(c.name)+"</option>").join("");
-              const productText=(String(p.category||"")+" "+String(p.name||"")).toLocaleLowerCase("pt-BR");
-              const keywords=[
-                {terms:["keyboard","teclado","mouse","mouse combo","keycap","perifer"],hints:["teclado","mouse","perif","acessório","acessorio"]},
-                {terms:["computer","office","tablet","laptop","notebook"],hints:["informática","informatica","computador","acessório","acessorio"]},
-                {terms:["phone","mobile","cell phone"],hints:["celular","telefone","smartphone","acessório","acessorio"]}
-              ];
-              const group=keywords.find(g=>g.terms.some(term=>productText.includes(term)));
-              let best=null,bestScore=0;
-              if(group) for(const c of categories){
-                const name=String(c.name||"").toLocaleLowerCase("pt-BR");
-                const score=group.hints.reduce((sum,h)=>sum+(name.includes(h)?(h.length>8?3:1):0),0);
-                if(score>bestScore){best=c;bestScore=score;}
+              const normalize=value=>String(value||"").normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLocaleLowerCase("pt-BR");
+              const productText=normalize(String(p.category||"")+" "+String(p.name||""));
+              const exact=categories.find(c=>normalize(c.name)==="kit teclado e mouse");
+              const internal=categories.find(c=>normalize(c.name)==="kit interno");
+              const keyboard=categories.find(c=>normalize(c.name)==="teclados");
+              const hasKeyboard=/\\b(keyboard|teclado|teclados)\\b/.test(productText);
+              const hasMouse=/\\b(mouse|mice|mouses)\\b/.test(productText);
+              const isCombo=hasKeyboard&&hasMouse||/\\b(combo|kit|set)\\b/.test(productText)&&hasKeyboard;
+              const isInternalKit=/\\b(kit interno|internal kit|pc internal components|computer components kit)\\b/.test(productText);
+              let best=null;
+              if(isInternalKit&&internal)best=internal;
+              else if(isCombo&&exact)best=exact;
+              else if(hasKeyboard&&keyboard)best=keyboard;
+              else if(hasMouse)best=categories.find(c=>normalize(c.name)==="mouses")||null;
+              if(!best){
+                const candidates=categories.filter(c=>["computadores","notebooks","perifericos","teclados","mouses","componentes"].includes(normalize(c.name)));
+                const token=productText.includes("notebook")||productText.includes("laptop")?"notebooks":productText.includes("computer")||productText.includes("desktop")?"computadores":productText.includes("phone")?"telefonia":null;
+                best=candidates.find(c=>normalize(c.name)===token)||null;
               }
-              if(best){categorySelect.value=best.id;}
+              if(best)categorySelect.value=best.id;
               const note=document.createElement("p");note.className="muted";note.style.marginTop="6px";
-              note.textContent=best?"Sugestão automática: "+best.name+". Revise ou altere para outra categoria antes de importar.":"Categoria CJ: "+(p.category||"não informada")+". Não foi encontrada uma categoria equivalente; selecione manualmente a categoria mais adequada.";
+              note.textContent=best?"Sugestão automática: "+best.name+". Revise ou altere para outra categoria antes de importar.":"Categoria CJ: "+(p.category||"não informada")+". Não foi encontrada uma correspondência segura; selecione a categoria manualmente.";
               categorySelect.parentElement.appendChild(note);
               if(!categories.length)categorySelect.innerHTML="<option value=''>Nenhuma categoria disponível</option>";
             }catch(categoryError){
@@ -220,20 +264,7 @@
             }
           }
           const exchangeField=document.getElementById("v530CjExchangeRate");
-          if(exchangeField){
-            exchangeField.placeholder="Consultando câmbio atual...";
-            try{
-              const fx=await api("admin/exchange-rates/usd-brl");
-              exchangeField.value=Number(fx.rate).toFixed(4);
-              const fxNote=document.createElement("p");fxNote.className="muted";fxNote.style.marginTop="6px";
-              fxNote.textContent="Câmbio de referência: R$ "+Number(fx.rate).toLocaleString("pt-BR",{minimumFractionDigits:4,maximumFractionDigits:4})+" por US$ 1 · Fonte: "+fx.source+(fx.quotedAt?" · Atualizado em "+fx.quotedAt:"")+". Você pode editar o valor manualmente.";
-              exchangeField.parentElement.appendChild(fxNote);
-            }catch(fxError){
-              exchangeField.placeholder="Informe o câmbio manualmente";
-              const fxNote=document.createElement("p");fxNote.className="msg error";fxNote.textContent="Não foi possível obter o câmbio automático. Informe a cotação manualmente: "+fxError.message;
-              exchangeField.parentElement.appendChild(fxNote);
-            }
-          }
+          if(exchangeField)exchangeField.placeholder="Será preenchido após selecionar frete e categoria";
         }catch(e){detailRoot.innerHTML="<div class='msg error'>"+esc(e.message)+"</div>";}
         finally{cjDetail.disabled=false;}
       }
