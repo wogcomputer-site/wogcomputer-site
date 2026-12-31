@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Conheça os serviços de TI da WOG COMPUTER: suporte, manutenção, infraestrutura, segurança da informação e backup em nuvem.">
+<meta name="robots" content="index,follow"><title>Serviços de TI | WOG COMPUTER</title>
+<link rel="canonical" href="https://wogcomputer.com.br/servicos/"><link rel="stylesheet" href="/styles.css">
+<style>
+.services-page{max-width:1120px;margin:0 auto;padding:42px 20px 72px}.services-hero{padding:42px 28px;border-radius:18px;background:linear-gradient(120deg,#102b4e,#1766a5);color:white}.services-hero h1{font-size:clamp(28px,4vw,44px);margin:0 0 12px}.services-hero p{max-width:720px;line-height:1.7}.service-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:16px;margin:26px 0}.service-card{border:1px solid #dce4ed;border-radius:14px;padding:20px;background:#fff}.service-card h2{font-size:19px;margin:0 0 8px;color:#102b4e}.service-card p{line-height:1.55;color:#52677c}.service-meta{font-size:13px;color:#536b82}.service-price{font-size:20px;font-weight:700;color:#1766a5;margin:12px 0}.quote-panel{margin-top:36px;border:1px solid #dce4ed;border-radius:16px;padding:24px;background:#fff}.quote-panel h2{color:#102b4e}.quote-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.quote-form label{display:block;font-weight:600;font-size:13px;margin-bottom:6px}.quote-form input,.quote-form select,.quote-form textarea{width:100%;padding:12px;border:1px solid #cbd7e3;border-radius:8px;font:inherit}.quote-form .full{grid-column:1/-1}.quote-form button{background:#1766a5;color:white;border:0;border-radius:8px;padding:13px 18px;font-weight:700;cursor:pointer}.quote-message{padding:12px;border-radius:8px;margin-top:12px}.quote-message.error{background:#fff0f0;color:#a12e2e}.quote-message.success{background:#eaf8ef;color:#176b38}.empty{padding:20px;border:1px dashed #cbd7e3;border-radius:12px;color:#536b82}@media(max-width:640px){.quote-form{grid-template-columns:1fr}.quote-form .full{grid-column:auto}.services-hero{padding:30px 20px}}
+</style>
+</head>
+<body>
+<main class="services-page">
+<section class="services-hero"><h1>Serviços de TI para sua empresa</h1><p>A WOG COMPUTER reúne suporte, manutenção, infraestrutura, segurança da informação e soluções de tecnologia. Consulte o catálogo e solicite uma proposta para sua necessidade.</p></section>
+<section aria-labelledby="catalog-title"><h2 id="catalog-title">Catálogo de Serviços WOG</h2><div id="serviceCatalog" class="service-grid"><div class="empty">Carregando serviços disponíveis...</div></div></section>
+<section class="quote-panel" id="solicitar"><h2>Solicite um orçamento ou atendimento</h2><p>Conte um pouco sobre sua necessidade. Nossa equipe retornará pelo canal de contato indicado.</p>
+<form id="serviceQuoteForm" class="quote-form">
+<div><label for="customerName">Nome completo *</label><input id="customerName" name="customerName" required maxlength="160"></div>
+<div><label for="companyName">Empresa</label><input id="companyName" name="companyName" maxlength="180"></div>
+<div><label for="customerEmail">E-mail *</label><input id="customerEmail" name="customerEmail" type="email" required maxlength="190"></div>
+<div><label for="customerPhone">Telefone / WhatsApp *</label><input id="customerPhone" name="customerPhone" required maxlength="40"></div>
+<div class="full"><label for="serviceId">Serviço de interesse</label><select id="serviceId" name="serviceId"><option value="">Ainda não sei / preciso de orientação</option></select></div>
+<div class="full"><label for="description">Descreva o que precisa *</label><textarea id="description" name="description" required minlength="15" maxlength="5000" rows="5"></textarea></div>
+<div><label for="preferredContact">Preferência de contato</label><select id="preferredContact" name="preferredContact"><option value="whatsapp">WhatsApp</option><option value="email">E-mail</option><option value="phone">Telefone</option></select></div>
+<div class="full"><button type="submit" id="quoteSubmit">Enviar solicitação</button><div id="quoteMessage" aria-live="polite"></div></div>
+</form></section>
+</main>
+<script>
+(()=>{const root=document.getElementById("serviceCatalog"),select=document.getElementById("serviceId"),form=document.getElementById("serviceQuoteForm"),message=document.getElementById("quoteMessage"),button=document.getElementById("quoteSubmit");
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const price=c=>Number(c||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+async function load(){try{const r=await fetch("/api/services",{headers:{Accept:"application/json"}}),d=await r.json();if(!r.ok)throw Error(d.error||"Catálogo indisponível.");const items=d.services||[];if(!items.length){root.innerHTML='<div class="empty">Estamos organizando o catálogo de serviços. Envie sua solicitação pelo formulário abaixo.</div>';return}root.innerHTML=items.map(s=>'<article class="service-card"><h2>'+esc(s.name)+'</h2><div class="service-meta">'+esc(s.category)+' · '+({remote:"Remoto",onsite:"Presencial",hybrid:"Remoto e presencial"}[s.delivery_mode]||"Atendimento")+'</div><p>'+esc(s.short_description||s.description||"Fale com a WOG COMPUTER para conhecer esta solução.")+'</p><div class="service-price">'+(s.pricing_type==="quote"?"Sob orçamento":s.price_cents==null?"Consulte condições":price(s.price_cents))+'</div><a href="#solicitar" data-service="'+esc(s.id)+'">Solicitar atendimento</a></article>').join("");select.innerHTML='<option value="">Ainda não sei / preciso de orientação</option>'+items.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.name)+'</option>').join("");root.querySelectorAll("[data-service]").forEach(a=>a.addEventListener("click",()=>select.value=a.dataset.service))}catch(e){root.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
+form.addEventListener("submit",async e=>{e.preventDefault();button.disabled=true;message.className="quote-message";message.textContent="Enviando solicitação...";const b=Object.fromEntries(new FormData(form).entries());try{const r=await fetch("/api/service-quote-requests",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify(b)}),d=await r.json();if(!r.ok)throw Error(d.error||"Não foi possível enviar sua solicitação.");message.className="quote-message success";message.textContent=d.message||"Solicitação enviada.";form.reset()}catch(err){message.className="quote-message error";message.textContent=err.message}finally{button.disabled=false}});
+load()})();
+</script>
+</body></html>
