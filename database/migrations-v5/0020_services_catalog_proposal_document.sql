@@ -7,7 +7,7 @@ ALTER TABLE wog_services ADD COLUMN recommended_price_cents INTEGER;
 ALTER TABLE wog_services ADD COLUMN max_price_cents INTEGER;
 ALTER TABLE wog_services ADD COLUMN recurrence TEXT NOT NULL DEFAULT 'Avulso';
 ALTER TABLE wog_services ADD COLUMN commercial_notes TEXT NOT NULL DEFAULT '';
-CREATE UNIQUE INDEX IF NOT EXISTS idx_wog_services_service_code ON wog_services(service_code) WHERE service_code IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wog_services_service_code ON wog_services(service_code);
 
 ALTER TABLE service_proposals ADD COLUMN signature_image_url TEXT;
 
