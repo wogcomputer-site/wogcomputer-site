@@ -147,6 +147,15 @@
       if(event.target.closest("#v520SupplierReload"))loadSuppliers();
       const cjTest=event.target.closest("[data-cj-test]");
       if(cjTest){cjTest.disabled=true;cjTest.textContent="Testando...";try{const result=await api("admin/supplier-integrations/"+cjTest.dataset.cjTest+"/test",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});msg("v530IntegrationMsg","CJ autenticada com sucesso. Categorias consultadas: "+Number(result.categoryCount||0)+".");await loadSupplierIntegrations();await loadSupplierSyncRuns();}catch(e){msg("v530IntegrationMsg",e.message,true);cjTest.disabled=false;cjTest.textContent="Testar conexão"}}
+      const cjStockSync=event.target.closest("[data-cj-sync-stock]");
+      if(cjStockSync){
+        cjStockSync.disabled=true;cjStockSync.textContent="Sincronizando...";
+        try{
+          const result=await api("admin/supplier-integrations/"+cjStockSync.dataset.cjSyncStock+"/sync-inventory",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+          msg("v530IntegrationMsg",result.message||"Sincronização de estoque remoto concluída.");
+          await loadSupplierIntegrations();await loadSupplierSyncRuns();await loadSupplierProducts();
+        }catch(e){msg("v530IntegrationMsg",e.message,true);cjStockSync.disabled=false;cjStockSync.textContent="Sincronizar estoque remoto";}
+      }
       if(event.target.closest("#v530CatalogSearchButton"))searchSupplierCatalog();
       const cjFreight=event.target.closest("[data-cj-freight]");
       if(cjFreight){
@@ -483,7 +492,7 @@
       root.innerHTML="<p class='muted'>Consultando integrações...</p>";
       try{const data=await api("admin/supplier-integrations"),rows=data.integrations||[];
         root.innerHTML="<table><thead><tr><th>Fornecedor</th><th>Conector</th><th>Ambiente</th><th>Status</th><th>Secret esperado</th><th>Ações</th></tr></thead><tbody>"+
-          rows.map(r=>"<tr><td>"+esc(r.supplier_name)+"</td><td>"+esc(r.provider_code)+"</td><td>"+esc(r.environment)+"</td><td>"+esc(r.status)+"</td><td><code>"+esc(r.credential_binding_name||"—")+"</code></td><td>"+(r.provider_code==="cj_dropshipping"?"<button type='button' data-cj-test='"+esc(r.id)+"'>Testar conexão</button>":"—")+"</td></tr>").join("")+
+          rows.map(r=>"<tr><td>"+esc(r.supplier_name)+"</td><td>"+esc(r.provider_code)+"</td><td>"+esc(r.environment)+"</td><td>"+esc(r.status)+"</td><td><code>"+esc(r.credential_binding_name||"—")+"</code></td><td>"+(r.provider_code==="cj_dropshipping"?"<button type='button' data-cj-test='"+esc(r.id)+"'>Testar conexão</button> "+(r.status==="connected"?"<button type='button' class='secondary' data-cj-sync-stock='"+esc(r.id)+"'>Sincronizar estoque remoto</button>":""):"—")+"</td></tr>").join("")+
           (rows.length?"":"<tr><td colspan='6'>Nenhuma integração preparada.</td></tr>")+"</tbody></table>";
       }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
     }
