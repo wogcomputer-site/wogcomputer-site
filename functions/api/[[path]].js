@@ -2999,8 +2999,8 @@ async function route(request, env) {
     const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();
     if(!apiKey)return json({error:"Secret CJ_DROPSHIPPING_API_KEY não configurado no ambiente Preview."},503);
     const page=Math.max(1,Math.min(1000,Number(url.searchParams.get("page")||1)));
-    const size=Math.max(1,Math.min(50,Number(url.searchParams.get("size")||20)));
-    const keyword=text(url.searchParams.get("q"),100);
+    const size=Math.max(1,Math.min(100,Number(url.searchParams.get("size")||20)));
+    const keyword=text(url.searchParams.get("q"),200);
     // A consulta padrão é global. countryCode é opcional porque, quando fixado em BR,
     // a CJ retorna somente produtos com inventário no Brasil e pode ocultar o catálogo global.
     const params=new URLSearchParams({page:String(page),size:String(size)});
@@ -3016,8 +3016,10 @@ async function route(request, env) {
       const result=await response.json().catch(()=>null);
       // A documentação CJ V2 usa result:true; algumas respostas também expõem success:true.
       if(!response.ok||(result?.result!==true&&result?.success!==true))throw new Error("CJ_CATALOG_"+String(result?.code||response.status));
-      const contents=Array.isArray(result?.data?.content)?result.data.content:[];
-      const products=contents.flatMap(group=>Array.isArray(group?.productList)?group.productList:[]).map(p=>{
+      const rawContent=result?.data?.content;
+      const contents=Array.isArray(rawContent)?rawContent:(rawContent&&typeof rawContent==="object"?[rawContent]:[]);
+      const rawProducts=contents.flatMap(group=>Array.isArray(group?.productList)?group.productList:(group?.id||group?.pid?[group]:[]));
+      const products=rawProducts.map(p=>{
         const rawPrice=p.nowPrice??p.discountPrice??p.sellPrice??0;
         const rawStock=p.warehouseInventoryNum??p.totalVerifiedInventory??0;
         const price=Number(rawPrice),stock=Number(rawStock);
@@ -3033,11 +3035,15 @@ async function route(request, env) {
         };
       }).filter(p=>p.externalProductId&&p.name);
       await audit(env,user.id,"supplier.catalog.search","supplier_integration",id,{provider:"cj_dropshipping",page,size,keyword,resultCount:products.length},request);
-      return json({ok:true,page,size,totalRecords:Number(result?.data?.totalRecords||0),totalPages:Number(result?.data?.totalPages||0),products});
+      return json({ok:true,page,size,totalRecords:Number(result?.data?.totalRecords||0),totalPages:Number(result?.data?.totalPages||0),products,
+        providerMessage:text(result?.message,300)||"Resposta recebida da CJ.",
+        requestId:text(result?.requestId,80)||null,
+        responseCount:rawProducts.length,
+        diagnostics:{hasData:Boolean(result?.data),contentType:Array.isArray(rawContent)?"array":typeof rawContent,contentGroups:contents.length,productRows:rawProducts.length,mappedProducts:products.length}});
     }catch(error){
       const errorCode=String(error?.message||"CJ_CATALOG_FAILED").slice(0,80);
       console.error("[WOG V5.3.0] CJ catalog query failed:",{integrationId:id,errorCode});
-      return json({error:"Falha ao consultar catálogo CJ. Confira autenticação e tente novamente.",code:errorCode},502);
+      return json({error:"Falha ao consultar catálogo CJ. Confira autenticação e tente novamente.",code:errorCode,requestId:text(error?.requestId,80)||null},502);
     }
   }
   const supplierProductDetailMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)\/products\/([a-zA-Z0-9-]+)$/i);
