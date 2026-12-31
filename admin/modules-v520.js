@@ -129,10 +129,37 @@
           const productId=detailRoot.dataset.cjProductId;
           const data=await api("admin/supplier-integrations/"+integration+"/products/"+encodeURIComponent(productId)+"/freight",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({variantId,originCountryCode:origin,quantity:1,zip})});
           const options=data.options||[];
-          resultRoot.innerHTML=options.length?"<strong>"+options.length+" opção(ões) de envio</strong><table><thead><tr><th>Transportadora</th><th>Frete USD</th><th>Impostos USD</th><th>Total estimado USD</th><th>Prazo</th></tr></thead><tbody>"+options.map(o=>"<tr><td>"+esc(o.logisticsName)+"</td><td>"+Number(o.shippingUsd||0).toFixed(2)+"</td><td>"+(Number(o.taxesUsd||0)+Number(o.customsClearanceUsd||0)).toFixed(2)+"</td><td><strong>"+Number(o.totalUsd||0).toFixed(2)+"</strong></td><td>"+esc(o.deliveryEstimate||"Não informado")+"</td></tr>").join("")+"</tbody></table><p class='muted'>Valores estimados em USD. O valor final será confirmado pela CJ no fechamento do pedido.</p>":"<span class='msg error'>"+esc(data.message||"Nenhum método de envio disponível para o Brasil nesta origem/variante.")+"</span>";
+          resultRoot.innerHTML=options.length?"<strong>"+options.length+" opção(ões) de envio</strong><table><thead><tr><th>Transportadora</th><th>Frete USD</th><th>Impostos USD</th><th>Total estimado USD</th><th>Prazo</th><th>Usar</th></tr></thead><tbody>"+options.map(o=>"<tr><td>"+esc(o.logisticsName)+"</td><td>"+Number(o.shippingUsd||0).toFixed(2)+"</td><td>"+(Number(o.taxesUsd||0)+Number(o.customsClearanceUsd||0)).toFixed(2)+"</td><td><strong>"+Number(o.totalUsd||0).toFixed(2)+"</strong></td><td>"+esc(o.deliveryEstimate||"Não informado")+"</td><td><button type='button' data-cj-use-freight='"+esc(variantId)+"' data-cj-freight-usd='"+Number(o.totalUsd||0).toFixed(2)+"'>Selecionar</button></td></tr>").join("")+"</tbody></table><p class='muted'>Valores estimados em USD. Selecione a opção para usar o custo total estimado na formação do preço de venda.</p>":"<span class='msg error'>"+esc(data.message||"Nenhum método de envio disponível para o Brasil nesta origem/variante.")+"</span>";
           msg("v530CjFreightMsg",data.message||"Cotação concluída.");
         }catch(e){resultRoot.innerHTML="<span class='msg error'>"+esc(e.message)+"</span>";}
         finally{cjFreight.disabled=false;}
+      }
+      const cjUseFreight=event.target.closest("[data-cj-use-freight]");
+      if(cjUseFreight){
+        const field=document.querySelector("[data-cj-freight-value='"+CSS.escape(cjUseFreight.dataset.cjUseFreight)+"']");
+        if(field)field.value=cjUseFreight.dataset.cjFreightUsd||"";
+        cjUseFreight.textContent="Selecionado";cjUseFreight.disabled=true;
+      }
+      const cjImport=event.target.closest("[data-cj-import]");
+      if(cjImport){
+        const detailRoot=document.getElementById("v530CatalogProductDetail");
+        const integration=document.querySelector("#v530Integrations [data-cj-test]")?.dataset.cjTest;
+        const categoryId=document.getElementById("v530CjImportCategory")?.value||"";
+        const exchangeRate=Number(document.getElementById("v530CjExchangeRate")?.value);
+        const marginPercent=Number(document.getElementById("v530CjMargin")?.value);
+        const chosen=[...(detailRoot?.querySelectorAll("[data-cj-variant-select]:checked")||[])];
+        const variants=chosen.map(box=>({variantId:box.dataset.cjVariantSelect,selected:true,freightUsd:Number(detailRoot.querySelector("[data-cj-freight-value='"+CSS.escape(box.dataset.cjVariantSelect)+"']")?.value),originCountryCode:detailRoot.querySelector("[data-cj-origin='"+CSS.escape(box.dataset.cjVariantSelect)+"']")?.value||""}));
+        const origin=variants[0]?.originCountryCode||"";
+        if(!integration||!categoryId||!Number.isFinite(exchangeRate)||exchangeRate<=0||!Number.isFinite(marginPercent)||marginPercent<1||marginPercent>85||!variants.length||variants.some(v=>!Number.isFinite(v.freightUsd)||v.freightUsd<0||v.originCountryCode!==origin)){
+          msg("v530CjImportMsg","Selecione categoria e variantes, informe câmbio e margem válidos e selecione o frete de cada variante. As variantes devem usar a mesma origem.",true);return;
+        }
+        cjImport.disabled=true;cjImport.textContent="Importando...";
+        try{
+          const data=await api("admin/supplier-integrations/"+integration+"/products/"+encodeURIComponent(detailRoot.dataset.cjProductId)+"/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({categoryId,exchangeRate,marginPercent,originCountryCode:origin,variants})});
+          msg("v530CjImportMsg",data.message||("Importação concluída: "+Number(data.importedVariants||0)+" variante(s)."));
+          await loadSupplierProducts();await loadSuppliers();
+        }catch(e){msg("v530CjImportMsg",e.message,true);}
+        finally{cjImport.disabled=false;cjImport.textContent="Importar variantes selecionadas para a WOG";}
       }
       const cjDetail=event.target.closest("[data-cj-detail]");
       if(cjDetail){
@@ -144,14 +171,15 @@
         try{
           const data=await api("admin/supplier-integrations/"+integration+"/products/"+encodeURIComponent(cjDetail.dataset.cjDetail));
           const p=data.product||{},variants=p.variants||[];
+          try{const cats=await api("store/categories");const select=document.getElementById("v530CjImportCategory");if(select)select.innerHTML="<option value=''>Selecione a categoria</option>"+(cats.categories||[]).map(c=>"<option value='"+esc(c.id)+"'>"+esc(c.name)+"</option>").join("");}catch{const select=document.getElementById("v530CjImportCategory");if(select)select.innerHTML="<option value=''>Não foi possível carregar categorias</option>";}
           detailRoot.dataset.cjProductId=p.productId||cjDetail.dataset.cjDetail;
           detailRoot.innerHTML="<h3>"+esc(p.name||"Produto CJ")+"</h3>"+(p.imageUrl?"<img src='"+esc(p.imageUrl)+"' alt='' style='width:120px;height:120px;object-fit:contain'>":"")+
             "<p><strong>SKU:</strong> "+esc(p.sku||"—")+" · <strong>Categoria:</strong> "+esc(p.category||"—")+" · <strong>Preço base:</strong> "+Number(p.priceUsd||0).toLocaleString("en-US",{style:"currency",currency:"USD"})+"</p>"+
             "<p><strong>Variantes:</strong> "+variants.length+" · <strong>Peso:</strong> "+Number(p.weightGrams||0)+" g</p>"+
             "<div class='panel' style='margin:12px 0'><h4>Frete e disponibilidade para o Brasil</h4><label for='v530CjBrazilZip'>CEP de destino (opcional, recomendado para cotação mais precisa)</label><input id='v530CjBrazilZip' inputmode='numeric' maxlength='9' placeholder='Ex.: 29000-000'><p class='muted'>A cotação consulta a CJ em tempo real para o Brasil. Informe um CEP de teste; não é necessário salvar endereço de cliente.</p><div id='v530CjFreightMsg' class='muted' aria-live='polite'></div></div>"+
-            "<table><thead><tr><th>Variante</th><th>SKU</th><th>Preço USD</th><th>Estoque por país</th><th>Origem</th><th>Ação</th></tr></thead><tbody>"+
-            variants.map(v=>{const origins=(v.inventory||[]).filter(x=>Number(x.quantity)>0);return "<tr><td>"+esc(v.name||"—")+"</td><td>"+esc(v.sku||"—")+"</td><td>"+Number(v.priceUsd||0).toLocaleString("en-US",{style:"currency",currency:"USD"})+"</td><td>"+(v.inventory||[]).map(x=>esc(x.countryCode)+": "+Number(x.quantity||0)+(Number(x.verifiedWarehouse)===1?" (verificado)":"")).join("<br>")+"</td><td><select data-cj-origin='"+esc(v.variantId)+"'>"+origins.map(x=>"<option value='"+esc(x.countryCode)+"'>"+esc(x.countryCode)+" ("+Number(x.quantity)+")</option>").join("")+"</select></td><td><button type='button' data-cj-freight='"+esc(v.variantId)+"' "+(origins.length?"":"disabled")+">Consultar frete BR</button><div id='v530CjFreight-"+esc(v.variantId)+"' class='muted'></div></td></tr>"}).join("")+
-            (variants.length?"":"<tr><td colspan='6'>A CJ não retornou variantes para este produto.</td></tr>")+"</tbody></table><p class='muted'>Consulta somente leitura. Nenhum produto, preço ou estoque foi alterado na WOG COMPUTER.</p>";
+            "<table><thead><tr><th>Selecionar</th><th>Variante</th><th>SKU</th><th>Preço USD</th><th>Estoque por país</th><th>Origem</th><th>Frete total USD</th><th>Ação</th></tr></thead><tbody>"+
+            variants.map(v=>{const origins=(v.inventory||[]).filter(x=>Number(x.quantity)>0);return "<tr><td><input type='checkbox' data-cj-variant-select='"+esc(v.variantId)+"' aria-label='Selecionar variante'></td><td>"+esc(v.name||"—")+"</td><td>"+esc(v.sku||"—")+"</td><td>"+Number(v.priceUsd||0).toLocaleString("en-US",{style:"currency",currency:"USD"})+"</td><td>"+(v.inventory||[]).map(x=>esc(x.countryCode)+": "+Number(x.quantity||0)+(Number(x.verifiedWarehouse)===1?" (verificado)":"")).join("<br>")+"</td><td><select data-cj-origin='"+esc(v.variantId)+"'>"+origins.map(x=>"<option value='"+esc(x.countryCode)+"'>"+esc(x.countryCode)+" ("+Number(x.quantity)+")</option>").join("")+"</select></td><td><input type='number' min='0' step='0.01' placeholder='Selecione frete' data-cj-freight-value='"+esc(v.variantId)+"' style='width:110px'></td><td><button type='button' data-cj-freight='"+esc(v.variantId)+"' "+(origins.length?"":"disabled")+">Consultar frete BR</button><div id='v530CjFreight-"+esc(v.variantId)+"' class='muted'></div></td></tr>"}).join("")+
+            (variants.length?"":"<tr><td colspan='8'>A CJ não retornou variantes para este produto.</td></tr>")+"</tbody></table><div class='panel' style='margin-top:14px'><h4>Importação controlada e formação de preço</h4><div class='grid'><div class='field'><label for='v530CjImportCategory'>Categoria existente na WOG</label><select id='v530CjImportCategory'><option value=''>Carregando categorias...</option></select></div><div class='field'><label for='v530CjExchangeRate'>Câmbio USD/BRL (R$ por US$ 1)</label><input id='v530CjExchangeRate' type='number' min='0.0001' max='100' step='0.0001' placeholder='Informe o câmbio utilizado'></div><div class='field'><label for='v530CjMargin'>Margem bruta desejada (%)</label><input id='v530CjMargin' type='number' min='1' max='85' step='0.1' placeholder='Ex.: 35'></div></div><p class='muted'>O custo estimado considera produto + frete total selecionado, convertido pelo câmbio informado. O preço sugerido é calculado pela margem bruta desejada. O produto será criado como indisponível, com estoque local zero e sem publicação automática.</p><button type='button' data-cj-import>Importar variantes selecionadas para a WOG</button><div id='v530CjImportMsg' class='msg' hidden></div></div><p class='muted'>A consulta não altera produtos. Somente ao confirmar a importação as variantes selecionadas serão cadastradas e vinculadas ao fornecedor CJ.</p>";
         }catch(e){detailRoot.innerHTML="<div class='msg error'>"+esc(e.message)+"</div>";}
         finally{cjDetail.disabled=false;}
       }
