@@ -3263,7 +3263,7 @@ async function route(request, env) {
           packagingInfo.cartonDimensionsRaw?"Dimensões externas da caixa: "+packagingInfo.cartonDimensionsRaw+" (não usar como dimensão unitária).":"",
           packagingInfo.cartonGrossWeightGrams?"Peso bruto da caixa: "+packagingInfo.cartonGrossWeightGrams+" g (não usar como peso unitário).":"",
           packagingInfo.netWeightGrams?"Peso líquido informado na descrição: "+packagingInfo.netWeightGrams+" g (confirmar a que embalagem/unidade se refere).":""].filter(Boolean).join(" ");
-        const sourceBlock=sourceDescription?"Referência técnica CJ (origem):\n"+sourceDescription:"";
+        const sourceBlock=sourceDescription?"Descrição técnica CJ (português):\n"+productDescription+"\n\nReferência técnica CJ (origem):\n"+sourceDescription:"";
         const sourceAppend=sourceBlock?"\n\n"+sourceBlock:"";
         await env.DB.prepare("UPDATE products SET model=COALESCE(NULLIF(model,''),?),manufacturer=COALESCE(NULLIF(manufacturer,''),'CJdropshipping'),description=CASE WHEN instr(COALESCE(description,''),'Dados comerciais e de embalagem CJ:')=0 THEN trim(COALESCE(description,''))||char(10)||char(10)||? ELSE description END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
           .bind(text(p.model||p.productModel,120)||null,commercialNote,localProductId).run();
