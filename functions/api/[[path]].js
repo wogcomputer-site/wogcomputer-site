@@ -1719,6 +1719,7 @@ async function route(request, env) {
       }).filter(Boolean);
       if (releases.length) await env.DB.batch(releases);
       await env.DB.prepare("UPDATE orders SET status='stock_conflict',payment_status='failed',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId).run();
+      await env.DB.prepare("UPDATE supplier_order_fulfillments SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       return json({error:"O estoque mudou durante a finalização. Atualize o carrinho e tente novamente."},409);
     }
     // Checkout Pro via Orders API (POST /v1/orders). O Mercado Pago exige
@@ -1800,6 +1801,7 @@ async function route(request, env) {
       console.error("[WOG V5] Falha de comunicação com Mercado Pago Orders:",error?.stack||error);
       await env.DB.prepare("UPDATE product_variants SET reserved_quantity=MAX(0,reserved_quantity-(SELECT quantity FROM order_items WHERE order_id=? AND variant_id=product_variants.id)) WHERE id IN (SELECT variant_id FROM order_items WHERE order_id=?)").bind(orderId,orderId).run();
       await env.DB.prepare("UPDATE orders SET status='payment_setup_error',payment_status='failed',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId).run();
+      await env.DB.prepare("UPDATE supplier_order_fulfillments SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       return json({error:"Não foi possível conectar ao Mercado Pago. A reserva de estoque foi liberada; tente novamente."},502);
     }
     let checkoutUrlIsTrusted=false;
@@ -1814,6 +1816,7 @@ async function route(request, env) {
       });
       await env.DB.prepare("UPDATE product_variants SET reserved_quantity=MAX(0,reserved_quantity-(SELECT quantity FROM order_items WHERE order_id=? AND variant_id=product_variants.id)) WHERE id IN (SELECT variant_id FROM order_items WHERE order_id=?)").bind(orderId,orderId).run();
       await env.DB.prepare("UPDATE orders SET status='payment_setup_error',payment_status='failed',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId).run();
+      await env.DB.prepare("UPDATE supplier_order_fulfillments SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       return json({error:"O Mercado Pago não conseguiu criar a order. Nenhuma cobrança foi concluída; confira a configuração e tente novamente."},502);
     }
     await env.DB.prepare(
