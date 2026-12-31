@@ -3136,7 +3136,7 @@ async function route(request, env) {
       return json({ok:true,product:{productId:text(p.id||productId,200),sku:text(p.sku||p.productSku,100),name:text(p.nameEn||p.nameen||p.name,200),
         model:text(p.model||p.productModel,120),unit,unitPriceMeaning:unit?"Preço CJ por unidade comercial informada ("+unit+").":"Unidade comercial não informada pela CJ; confirmar antes de vender.",
         imageUrl:text(p.bigimg||p.bigImage||p.productImage,1000),description:productDescription,category:text(p.category||p.categoryName,300),
-        priceUsd:Number(p.nowPrice??p.sellprice??p.sellPrice??0)||0,weightGrams:cjNumber(p.weight),packageWeightGrams:cjNumber(p.packWeight),
+        priceUsd:Number(p.nowPrice??p.sellprice??p.sellPrice??0)||0,weightGrams:cjNumber(p.weight),packageWeightGrams:cjNumber(p.packWeight),packageWeightRaw:text(p.packWeight,80),
         packageWeightIsRange:Boolean(String(p.packWeight||"").includes("-")),packaging:text(p.packingEn||p.packing,300),packagingInfo,
         productUnit:unit,saleStatus:text(p.saleStatus,20),variants:mappedVariants}});
     }catch(error){
