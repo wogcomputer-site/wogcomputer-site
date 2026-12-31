@@ -88,7 +88,9 @@ function cleanCjDescription(value, max = 8000) {
     .replace(/&nbsp;|&#160;/gi, " ")
     .replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
     .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
-    .replace(/&#(\d+);/g, (_, n) => {const cp=Number(n);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";})
+    .replace(/&times;/gi, "×").replace(/&deg;/gi, "°").replace(/&sup3;/gi, "³")
+    .replace(/&#(\\d+);/g, (_, n) => {const cp=Number(n);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";})
+    .replace(/<[^>]+>/g, " ")
     .replace(/[ \t\f\v]+/g, " ").replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
 }
