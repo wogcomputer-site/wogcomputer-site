@@ -3146,7 +3146,7 @@ async function route(request, env) {
       return json({error:"Falha na autenticação ou consulta da API CJ. Confira a Secret do Preview e a chave na conta CJ.",code:errorCode},502);
     }
   }
-  const supplierInventorySyncMatch=path.match(/^admin\\/supplier-integrations\\/([a-f0-9-]+)\\/sync-inventory$/i);
+  const supplierInventorySyncMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)\/sync-inventory$/i);
   if(supplierInventorySyncMatch && method==="POST"){
     if(!await requireBusinessPermission(env,user,"supplier_integrations","manage")) return json({error:"Permissão insuficiente."},403);
     const integrationId=supplierInventorySyncMatch[1];
