@@ -3357,10 +3357,12 @@ async function route(request, env) {
             const backfill=await env.DB.prepare("UPDATE product_variants SET weight_grams=CASE WHEN ? IS NOT NULL AND ?>0 THEN ? ELSE weight_grams END,package_height_cm=CASE WHEN ? IS NOT NULL AND ?>0 THEN ? ELSE package_height_cm END,package_width_cm=CASE WHEN ? IS NOT NULL AND ?>0 THEN ? ELSE package_width_cm END,package_length_cm=CASE WHEN ? IS NOT NULL AND ?>0 THEN ? ELSE package_length_cm END WHERE id=?")
               .bind(weightGrams,weightGrams,weightGrams,heightCm,heightCm,heightCm,widthCm,widthCm,widthCm,lengthCm,lengthCm,lengthCm,localVariantId).run();
             const verified=await env.DB.prepare("SELECT weight_grams,package_height_cm,package_width_cm,package_length_cm FROM product_variants WHERE id=?").bind(localVariantId).first();
-            if(verified)updatedExisting++;
-            if(verified && [weightGrams,heightCm,widthCm,lengthCm].every(value=>value==null||value<=0||value!==null)){
-              // Keep a verified read-back for audit/debugging; no logistics value is inferred from carton data.
-            }
+            const logisticsReadbackComplete=Boolean(verified &&
+              (!weightGrams||Number(verified.weight_grams)>0) &&
+              (!heightCm||Number(verified.package_height_cm)>0) &&
+              (!widthCm||Number(verified.package_width_cm)>0) &&
+              (!lengthCm||Number(verified.package_length_cm)>0));
+            if(logisticsReadbackComplete)updatedExisting++;
           }
           skipped++;continue;
         }
