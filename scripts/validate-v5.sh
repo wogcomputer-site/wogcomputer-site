@@ -12,6 +12,10 @@ assert 'supplierProductDropshipMatch' in api
 assert 'last_stock_sync_at' in api and '30*60*1000' in api
 assert 'supplier_order_fulfillments' in api and 'supplier_order_fulfillment_items' in api
 assert 'reservationChecks' in api and 'dropshipReady' in api
+assert 'CJ live inventory lookup failed' in api
+assert 'product/productDetail/query' in api and 'CJ-Access-Token' in api
+assert 'remoteConfirmed&&remoteAvailable>=qty' in api
+assert 'A CJ foi consultada em tempo real' in api
 assert 'data-dropship-toggle' in admin
 assert 'subpedido pendente' in admin
 assert api.count('sp.dropship_enabled=1') >= 3
