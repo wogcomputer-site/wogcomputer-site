@@ -165,3 +165,5 @@ Arquivo: `database/migrations-v5/0020_services_catalog_proposal_document.sql`.
 - Variantes sem peso/dimensões suficientes são importadas como indisponíveis e registradas como pendência logística; os fluxos de cotação/expedição existentes continuam bloqueando a geração de frete quando faltam dados obrigatórios.
 - Catálogo CJ permite selecionar vários produtos em uma fila sequencial. Cada produto continua exigindo conferência de categoria, variante, frete, câmbio e margem antes de sua importação; a fila não simula cotação nem elimina as validações individuais.
 - Importações permanecem idempotentes, com estoque local zero, status indisponível e dropship_enabled=0. Nenhum pedido ou pagamento é enviado à CJ.
+
+- Ao reprocessar uma variante CJ já vinculada, a integração complementa somente peso/dimensões ausentes e o modelo quando disponível, preserva descrições manuais existentes e acrescenta um bloco explicativo de unidade comercial/caixa; a operação é auditada e não cria duplicatas.
