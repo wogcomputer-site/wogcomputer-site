@@ -400,3 +400,7 @@ grep -q 'priceBasis' 'functions/api/[[path]].js'
 grep -q 'v530CjBatchQueue' 'admin/modules-v520.js'
 grep -q 'data-cj-batch-select' 'admin/modules-v520.js'
 echo 'CJ: clean descriptions, unit/carton separation, variant dimensions and sequential multi-product queue: OK'
+
+grep -q 'updatedExistingVariants' 'functions/api/[[path]].js'
+grep -q 'Dados comerciais e de embalagem CJ:' 'functions/api/[[path]].js'
+echo 'CJ: existing imported products can be safely backfilled without duplicate variants: OK'
