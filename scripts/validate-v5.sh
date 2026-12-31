@@ -21,6 +21,10 @@ assert 'subpedido pendente' in admin
 assert api.count('sp.dropship_enabled=1') >= 3
 assert api.count('julianday(\'now\')-julianday(sp.last_stock_sync_at)') >= 2
 assert 'AS supplier_integration_status' in api
+assert 'CJ live inventory refresh failed' in api
+assert 'supplierLink && !inventoryIsFresh' in api
+assert '2.0/1440.0' in api
+assert 'UPDATE supplier_products SET supplier_stock_quantity=?,supplier_stock_status=?,last_stock_sync_at=CURRENT_TIMESTAMP,sync_status=\'ok\' WHERE id=?' in api
 print('Dropshipping checkout gates, remote stock freshness and fulfillment draft: OK')
 PYCODE
 python3 - <<'PYCODE'

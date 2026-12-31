@@ -1438,8 +1438,70 @@ async function route(request, env) {
   }
   const publicProductMatch = path.match(/^store\/products\/([a-z0-9-]+)$/i);
   if (publicProductMatch && method === "GET") {
-    // Mantém a disponibilidade do detalhe sincronizada com a expiração do checkout.
+    // Dropshipping: refresh remoto ao abrir o detalhe, sem tocar no saldo físico WOG.
     await expirePendingReservations(env);
+    const supplierLink = await env.DB.prepare(`
+      SELECT sp.id,sp.external_product_id,sp.external_variant_id,sp.min_stock_buffer,
+        sp.last_stock_sync_at,pv.attributes_json
+      FROM products p
+      JOIN product_variants pv ON pv.product_id=p.id AND pv.is_active=1
+      JOIN supplier_products sp ON sp.variant_id=pv.id AND sp.dropship_enabled=1
+      JOIN suppliers su ON su.id=sp.supplier_id AND su.status='active'
+      JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id
+        AND si.provider_code='cj_dropshipping' AND si.status='connected'
+      WHERE p.slug=? AND sp.external_product_id IS NOT NULL AND sp.external_variant_id IS NOT NULL
+      ORDER BY COALESCE(sp.last_stock_sync_at,'') DESC LIMIT 1
+    `).bind(publicProductMatch[1]).first();
+    // Janela curta para evitar chamadas repetidas em cada render/refresh; checkout sempre valida ao vivo.
+    const inventoryIsFresh = supplierLink?.last_stock_sync_at &&
+      await env.DB.prepare("SELECT CASE WHEN julianday('now')-julianday(?) <= (2.0/1440.0) THEN 1 ELSE 0 END AS fresh")
+        .bind(supplierLink.last_stock_sync_at).first().then(row=>Number(row?.fresh)===1);
+    if(supplierLink && !inventoryIsFresh){
+      let attributes={};try{attributes=JSON.parse(supplierLink.attributes_json||"{}")||{};}catch{}
+      const originCountryCode=String(attributes.originCountryCode||"").toUpperCase();
+      const productId=text(supplierLink.external_product_id,200);
+      const externalVariantId=text(supplierLink.external_variant_id,200);
+      const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();
+      try{
+        if(!apiKey)throw new Error("CJ_API_KEY_NOT_CONFIGURED");
+        if(!/^[A-Z]{2}$/.test(originCountryCode))throw new Error("CJ_ORIGIN_COUNTRY_NOT_CONFIGURED");
+        const authResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{
+          method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})
+        });
+        const auth=await authResponse.json().catch(()=>null);
+        const accessToken=String(auth?.data?.accessToken||"");
+        if(!authResponse.ok||auth?.success!==true||!accessToken)throw new Error("CJ_AUTH_"+String(auth?.code||authResponse.status));
+        const detailResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/productDetail/query",{
+          method:"POST",headers:{"CJ-Access-Token":accessToken,"Content-Type":"application/json"},body:JSON.stringify({id:productId})
+        });
+        const detail=await detailResponse.json().catch(()=>null);
+        if(!detailResponse.ok||(detail?.result!==true&&detail?.success!==true)||!detail?.data)throw new Error("CJ_DETAIL_"+String(detail?.code||detailResponse.status));
+        const product=detail.data;
+        const variants=Array.isArray(product.variants)?product.variants:(Array.isArray(product.stanProducts)?product.stanProducts:[]);
+        const variant=variants.find(row=>String(row.vid||row.id||"")===externalVariantId);
+        const inventoryRows=Array.isArray(product.variantInventory)?product.variantInventory:[];
+        const fallbackInventory=inventoryRows.find(row=>String(row.vid||"")===externalVariantId)?.inventory;
+        const inventory=Array.isArray(variant?.inventories)?variant.inventories:(Array.isArray(fallbackInventory)?fallbackInventory:[]);
+        const stockRow=inventory.find(row=>String(row.countryCode||"").toUpperCase()===originCountryCode);
+        const quantity=Number(stockRow?.totalInventory??stockRow?.inventory);
+        if(!variant||!stockRow||!Number.isFinite(quantity)||quantity<0)throw new Error("CJ_INVENTORY_NOT_CONFIRMED");
+        const safeQuantity=Math.floor(quantity);
+        const buffer=Math.max(0,Number(supplierLink.min_stock_buffer)||0);
+        const availability=safeQuantity>buffer?"in_stock":"out_of_stock";
+        await env.DB.batch([
+          env.DB.prepare("UPDATE supplier_products SET supplier_stock_quantity=?,supplier_stock_status=?,last_stock_sync_at=CURRENT_TIMESTAMP,sync_status='ok' WHERE id=?")
+            .bind(safeQuantity,availability,supplierLink.id),
+          env.DB.prepare("INSERT INTO supplier_inventory_snapshots(id,supplier_product_id,quantity,availability,source_updated_at) VALUES(?,?,?,?,?)")
+            .bind(randomId(),supplierLink.id,safeQuantity,availability,text(stockRow.updatedAt||stockRow.updateTime,80)||null)
+        ]);
+      }catch(error){
+        // Falha de consulta não pode transformar um saldo remoto antigo em disponibilidade.
+        await env.DB.prepare("UPDATE supplier_products SET sync_status='stale' WHERE id=?").bind(supplierLink.id).run();
+        console.warn("[WOG STORE] CJ live inventory refresh failed:",{
+          supplierProductId:supplierLink.id,code:String(error?.message||"CJ_INVENTORY_REFRESH_FAILED").slice(0,80)
+        });
+      }
+    }
     const { results = [] } = await env.DB.prepare(`
       SELECT p.id,p.name,p.slug,p.manufacturer,p.model,p.short_description,p.description,p.status,
         c.name AS category_name,c.slug AS category_slug,pc.name AS parent_category_name,
