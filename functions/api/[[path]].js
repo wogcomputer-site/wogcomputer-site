@@ -81,18 +81,18 @@ function cjRangeText(value) {
 function cleanCjDescription(value, max = 8000) {
   let output=String(value??"").slice(0,max*4);
   output=output
-    .replace(/<\\s*(script|style)\\b[^>]*>[\\s\\S]*?<\\s*\\/\\s*\\1\\s*>/gi," ")
-    .replace(/<\\s*img\\b[^>]*>/gi," ")
-    .replace(/<\\s*br\\s*\\/?>/gi,"\\n")
-    .replace(/<\\s*\\/(p|div|li|tr|h[1-6])\\s*>/gi,"\\n")
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi," ")
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi," ")
+    .replace(/<br[^>]*>/gi,"\n")
+    .replace(/<\/(p|div|li|tr|h[1-6])[^>]*>/gi,"\n")
+    .replace(/<[^>]*>/g," ")
     .replace(/&nbsp;|&#160;|&#xA0;/gi," ")
     .replace(/&amp;/gi,"&").replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'")
     .replace(/&lt;/gi,"<").replace(/&gt;/gi,">")
-    .replace(/&times;/gi,"×").replace(/&deg;/gi,"°").replace(/&sup3;/gi,"³");
-  output=output.replace(/<[^>]*>/g," ");
-  output=output.replace(/&#(\\d+);/g,(_,n)=>{const cp=Number(n);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";});
-  output=output.replace(/&#x([0-9a-f]+);/gi,(_,n)=>{const cp=parseInt(n,16);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";});
-  return output.replace(/[ \\t\\f\\v]+/g," ").replace(/ *\\n */g,"\\n").replace(/\\n{3,}/g,"\\n\\n").trim().slice(0,max);
+    .replace(/&times;/gi,"×").replace(/&deg;/gi,"°").replace(/&sup3;/gi,"³")
+    .replace(/&#([0-9]+);/g,(_,n)=>{const cp=Number(n);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";})
+    .replace(/&#x([0-9a-f]+);/gi,(_,n)=>{const cp=parseInt(n,16);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";});
+  return output.replace(/[ ]+/g," ").replace(/ *\n */g,"\n").replace(/\n{3,}/g,"\n\n").trim().slice(0,max);
 }
 function parseCjPackagingInfo(description) {
   const source=String(description||"").replace(/<[^>]+>/g," ").replace(/&nbsp;/gi," ");
@@ -143,14 +143,14 @@ function translateCjDescription(value) {
     [/USB Desktop Set/gi,"Conjunto USB para computador"],
     [/Plug and play/gi,"Instalação automática (plug and play)"],
     [/In Stock/gi,"Em estoque"],
-    [/\\bmeters?\\b/gi,"metros"],
-    [/\\bcentimeters?\\b/gi,"centímetros"],
-    [/\\bmillimeters?\\b/gi,"milímetros"],
-    [/\\bpcs\\b/gi,"peças"]
+    [/\bmeters?\b/gi,"metros"],
+    [/\bcentimeters?\b/gi,"centímetros"],
+    [/\bmillimeters?\b/gi,"milímetros"],
+    [/\bpcs\b/gi,"peças"]
   ];
   let output=String(value||"");
   for(const [pattern,replacement] of rules)output=output.replace(pattern,replacement);
-  return output.replace(/[ \\t]+\\n/g,"\\n").replace(/\\n{3,}/g,"\\n\\n").trim();
+  return output.replace(/ +\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim();
 }
 function cjNumber(value, divisor = 1) {
   if (value === null || value === undefined || value === "") return null;
