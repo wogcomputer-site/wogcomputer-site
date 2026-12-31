@@ -8,15 +8,7 @@ python3 - <<'PYCODE'
 from pathlib import Path
 api=Path('functions/api/[[path]].js').read_text(encoding='utf-8')
 admin=Path('admin/modules-v520.js').read_text(encoding='utf-8')
-assert 'supplierProductDropshipMatch' in api
-assert 'last_stock_sync_at' in api and '30*60*1000' in api
-assert 'supplier_order_fulfillments' in api and 'supplier_order_fulfillment_items' in api
-assert 'reservationChecks' in api and 'dropshipReady' in api
-assert 'data-dropship-toggle' in admin
-assert 'O pedido será criado como subpedido pendente' in admin
-print('Dropshipping checkout gates, remote stock freshness and fulfillment draft: OK')
-PYCODE
-python3 - <<'PYCODE'
+assert 'supplierProductDropshipMatch'python3 - <<'PYCODE'
 import re, subprocess
 from pathlib import Path
 for name in ['admin/index.html','admin/proposta.html','admin/crm/index.html','servicos/index.html','loja/index.html','loja/checkout/index.html','minha-conta/index.html','minha-conta/recuperar-senha/index.html','minha-conta/redefinir-senha/index.html','minha-conta/verificar-email/index.html','minha-conta/pedidos/index.html','minha-conta/favoritos/index.html']:
