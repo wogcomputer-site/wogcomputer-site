@@ -218,6 +218,18 @@
           const data=await api("admin/supplier-integrations/"+integration+"/products/"+encodeURIComponent(detailRoot.dataset.cjProductId)+"/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({categoryId,exchangeRate,marginPercent,originCountryCode:origin,variants})});
           msg("v530CjImportMsg",data.message||("Importação concluída: "+Number(data.importedVariants||0)+" variante(s)."));
           await loadSupplierProducts();await loadSuppliers();
+          if(cjImportQueue.length){
+            const doneId=detailRoot.dataset.cjProductId;
+            cjImportQueue=cjImportQueue.filter(id=>id!==doneId);
+            const status=document.getElementById("v530CjBatchQueueStatus");
+            if(cjImportQueue.length){
+              if(status)status.textContent="Produto processado. Próximo da fila: "+cjImportQueue[0]+". Configure categoria, frete e margem deste produto.";
+              document.querySelector("[data-cj-detail='"+CSS.escape(cjImportQueue[0])+"']")?.click();
+            }else if(status){
+              status.textContent="Fila concluída. Todos os produtos selecionados foram processados.";
+              msg("v530CjImportMsg","Fila de importação concluída.");
+            }
+          }
         }catch(e){msg("v530CjImportMsg",e.message,true);}
         finally{cjImport.disabled=false;cjImport.textContent="Importar variantes selecionadas para a WOG";}
       }
