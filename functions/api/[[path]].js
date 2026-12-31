@@ -63,6 +63,21 @@ function isValidCpfCnpj(value){
   return false;
 }
 function text(v, max = 5000) { return String(v ?? "").trim().slice(0, max); }
+async function fetchCjVariantByVid(accessToken, variantId) {
+  const vid=String(variantId||"").trim();
+  if(!vid)return null;
+  const response=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/variant/queryByVid?vid="+encodeURIComponent(vid),{
+    method:"GET",headers:{"CJ-Access-Token":accessToken}
+  });
+  const result=await response.json().catch(()=>null);
+  if(!response.ok||result?.result!==true||!result?.data) return null;
+  return result.data;
+}
+function cjRangeText(value) {
+  if(value===null||value===undefined||value==="")return null;
+  const raw=String(value).trim();
+  return raw||null;
+}
 function cleanCjDescription(value, max = 8000) {
   return text(value, max * 3)
     .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\/\s*\1\s*>/gi, " ")
@@ -78,16 +93,18 @@ function cleanCjDescription(value, max = 8000) {
     .replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
 }
 function parseCjPackagingInfo(description) {
-  const source=String(description||"");
-  const first=(pattern)=>{const m=source.match(pattern);return m?text(m[1],120):null;};
+  const source=String(description||"").replace(/<[^>]+>/g," ").replace(/&nbsp;/gi," ");
+  const first=(patterns)=>{for(const pattern of patterns){const m=source.match(pattern);if(m)return text(m[1],160);}return null;};
   const weightGrams=(raw)=>{if(!raw)return null;const m=raw.match(/([0-9]+(?:[.,][0-9]+)?)\s*(kg|g)\b/i);if(!m)return null;const n=Number(m[1].replace(",","."));return Math.round(n*(m[2].toLowerCase()==="kg"?1000:1));};
-  const quantity=first(/quantity\s+per\s+carton\s*[:：]?\s*(\d+)/i);
-  const cartonGross=first(/gross\s+weight\s+per\s+carton\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i);
-  const unitGross=first(/gross\s+weight\s+per\s+unit\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i);
-  const cartonDimensions=first(/carton\s+dimensions\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i);
-  const productPackagingDimensions=first(/packaging\s+dimensions\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i);
-  return {quantityPerCarton:quantity?Number(quantity):null,cartonGrossWeightGrams:weightGrams(cartonGross),unitGrossWeightGrams:weightGrams(unitGross),
-    cartonDimensionsRaw:cartonDimensions,productPackagingDimensionsRaw:productPackagingDimensions,
+  const quantity=first([/quantity\s+per\s+carton\s*[:：]?\s*(\d+)/i,/pcs\s+per\s+carton\s*[:：]?\s*(\d+)/i,/units?\s+per\s+carton\s*[:：]?\s*(\d+)/i,/quantidade\s+por\s+caixa\s*[:：]?\s*(\d+)/i]);
+  const cartonGross=first([/gross\s+weight\s+per\s+carton\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i,/peso\s+bruto\s+por\s+caixa\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i]);
+  const unitGross=first([/gross\s+weight\s+per\s+unit\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i,/peso\s+bruto\s+por\s+unidade\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i]);
+  const netWeight=first([/net\s+weight\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i,/peso\s+líquido\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i]);
+  const cartonDimensions=first([/carton\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/caixa\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/dimensões\s+da\s+caixa\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i]);
+  const productDimensions=first([/product\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/item\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/dimensões\s+do\s+produto\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i]);
+  const packagingDimensions=first([/packaging\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/package\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/dimensões\s+da\s+embalagem\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i]);
+  return {quantityPerCarton:quantity?Number(quantity):null,cartonGrossWeightGrams:weightGrams(cartonGross),unitGrossWeightGrams:weightGrams(unitGross),netWeightGrams:weightGrams(netWeight),
+    cartonDimensionsRaw:cartonDimensions,productDimensionsRaw:productDimensions,productPackagingDimensionsRaw:packagingDimensions,
     cartonDimensionsSource:cartonDimensions?"description":"not_provided"};
 }
 function translateCjDescription(value) {
