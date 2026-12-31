@@ -33,7 +33,7 @@ A migration:
 - cria itens dos subpedidos e recepção durável de webhooks;
 - cria permissões específicas para integrações e fulfillment, concedidas inicialmente apenas ao Superadministrador.
 
-**Não aplicar remotamente antes de confirmar o estado real das migrations 0010–0017 e realizar backup verificável do Preview.** A migration 0018 ainda não foi aplicada em nenhum D1 remoto.
+**Estado confirmado pelo responsável em 31/12/2026:** a migration 0018 já foi aplicada no D1 Preview. Não reaplicar nem solicitar nova conferência das migrations 0017/0018. A migration 0019 permanece integrada ao código; a 0020 acrescenta o catálogo comercial e o documento de proposta. Aplicar somente as migrations pendentes no Preview, após sincronizar a branch de homologação.
 
 ## 4. Segurança e operação
 
@@ -109,3 +109,33 @@ A API inclui consulta pública do catálogo e envio de solicitação de orçamen
 Contratos são registros comerciais com periodicidade e renovação cadastradas. A migration não cria cobranças recorrentes automáticas nem presume que o gateway atual suporte assinatura. A integração de faturamento deve respeitar os recursos efetivamente homologados do gateway e o financeiro existente.
 
 O CI executa verificação de sintaxe JavaScript e aplica todas as migrations, inclusive 0019, em SQLite isolado com verificação de integridade referencial. A aprovação do CI não substitui a aplicação controlada de 0019 no D1 Preview nem os testes funcionais de interface/API.
+
+
+## 11. Catálogo comercial oficial e propostas imprimíveis — migration 0020
+
+Arquivo: `database/migrations-v5/0020_services_catalog_proposal_document.sql`.
+
+### Catálogo oficial de serviços
+- Fonte: `Tabela_Comercial_Servicos_WOG_COMPUTER_2026.xlsx`, aba **TABELA DE SERVIÇOS**.
+- Total: 184 serviços em 16 categorias.
+- 168 serviços com preço mínimo, recomendado e máximo.
+- 16 serviços sob consulta, sem preço fixo.
+- Os três níveis de preço são preservados em centavos nas colunas `min_price_cents`, `recommended_price_cents` e `max_price_cents`.
+- `price_cents` recebe inicialmente o preço recomendado para os serviços com preço definido; os serviços sob consulta ficam sem preço.
+- Código, unidade de cobrança, recorrência e observações comerciais são preservados.
+- Importação administrativa idempotente por código do serviço, sem duplicar registros.
+- Arquivo de origem compactado: `assets/data/wog-services-catalog-v530.deflate.txt`.
+
+### Propostas comerciais
+- A tabela `service_proposal_items` guarda cada serviço, unidade, quantidade, preço unitário, desconto, subtotal e observações.
+- O total é calculado no backend a partir dos itens, não confiado ao navegador.
+- A proposta mantém vínculo opcional com cliente existente e solicitação de orçamento.
+- O documento `/admin/proposta.html?id=...` usa o logotipo institucional `/assets/logo-wogcomputer.webp`, nome, endereço, telefone, e-mail, site, cliente, número da proposta, itens, total, validade e condições.
+- O botão **Imprimir / Salvar PDF** usa a impressão do navegador, permitindo salvar como PDF sem dependência de biblioteca externa.
+- Assinatura PNG opcional (até 2 MB), enviada ao Cloudinary com pasta isolada pelo prefixo do ambiente. Se não houver imagem, o documento mantém o espaço em branco para assinatura posterior pelo gov.br.
+- A assinatura fica vinculada à proposta por `signature_image_url`; não armazenar arquivos de assinatura no Git, D1 ou frontend como credenciais.
+
+### Limites e segurança
+- O módulo de catálogo e propostas é exclusivo do painel autenticado e respeita a permissão `service_quotes` / `services`.
+- Não altera a `main`, produção, D1 Production, pagamentos ou número WhatsApp.
+- Não automatiza cobrança recorrente; a proposta é um documento comercial e o contrato permanece no módulo existente.

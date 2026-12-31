@@ -1683,7 +1683,7 @@ async function route(request, env) {
 
   // V5.3.0 — catálogo público e entrada de solicitações de orçamento.
   if(path==="services" && method==="GET"){
-    const {results=[]}=await env.DB.prepare("SELECT id,category,name,slug,short_description,description,delivery_mode,pricing_type,price_cents,estimated_days FROM wog_services WHERE active=1 ORDER BY sort_order,category,name").all();
+    const {results=[]}=await env.DB.prepare("SELECT id,service_code,category,name,slug,short_description,description,delivery_mode,pricing_type,price_cents,estimated_days,billing_unit,min_price_cents,recommended_price_cents,max_price_cents,recurrence,commercial_notes FROM wog_services WHERE active=1 ORDER BY sort_order,category,name").all();
     return json({services:results});
   }
   if(path==="service-quote-requests" && method==="POST"){
@@ -1780,6 +1780,16 @@ async function route(request, env) {
     const signature=await cloudinarySignature(params,env.CLOUDINARY_API_SECRET);
     return json({cloudName:env.CLOUDINARY_CLOUD_NAME,apiKey:env.CLOUDINARY_API_KEY,
       timestamp,folder,uploadPreset:"wog_produtos_signed",signature});
+  }
+
+  if(path==="admin/proposal-signature-upload" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
+    if(!env.CLOUDINARY_CLOUD_NAME||!env.CLOUDINARY_API_KEY||!env.CLOUDINARY_API_SECRET)return json({error:"Cloudinary não configurado nos secrets do ambiente Preview."},503);
+    const prefix=text(env.CLOUDINARY_FOLDER_PREFIX,40);
+    if(!/^[A-Z0-9_-]{3,40}$/.test(prefix))return json({error:"Prefixo de pasta do Cloudinary não configurado para este ambiente."},503);
+    const folder=prefix+"/DOCUMENTOS/ASSINATURAS",timestamp=Math.floor(Date.now()/1000),params={folder,timestamp,upload_preset:"wog_produtos_signed"};
+    const signature=await cloudinarySignature(params,env.CLOUDINARY_API_SECRET);
+    return json({cloudName:env.CLOUDINARY_CLOUD_NAME,apiKey:env.CLOUDINARY_API_KEY,timestamp,folder,uploadPreset:"wog_produtos_signed",signature});
   }
 
   // Visões operacionais do painel: pedidos, clientes, pagamentos, envios e estoque.
@@ -3173,6 +3183,38 @@ async function route(request, env) {
     await audit(env,user.id,"service.create","wog_service",id,{name,category,pricing},request);
     return json({ok:true,id},201);
   }
+  if(path==="admin/services/import-catalog" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"services","manage"))return json({error:"Permissão insuficiente."},403);
+    const body=await requireBody(request),rows=Array.isArray(body?.services)?body.services:[];
+    if(!rows.length||rows.length>250)return json({error:"O catálogo deve conter entre 1 e 250 serviços."},400);
+    let imported=0,updated=0;
+    for(let i=0;i<rows.length;i++){
+      const row=rows[i]||{},code=text(row.code,30),category=text(row.category,120),name=text(row.name,180);
+      const description=text(row.description,3000),unit=text(row.unit,80)||"serviço",notes=text(row.notes,1500);
+      const min=row.minPriceCents==null?null:Math.round(Number(row.minPriceCents));
+      const recommended=row.recommendedPriceCents==null?null:Math.round(Number(row.recommendedPriceCents));
+      const max=row.maxPriceCents==null?null:Math.round(Number(row.maxPriceCents));
+      if(!code||!category||!name||[min,recommended,max].some(v=>v!==null&&(!Number.isSafeInteger(v)||v<0)))
+        return json({error:"Registro inválido na posição "+(i+1)+" do catálogo."},400);
+      const modeText=text(row.deliveryMode,120).toLowerCase();
+      const mode=modeText.includes("remoto")&&modeText.includes("presencial")?"hybrid":modeText.includes("presencial")||modeText.includes("laboratório")?"onsite":"remote";
+      const pricing=recommended===null?"quote":"fixed",slug=slugify(code+"-"+name);
+      const existing=await env.DB.prepare("SELECT id FROM wog_services WHERE service_code=?").bind(code).first();
+      const id=existing?.id||randomId();
+      await env.DB.prepare(`INSERT INTO wog_services(id,category,name,slug,short_description,description,delivery_mode,pricing_type,price_cents,estimated_days,active,sort_order,service_code,billing_unit,min_price_cents,recommended_price_cents,max_price_cents,recurrence,commercial_notes)
+        VALUES(?,?,?,?,?,?,?,?,?,0,1,?,?,?,?,?,?,?,?)
+        ON CONFLICT(service_code) DO UPDATE SET category=excluded.category,name=excluded.name,slug=excluded.slug,
+        short_description=excluded.short_description,description=excluded.description,delivery_mode=excluded.delivery_mode,
+        pricing_type=excluded.pricing_type,price_cents=excluded.price_cents,sort_order=excluded.sort_order,
+        billing_unit=excluded.billing_unit,min_price_cents=excluded.min_price_cents,
+        recommended_price_cents=excluded.recommended_price_cents,max_price_cents=excluded.max_price_cents,
+        recurrence=excluded.recurrence,commercial_notes=excluded.commercial_notes,active=1,updated_at=CURRENT_TIMESTAMP`)
+        .bind(id,category,name,slug,description.slice(0,300),description,mode,pricing,recommended,i,code,unit,min,recommended,max,text(row.recurrence,80)||"Avulso",notes).run();
+      if(existing)updated++;else imported++;
+    }
+    await audit(env,user.id,"service.catalog.import","wog_service_catalog",null,{total:rows.length,imported,updated},request);
+    return json({ok:true,total:rows.length,imported,updated,message:"Catálogo importado sem duplicar códigos existentes."});
+  }
   const serviceMatch=path.match(/^admin\/services\/([a-f0-9-]+)$/i);
   if(serviceMatch&&method==="PATCH"){
     if(!await requireBusinessPermission(env,user,"services","manage"))return json({error:"Permissão insuficiente."},403);
@@ -3221,30 +3263,57 @@ async function route(request, env) {
     const {results=[]}=await env.DB.prepare("SELECT p.*,c.name AS customer_name FROM service_proposals p LEFT JOIN customers c ON c.id=p.customer_id ORDER BY p.created_at DESC LIMIT 500").all();
     return json({proposals:results});
   }
+  const proposalMatch=path.match(/^admin\/service-proposals\/([a-f0-9-]+)$/i);
+  if(proposalMatch&&method==="GET"){
+    if(!await requireBusinessPermission(env,user,"service_quotes","view"))return json({error:"Permissão insuficiente."},403);
+    const proposal=await env.DB.prepare("SELECT p.*,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone FROM service_proposals p LEFT JOIN customers c ON c.id=p.customer_id WHERE p.id=?").bind(proposalMatch[1]).first();
+    if(!proposal)return json({error:"Proposta não encontrada."},404);
+    const {results=[]}=await env.DB.prepare("SELECT * FROM service_proposal_items WHERE proposal_id=? ORDER BY sort_order,created_at").bind(proposalMatch[1]).all();
+    return json({proposal,items:results});
+  }
   if(path==="admin/service-proposals"&&method==="POST"){
     if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
-    const b=await requireBody(request),title=text(b?.title,180),quoteId=text(b?.quoteRequestId,80)||null,total=Math.round(Number(b?.totalCents)||0);
+    const b=await requireBody(request),title=text(b?.title,180),quoteId=text(b?.quoteRequestId,80)||null;
     let customerId=text(b?.customerId,80)||null;
-    if(!title||total<0||!Number.isSafeInteger(total))return json({error:"Informe título e valor válido."},400);
+    const inputItems=Array.isArray(b?.items)?b.items.slice(0,50):[];
+    if(!title)return json({error:"Informe o título da proposta."},400);
     if(quoteId){const quote=await env.DB.prepare("SELECT id,customer_id FROM service_quote_requests WHERE id=?").bind(quoteId).first();if(!quote)return json({error:"Solicitação de orçamento não encontrada."},404);customerId=customerId||quote.customer_id||null;}
     if(customerId&&!await env.DB.prepare("SELECT id FROM customers WHERE id=?").bind(customerId).first())return json({error:"Cliente não encontrado."},404);
+    const items=[];
+    for(let i=0;i<inputItems.length;i++){
+      const x=inputItems[i]||{},description=text(x.description,500),quantity=Number(x.quantity),unitPrice=Math.round(Number(x.unitPriceCents)),discount=Math.round(Number(x.discountCents)||0);
+      if(!description||!Number.isFinite(quantity)||quantity<=0||quantity>100000||!Number.isSafeInteger(unitPrice)||unitPrice<0||!Number.isSafeInteger(discount)||discount<0)return json({error:"Revise quantidade, descrição, preço e desconto do item "+(i+1)+"."},400);
+      const gross=Math.round(quantity*unitPrice),subtotal=Math.max(0,gross-discount);
+      if(discount>gross)return json({error:"O desconto não pode superar o valor bruto do item "+(i+1)+"."},400);
+      items.push({id:randomId(),serviceId:text(x.serviceId,80)||null,serviceCode:text(x.serviceCode,30),description,billingUnit:text(x.billingUnit,80)||"serviço",quantity,unitPrice,discount,subtotal,notes:text(x.notes,1000),sortOrder:i});
+    }
+    const total=items.length?items.reduce((sum,x)=>sum+x.subtotal,0):Math.round(Number(b?.totalCents)||0);
+    if(!Number.isSafeInteger(total)||total<0)return json({error:"Informe um valor total válido."},400);
     const number="PROP-"+new Date().toISOString().slice(0,10).replace(/-/g,"")+"-"+crypto.randomUUID().slice(0,6).toUpperCase(),id=randomId();
-    await env.DB.prepare("INSERT INTO service_proposals(id,quote_request_id,customer_id,proposal_number,title,description,total_cents,status,valid_until,created_by) VALUES(?,?,?,?,?,?,?,'draft',?,?)")
-      .bind(id,quoteId,customerId,number,title,text(b?.description,5000),total,text(b?.validUntil,10)||null,user.id).run();
+    const batch=[env.DB.prepare("INSERT INTO service_proposals(id,quote_request_id,customer_id,proposal_number,title,description,total_cents,status,valid_until,created_by) VALUES(?,?,?,?,?,?,?,'draft',?,?)").bind(id,quoteId,customerId,number,title,text(b?.description,5000),total,text(b?.validUntil,10)||null,user.id)];
+    for(const x of items)batch.push(env.DB.prepare("INSERT INTO service_proposal_items(id,proposal_id,service_id,service_code,description,billing_unit,quantity,unit_price_cents,discount_cents,subtotal_cents,notes,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(x.id,id,x.serviceId,x.serviceCode,x.description,x.billingUnit,x.quantity,x.unitPrice,x.discount,x.subtotal,x.notes,x.sortOrder));
+    await env.DB.batch(batch);
     if(quoteId)await env.DB.prepare("UPDATE service_quote_requests SET status='proposal_sent',customer_id=COALESCE(customer_id,?),updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(customerId,quoteId).run();
-    await audit(env,user.id,"service_proposal.create","service_proposal",id,{number,total},request);
-    return json({ok:true,id,proposalNumber:number},201);
+    await audit(env,user.id,"service_proposal.create","service_proposal",id,{number,total,itemCount:items.length},request);
+    return json({ok:true,id,proposalNumber:number,totalCents:total},201);
   }
-  const proposalMatch=path.match(/^admin\/service-proposals\/([a-f0-9-]+)$/i);
   if(proposalMatch&&method==="PATCH"){
     if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
-    const b=await requireBody(request),status=text(b?.status,30);
-    if(!["draft","sent","approved","rejected","expired","cancelled"].includes(status))return json({error:"Status de proposta inválido."},400);
-    const result=await env.DB.prepare("UPDATE service_proposals SET status=?,approved_at=CASE WHEN ?='approved' THEN CURRENT_TIMESTAMP ELSE approved_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(status,status,proposalMatch[1]).run();
-    if(!result.meta?.changes)return json({error:"Proposta não encontrada."},404);
-    await audit(env,user.id,"service_proposal.status","service_proposal",proposalMatch[1],{status},request);
+    const b=await requireBody(request),status=b?.status===undefined?null:text(b.status,30);
+    if(status!==null&&!["draft","sent","approved","rejected","expired","cancelled"].includes(status))return json({error:"Status de proposta inválido."},400);
+    let signature=b?.signatureImageUrl;
+    if(signature!==undefined&&signature!==null&&signature!==""){
+      try{const u=new URL(String(signature));if(u.protocol!=="https:"||u.hostname!=="res.cloudinary.com")return json({error:"A assinatura deve ser uma imagem HTTPS hospedada no Cloudinary."},400);signature=u.toString();}
+      catch{return json({error:"Endereço de assinatura inválido."},400);}
+    }else if(signature==="")signature=null;
+    const old=await env.DB.prepare("SELECT id FROM service_proposals WHERE id=?").bind(proposalMatch[1]).first();
+    if(!old)return json({error:"Proposta não encontrada."},404);
+    if(status!==null)await env.DB.prepare("UPDATE service_proposals SET status=?,approved_at=CASE WHEN ?='approved' THEN CURRENT_TIMESTAMP ELSE approved_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(status,status,proposalMatch[1]).run();
+    if(signature!==undefined)await env.DB.prepare("UPDATE service_proposals SET signature_image_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(signature||null,proposalMatch[1]).run();
+    await audit(env,user.id,"service_proposal.update","service_proposal",proposalMatch[1],{status,signatureChanged:signature!==undefined},request);
     return json({ok:true});
   }
+
   if(path==="admin/service-contracts"&&method==="GET"){
     if(!await requireBusinessPermission(env,user,"service_contracts","view"))return json({error:"Permissão insuficiente."},403);
     const {results=[]}=await env.DB.prepare("SELECT c.*,u.name AS customer_name FROM service_contracts c JOIN customers u ON u.id=c.customer_id ORDER BY CASE c.status WHEN 'active' THEN 0 ELSE 1 END,c.next_due_date,c.created_at DESC LIMIT 500").all();
