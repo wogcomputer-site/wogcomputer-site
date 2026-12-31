@@ -104,7 +104,7 @@ assert {'supplier_kind','country_code','default_currency','fulfillment_mode'} <=
 assert {'external_product_id','external_variant_id','external_sku','supplier_stock_quantity','supplier_stock_status','dropship_enabled','sync_status'} <= {r[1] for r in db.execute('pragma table_info(supplier_products)')}
 assert db.execute("select count(*) from sqlite_master where type='table' and name in ('supplier_integrations','supplier_sync_runs','supplier_inventory_snapshots','supplier_order_fulfillments','supplier_order_fulfillment_items','supplier_webhook_events')").fetchone()[0] == 6
 assert db.execute("select count(*) from permissions where id in ('v530-supplier-integrations-view','v530-supplier-integrations-manage','v530-supplier-fulfillment-view','v530-supplier-fulfillment-manage')").fetchone()[0] == 4
-assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id where lower(r.name)='superadministrador' and rp.permission_id like 'v530-%'").fetchone()[0] == 4
+assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id where lower(r.name)='superadministrador' and rp.permission_id IN ('v530-supplier-integrations-view','v530-supplier-integrations-manage','v530-supplier-fulfillment-view','v530-supplier-fulfillment-manage')").fetchone()[0] == 4
 assert not db.execute('pragma foreign_key_check').fetchall()
 assert db.execute("select count(*) from sqlite_master where type='table' and name in ('wog_services','service_quote_requests','service_proposals','service_contracts','service_orders')").fetchone()[0] == 5
 assert db.execute("select count(*) from permissions where module in ('services','service_quotes','service_contracts','service_orders')").fetchone()[0] == 8
