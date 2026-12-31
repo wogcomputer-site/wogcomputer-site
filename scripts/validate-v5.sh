@@ -14,6 +14,9 @@ assert 'supplier_order_fulfillments' in api and 'supplier_order_fulfillment_item
 assert 'reservationChecks' in api and 'dropshipReady' in api
 assert 'data-dropship-toggle' in admin
 assert 'subpedido pendente' in admin
+assert api.count('sp.dropship_enabled=1') >= 3
+assert api.count('julianday(\'now\')-julianday(sp.last_stock_sync_at)') >= 2
+assert 'AS supplier_integration_status' in api
 print('Dropshipping checkout gates, remote stock freshness and fulfillment draft: OK')
 PYCODE
 python3 - <<'PYCODE'
