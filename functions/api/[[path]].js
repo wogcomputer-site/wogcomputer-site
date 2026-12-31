@@ -1664,24 +1664,83 @@ async function route(request, env) {
       (SELECT sp.min_stock_buffer FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS min_stock_buffer,
       (SELECT sp.last_stock_sync_at FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS last_stock_sync_at,
       (SELECT sp.sync_status FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS sync_status,
+      (SELECT sp.external_product_id FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS external_product_id,
+      (SELECT sp.external_variant_id FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS external_variant_id,
+      v.attributes_json,
       (SELECT si.id FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS supplier_integration_id,
       (SELECT si.status FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS supplier_integration_status
       FROM product_variants v JOIN products p ON p.id=v.product_id
       WHERE v.id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all();
     if((variants.results||[]).length!==items.length)return json({error:"Um ou mais produtos não estão disponíveis."},409);
-    let subtotal=0,normalized=[];
-    for(const it of items){
-      const v=variants.results.find(x=>x.id===it.variantId),qty=Math.max(1,Math.min(20,Math.floor(Number(it.quantity)||0)));
-      const physicalAvailable=Number(v?.stock_quantity||0)-Number(v?.reserved_quantity||0);
-      const remoteFresh=v?.last_stock_sync_at&&Number.isFinite(Date.parse(v.last_stock_sync_at))&&Date.now()-Date.parse(v.last_stock_sync_at)<=30*60*1000;
-      const remoteAvailable=Number(v?.supplier_stock_quantity||0)-Number(v?.min_stock_buffer||0);
-      const dropshipReady=Boolean(v?.dropship_enabled===1&&v?.supplier_integration_status==="connected"&&v?.sync_status==="ok"&&remoteFresh&&v?.supplier_stock_status==="in_stock"&&remoteAvailable>=qty);
-      const physicalReady=physicalAvailable>=qty;
-      if(!v||v.is_active!==1||v.status!=="ativo"||(!physicalReady&&!dropshipReady)||v.price_cents<=0)
-        return json({error:`${v?.name||"Um produto"} está indisponível, com estoque insuficiente ou com disponibilidade remota desatualizada. Atualize o carrinho ou tente novamente mais tarde.`},409);
-      subtotal+=v.price_cents*qty;normalized.push({...v,quantity:qty,total:v.price_cents*qty,is_dropship:!physicalReady&&dropshipReady});
-    }
-    let shipping=0,shippingMethod="pickup",address=null;
+    let subtotal=0,normalized=[],cjAccessToken=null;
+     const cjDetailCache=new Map();
+     for(const it of items){
+       const v=variants.results.find(x=>x.id===it.variantId),qty=Math.max(1,Math.min(20,Math.floor(Number(it.quantity)||0)));
+       if(!v)return json({error:"Um ou mais produtos não estão disponíveis."},409);
+       const physicalAvailable=Number(v.stock_quantity||0)-Number(v.reserved_quantity||0);
+       let remoteAvailable=Number(v.supplier_stock_quantity||0)-Number(v.min_stock_buffer||0);
+       let remoteConfirmed=false;
+       const physicalReady=physicalAvailable>=qty;
+       // O estoque sincronizado é informativo. Dropshipping exige consulta CJ em tempo real.
+       if(!physicalReady&&Number(v.dropship_enabled)===1){
+         let attributes={};try{attributes=JSON.parse(v.attributes_json||"{}")||{};}catch{}
+         const originCountryCode=String(attributes.originCountryCode||"").toUpperCase();
+         const productId=text(v.external_product_id,200),externalVariantId=text(v.external_variant_id,200);
+         if(v.supplier_integration_status!=="connected"||!productId||!externalVariantId||!/^[A-Z]{2}$/.test(originCountryCode))
+           return json({error:`Não foi possível confirmar o estoque real de ${v.name} na CJ. O produto não pode ser vendido neste momento.`},503);
+         if(!cjAccessToken){
+           const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();
+           if(!apiKey)return json({error:"A consulta de estoque CJ está temporariamente indisponível. Nenhuma cobrança foi iniciada."},503);
+           try{
+             const authResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})});
+             const auth=await authResponse.json().catch(()=>null);
+             cjAccessToken=String(auth?.data?.accessToken||"");
+             if(!authResponse.ok||auth?.success!==true||!cjAccessToken)throw new Error("CJ_AUTH_FAILED");
+           }catch(error){
+             console.error("[WOG CHECKOUT] CJ authentication failed:",error?.message||error);
+             return json({error:"Não foi possível consultar o estoque real da CJ. Tente novamente em instantes; nenhuma cobrança foi iniciada."},503);
+           }
+         }
+         let liveProduct=cjDetailCache.get(productId);
+         if(!liveProduct){
+           try{
+             const detailResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/productDetail/query",{method:"POST",headers:{"CJ-Access-Token":cjAccessToken,"Content-Type":"application/json"},body:JSON.stringify({id:productId})});
+             const detail=await detailResponse.json().catch(()=>null);
+             if(!detailResponse.ok||(detail?.result!==true&&detail?.success!==true)||!detail?.data)throw new Error("CJ_DETAIL_FAILED");
+             liveProduct=detail.data;cjDetailCache.set(productId,liveProduct);
+           }catch(error){
+             console.error("[WOG CHECKOUT] CJ live inventory lookup failed:",{productId,error:error?.message||error});
+             await env.DB.prepare("UPDATE supplier_products SET sync_status='stale' WHERE id=?").bind(v.supplier_product_id).run();
+             return json({error:`A CJ não confirmou o estoque de ${v.name} agora. A compra foi interrompida sem cobrança.`},503);
+           }
+         }
+         const liveVariants=Array.isArray(liveProduct.variants)?liveProduct.variants:(Array.isArray(liveProduct.stanProducts)?liveProduct.stanProducts:[]);
+         const liveVariant=liveVariants.find(row=>String(row.vid||row.id||"")===externalVariantId);
+         const inventoryRows=Array.isArray(liveProduct.variantInventory)?liveProduct.variantInventory:[];
+         const fallbackInventory=inventoryRows.find(row=>String(row.vid||"")===externalVariantId)?.inventory;
+         const inventory=Array.isArray(liveVariant?.inventories)?liveVariant.inventories:(Array.isArray(fallbackInventory)?fallbackInventory:[]);
+         const stockRow=inventory.find(row=>String(row.countryCode||"").toUpperCase()===originCountryCode);
+         const liveQuantity=Number(stockRow?.totalInventory??stockRow?.inventory);
+         if(!liveVariant||!stockRow||!Number.isFinite(liveQuantity)||liveQuantity<0){
+           await env.DB.prepare("UPDATE supplier_products SET sync_status='stale' WHERE id=?").bind(v.supplier_product_id).run();
+           return json({error:`A CJ não confirmou a quantidade disponível de ${v.name} no armazém selecionado. Nenhuma cobrança foi iniciada.`},503);
+         }
+         const safeQuantity=Math.floor(liveQuantity),buffer=Math.max(0,Number(v.min_stock_buffer)||0);
+         remoteAvailable=Math.max(0,safeQuantity-buffer);
+         const remoteStatus=remoteAvailable>0?"in_stock":"out_of_stock";
+         await env.DB.batch([
+           env.DB.prepare("UPDATE supplier_products SET supplier_stock_quantity=?,supplier_stock_status=?,last_stock_sync_at=CURRENT_TIMESTAMP,sync_status='ok' WHERE id=?").bind(safeQuantity,remoteStatus,v.supplier_product_id),
+           env.DB.prepare("INSERT INTO supplier_inventory_snapshots(id,supplier_product_id,quantity,availability,unit_cost_cents,currency,source_updated_at) VALUES(?,?,?,?,?,?,?)")
+             .bind(randomId(),v.supplier_product_id,safeQuantity,remoteStatus,v.cost_price_cents??null,"USD",text(stockRow.updatedAt||stockRow.updateTime,80)||null)
+         ]);
+         remoteConfirmed=true;
+       }
+       const dropshipReady=Boolean(Number(v.dropship_enabled)===1&&v.supplier_integration_status==="connected"&&remoteConfirmed&&remoteAvailable>=qty);
+       if(v.is_active!==1||v.status!=="ativo"||(!physicalReady&&!dropshipReady)||v.price_cents<=0)
+         return json({error:`${v.name} está sem estoque suficiente no fornecedor ou indisponível. A CJ foi consultada em tempo real; nenhuma cobrança foi iniciada.`},409);
+       subtotal+=v.price_cents*qty;normalized.push({...v,quantity:qty,total:v.price_cents*qty,is_dropship:!physicalReady&&dropshipReady});
+     }
+     let shipping=0,shippingMethod="pickup",address=null;
     if(body.shipping?.method==="melhor_envio"){
       const melhorEnvioUrl=getMelhorEnvioSandboxUrl(env);
       let melhorEnvioToken=null;
