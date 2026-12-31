@@ -1459,7 +1459,7 @@ async function route(request, env) {
     const customer={name:authenticatedCustomer.name,email:authenticatedCustomer.email,phone:authenticatedCustomer.phone,document:suppliedCustomer.document};
     const name=text(customer.name,160),email=text(customer.email,190).toLowerCase(),phone=text(customer.phone,30);
     if(!name||! /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!phone)return json({error:"Confira nome, e-mail e telefone do cadastro."},400);
-    let recipientDocument=String(customer.document||"").replace(/\\D/g,"");
+    let recipientDocument=String(customer.document||"").replace(/\D/g,"");
     if(!recipientDocument){try{recipientDocument=await wogPiiDecrypt(env,customerProfile.document_enc)}catch(error){console.error("[WOG] Falha ao ler documento fiscal cadastrado:",error?.message||error);return json({error:"Não foi possível ler com segurança o CPF/CNPJ cadastrado. Atualize seu cadastro ou contate a administração."},503)}}
     if(!isValidCpfCnpj(recipientDocument))return json({error:"O CPF/CNPJ do cadastro está inválido. Atualize os dados antes de concluir a compra."},409);
     const recipientDocumentType=recipientDocument.length===11?"cpf":"cnpj";
@@ -3202,7 +3202,7 @@ async function route(request, env) {
     await audit(env,user.id,"service_quote.status","service_quote_request",quoteMatch[1],{status},request);
     return json({ok:true});
   }
-  const quoteConvertMatch=path.match(/^admin\\/service-quote-requests\\/([a-f0-9-]+)\\/convert-customer$/i);
+  const quoteConvertMatch=path.match(/^admin\/service-quote-requests\/([a-f0-9-]+)\\/convert-customer$/i);
   if(quoteConvertMatch&&method==="POST"){
     if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
     const quote=await env.DB.prepare("SELECT * FROM service_quote_requests WHERE id=?").bind(quoteConvertMatch[1]).first();
