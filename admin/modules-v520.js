@@ -242,11 +242,13 @@
         cjDetail.disabled=true;
         try{
           const data=await api("admin/supplier-integrations/"+integration+"/products/"+encodeURIComponent(cjDetail.dataset.cjDetail));
-          const p=data.product||{},variants=p.variants||[];
+          const p=data.product||{},variants=p.variants||[],pack=p.packagingInfo||{};
           detailRoot.dataset.cjProductId=p.productId||cjDetail.dataset.cjDetail;
           detailRoot.innerHTML="<h3>"+esc(p.name||"Produto CJ")+"</h3>"+(p.imageUrl?"<img src='"+esc(p.imageUrl)+"' alt='' style='width:120px;height:120px;object-fit:contain'>":"")+
             "<p><strong>SKU:</strong> "+esc(p.sku||"—")+" · <strong>Modelo:</strong> "+esc(p.model||"Não informado")+" · <strong>Categoria CJ:</strong> "+esc(p.category||"—")+"</p>"+
             "<p><strong>Preço CJ:</strong> "+Number(p.priceUsd||0).toLocaleString("en-US",{style:"currency",currency:"USD"})+" · <strong>Unidade comercial:</strong> "+esc(p.productUnit||"Não informada")+"</p><p class='muted'>"+esc(p.unitPriceMeaning||"Confirme a unidade de venda antes de importar.")+" · Peso do produto: "+(p.weightGrams||"Não informado")+" g · Peso da embalagem: "+(p.packageWeightGrams||"Não informado")+" g (não substituir o peso da unidade). · Embalagem: "+esc(p.packaging||"Não informada")+"</p>"+
+            "<p><strong>Dados da embalagem de transporte:</strong> "+(pack.quantityPerCarton?pack.quantityPerCarton+" unidades por caixa · ":"")+(pack.cartonGrossWeightGrams?pack.cartonGrossWeightGrams+" g de peso bruto da caixa · ":"")+(pack.cartonDimensionsRaw?"caixa "+esc(pack.cartonDimensionsRaw)+" · ":"")+(pack.productPackagingDimensionsRaw?"embalagem do produto "+esc(pack.productPackagingDimensionsRaw):"Sem dados adicionais de caixa.")+"</p>"+
+            "<p class='muted'>A quantidade por caixa e as dimensões externas não definem a unidade de venda nem substituem peso/dimensões da variante. O preço só será interpretado como preço por unidade quando a CJ informar a unidade comercial.</p>"+
             "<p><strong>Variantes:</strong> "+variants.length+"</p>"+
             "<div class='panel' style='margin:12px 0'><h4>Frete e disponibilidade para o Brasil</h4><label for='v530CjBrazilZip'>CEP de destino (opcional, recomendado para cotação mais precisa)</label><input id='v530CjBrazilZip' inputmode='numeric' maxlength='9' placeholder='Ex.: 29000-000'><p class='muted'>A cotação consulta a CJ em tempo real para o Brasil. Informe um CEP de teste; não é necessário salvar endereço de cliente.</p><div id='v530CjFreightMsg' class='muted' aria-live='polite'></div></div>"+
             "<table><thead><tr><th>Selecionar</th><th>Variante</th><th>SKU</th><th>Preço USD / unidade</th><th>Peso (g)</th><th>Dimensões (cm)</th><th>Validação logística</th><th>Estoque por país</th><th>Origem</th><th>Frete total USD</th><th>Ação</th></tr></thead><tbody>"+
