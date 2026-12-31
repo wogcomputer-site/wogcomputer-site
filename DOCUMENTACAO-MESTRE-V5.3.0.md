@@ -169,3 +169,12 @@ Arquivo: `database/migrations-v5/0020_services_catalog_proposal_document.sql`.
 - Ao reprocessar uma variante CJ já vinculada, a integração complementa somente peso/dimensões ausentes e o modelo quando disponível, preserva descrições manuais existentes e acrescenta um bloco explicativo de unidade comercial/caixa; a operação é auditada e não cria duplicatas.
 
 - O texto técnico de origem CJ passa por tradução local de rótulos e expressões técnicas comuns para português brasileiro (sem serviço externo ou credencial); valores, códigos, medidas e trechos desconhecidos são preservados. A tradução local é assistiva, não substitui revisão comercial do produto.
+
+### Correção adicional CJ — consulta por variante e auditoria de unidade/embalagem
+
+- O endpoint oficial productDetail/query retorna `data.variants[]` com `vid`, `variantSellPrice`, `variantWeight` em gramas, `variantLength/Width/Height` em milímetros, `variantVolume` em mm³ e `variantUnit`; o produto traz `productUnit`, `productWeight` e `packingWeight`. O mapeamento usa os nomes documentados e não confunde peso do produto com peso da variante ou peso de embalagem.
+- Quando a resposta de detalhe não trouxer todas as medidas, consulta o endpoint oficial `product/variant/queryByVid` pelo VID, limitado a 10 consultas de complemento por operação. Os campos são normalizados e convertidos de mm para cm.
+- O estoque por variante é lido de `variants[].inventories[]`, conforme a resposta oficial, com compatibilidade para o formato legado.
+- Na atualização de produto já importado, se `supplier_products.variant_id` estiver vazio, tenta resolver a variante local pela SKU gerada e depois pelo `externalVariantId` nos atributos. Só complementa registros quando encontra uma correspondência única; não cria duplicatas nem associa variantes ambíguas.
+- A descrição original limpa da CJ é anexada ao cadastro existente como referência de origem sem apagar a descrição manual. O painel mostra a descrição original e a versão com rótulos técnicos em português, além de separar peso de produto, peso de embalagem, dimensões de produto, embalagem e caixa.
+- O preço da variante é mostrado como preço-base CJ em USD e só é rotulado como preço por unidade quando `productUnit` ou `variantUnit` estiver informado. `Quantity per carton` descreve quantidade logística por caixa e não é usada para inferir o preço da caixa.
