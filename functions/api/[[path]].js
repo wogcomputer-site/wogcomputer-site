@@ -1398,7 +1398,19 @@ async function route(request, env) {
         p.is_featured,p.category_id,c.name AS category_name,c.slug AS category_slug,
         pc.name AS parent_category_name,pc.slug AS parent_category_slug,
         v.id AS variant_id,v.sku,v.price_cents,v.sale_price_cents,v.stock_quantity,v.reserved_quantity,
-        CASE WHEN v.is_active=1 AND (v.stock_quantity-v.reserved_quantity)>0 THEN 1 ELSE 0 END AS available,
+        CASE WHEN v.is_active=1 AND (
+          (v.stock_quantity-v.reserved_quantity)>0 OR EXISTS(
+            SELECT 1 FROM supplier_products sp
+            JOIN suppliers su ON su.id=sp.supplier_id AND su.status='active'
+            JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id
+              AND si.provider_code='cj_dropshipping' AND si.status='connected'
+            WHERE sp.variant_id=v.id AND sp.dropship_enabled=1
+              AND sp.sync_status='ok' AND sp.supplier_stock_status='in_stock'
+              AND sp.supplier_stock_quantity>sp.min_stock_buffer
+              AND sp.last_stock_sync_at IS NOT NULL
+              AND julianday('now')-julianday(sp.last_stock_sync_at)<= (30.0/1440.0)
+          )
+        ) THEN 1 ELSE 0 END AS available,
         (SELECT image_url FROM product_images i WHERE i.product_id=p.id ORDER BY sort_order,id LIMIT 1) AS image_url
       FROM products p
       JOIN categories c ON c.id=p.category_id
@@ -1420,7 +1432,19 @@ async function route(request, env) {
       SELECT p.id,p.name,p.slug,p.manufacturer,p.model,p.short_description,p.description,p.status,
         c.name AS category_name,c.slug AS category_slug,pc.name AS parent_category_name,
         v.sku,v.price_cents,v.sale_price_cents,v.stock_quantity,v.reserved_quantity,
-        CASE WHEN v.is_active=1 AND (v.stock_quantity-v.reserved_quantity)>0 THEN 1 ELSE 0 END AS available
+        CASE WHEN v.is_active=1 AND (
+          (v.stock_quantity-v.reserved_quantity)>0 OR EXISTS(
+            SELECT 1 FROM supplier_products sp
+            JOIN suppliers su ON su.id=sp.supplier_id AND su.status='active'
+            JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id
+              AND si.provider_code='cj_dropshipping' AND si.status='connected'
+            WHERE sp.variant_id=v.id AND sp.dropship_enabled=1
+              AND sp.sync_status='ok' AND sp.supplier_stock_status='in_stock'
+              AND sp.supplier_stock_quantity>sp.min_stock_buffer
+              AND sp.last_stock_sync_at IS NOT NULL
+              AND julianday('now')-julianday(sp.last_stock_sync_at)<= (30.0/1440.0)
+          )
+        ) THEN 1 ELSE 0 END AS available
       FROM products p JOIN categories c ON c.id=p.category_id
       LEFT JOIN categories pc ON pc.id=c.parent_id
       LEFT JOIN product_variants v ON v.product_id=p.id AND v.is_active=1
@@ -1616,7 +1640,8 @@ async function route(request, env) {
       (SELECT sp.min_stock_buffer FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS min_stock_buffer,
       (SELECT sp.last_stock_sync_at FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS last_stock_sync_at,
       (SELECT sp.sync_status FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS sync_status,
-      (SELECT si.id FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS supplier_integration_id
+      (SELECT si.id FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS supplier_integration_id,
+      (SELECT si.status FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS supplier_integration_status
       FROM product_variants v JOIN products p ON p.id=v.product_id
       WHERE v.id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all();
     if((variants.results||[]).length!==items.length)return json({error:"Um ou mais produtos não estão disponíveis."},409);
