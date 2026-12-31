@@ -6,7 +6,7 @@ node --check 'admin/modules-v530-commercial.js'
 python3 - <<'PYCODE'
 import re, subprocess
 from pathlib import Path
-for name in ['admin/index.html','admin/crm/index.html','loja/index.html','loja/checkout/index.html','minha-conta/index.html','minha-conta/recuperar-senha/index.html','minha-conta/redefinir-senha/index.html','minha-conta/verificar-email/index.html','minha-conta/pedidos/index.html','minha-conta/favoritos/index.html']:
+for name in ['admin/index.html','admin/crm/index.html','servicos/index.html','loja/index.html','loja/checkout/index.html','minha-conta/index.html','minha-conta/recuperar-senha/index.html','minha-conta/redefinir-senha/index.html','minha-conta/verificar-email/index.html','minha-conta/pedidos/index.html','minha-conta/favoritos/index.html']:
     html=Path(name).read_text(encoding='utf-8')
     for i,source in enumerate(re.findall(r'<script>(.*?)</script>',html,re.S)):
         tmp=Path('/tmp')/f'wog-v5-{Path(name).as_posix().replace("/","_")}-{i}.js'
