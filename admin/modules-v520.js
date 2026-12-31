@@ -43,9 +43,11 @@
       ["finance","＄","Financeiro","Contas e fluxo de caixa"],
       ["suppliers","▤","Fornecedores","Compras e parceiros"],
       ["orders","▧","Pedidos e Vendas","Ciclo de vendas"],
-      ["security","⚙","Administração e Segurança","Acessos e auditoria"]
+      ["security","⚙","Administração e Segurança","Acessos e auditoria"],
+      ["v530-services","✚","Serviços e Contratos","Catálogo, orçamentos, contratos e ordens de serviço"],
+      ["v530-proposals","▤","Catálogo e Propostas","Tabela comercial e documentos PDF"]
     ];
-    const permissionModules={home:["dashboard"],products:["products"],crm:["customers"],logistics:["shipments"],finance:["finance"],suppliers:["suppliers"],orders:["orders"],security:["users","roles","audit","settings"]};
+    const permissionModules={home:["dashboard"],products:["products"],crm:["customers"],logistics:["shipments"],finance:["finance"],suppliers:["suppliers"],orders:["orders"],security:["users","roles","audit","settings"],"v530-services":["services"],"v530-proposals":["services","service_quotes"]};
     const grants=window.__wogAdminPermissions||[];
     const canView=id=>!!window.__wogIsSuperAdmin||(permissionModules[id]||[]).some(module=>grants.some(p=>p.module===module&&p.action==="view"));
     const visibleDefinitions=definitions.filter(([id])=>canView(id));
@@ -96,6 +98,8 @@
       if(["home","orders"].includes(id)) return showLegacy(id);
       if(id==="products") return showNew("inventory");
       if(id==="security") return showNew("security");
+      if(id==="v530-services"){showNew(id);window.WOGOpenServicesCommercial?.("services");return;}
+      if(id==="v530-proposals"){showNew(id);window.WOGOpenServiceProposals?.();return;}
       showNew(id);
     });
     main.addEventListener("click",async event=>{
