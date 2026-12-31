@@ -206,3 +206,13 @@ Esta alteração não aplica migrations, não altera D1 Production e não altera
 - O painel permite ativar/desativar a liberação por vínculo e exibe estoque remoto e data/status da última sincronização.
 - O CI valida sintaxe, migrations isoladas e presença dos gates de checkout e criação de subpedidos.
 - Esta entrega não aplica migration, não altera D1 remoto, não muda a `main` e não envia pedidos reais a fornecedores.
+
+### Proteção de estoque no checkout — confirmação em tempo real na CJ
+
+- O estoque remoto sincronizado continua sendo referência para exibição e navegação do catálogo, mas não autoriza sozinho a venda.
+- Quando o estoque físico disponível não cobre a quantidade do carrinho e a variante estiver liberada para dropshipping, o endpoint `POST /api/store/checkout` autentica na CJ e consulta novamente `product/productDetail/query` para o produto e a variante vinculados.
+- A quantidade é lida no armazém de origem registrado em `attributes_json.originCountryCode`; aplica-se o buffer mínimo de segurança configurado no vínculo do fornecedor.
+- Se a API não autenticar, não responder, não retornar a variante ou não confirmar o inventário do armazém, o checkout falha de forma segura antes da criação do pedido e da cobrança.
+- Quando confirmada, a leitura ao vivo atualiza `supplier_products` e registra um snapshot em `supplier_inventory_snapshots`. O pedido continua aguardando pagamento e o fulfillment segue o fluxo já existente.
+- A confirmação é feita por variante/produto e os detalhes do mesmo produto são armazenados em cache apenas durante a requisição de checkout, evitando consultas duplicadas no mesmo carrinho.
+- Esta correção não altera `main`, produção, D1 Production, credenciais, nem o número de WhatsApp integrado.
