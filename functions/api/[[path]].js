@@ -3297,20 +3297,6 @@ async function route(request, env) {
     await audit(env,user.id,"service_proposal.create","service_proposal",id,{number,total,itemCount:items.length},request);
     return json({ok:true,id,proposalNumber:number,totalCents:total},201);
   }
-
-    if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
-    const b=await requireBody(request),title=text(b?.title,180),quoteId=text(b?.quoteRequestId,80)||null,total=Math.round(Number(b?.totalCents)||0);
-    let customerId=text(b?.customerId,80)||null;
-    if(!title||total<0||!Number.isSafeInteger(total))return json({error:"Informe título e valor válido."},400);
-    if(quoteId){const quote=await env.DB.prepare("SELECT id,customer_id FROM service_quote_requests WHERE id=?").bind(quoteId).first();if(!quote)return json({error:"Solicitação de orçamento não encontrada."},404);customerId=customerId||quote.customer_id||null;}
-    if(customerId&&!await env.DB.prepare("SELECT id FROM customers WHERE id=?").bind(customerId).first())return json({error:"Cliente não encontrado."},404);
-    const number="PROP-"+new Date().toISOString().slice(0,10).replace(/-/g,"")+"-"+crypto.randomUUID().slice(0,6).toUpperCase(),id=randomId();
-    await env.DB.prepare("INSERT INTO service_proposals(id,quote_request_id,customer_id,proposal_number,title,description,total_cents,status,valid_until,created_by) VALUES(?,?,?,?,?,?,?,'draft',?,?)")
-      .bind(id,quoteId,customerId,number,title,text(b?.description,5000),total,text(b?.validUntil,10)||null,user.id).run();
-    if(quoteId)await env.DB.prepare("UPDATE service_quote_requests SET status='proposal_sent',customer_id=COALESCE(customer_id,?),updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(customerId,quoteId).run();
-    await audit(env,user.id,"service_proposal.create","service_proposal",id,{number,total},request);
-    return json({ok:true,id,proposalNumber:number},201);
-  }
   if(proposalMatch&&method==="PATCH"){
     if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
     const b=await requireBody(request),status=b?.status===undefined?null:text(b.status,30);
