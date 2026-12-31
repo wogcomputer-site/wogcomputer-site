@@ -3265,8 +3265,10 @@ async function route(request, env) {
           packagingInfo.netWeightGrams?"Peso líquido informado na descrição: "+packagingInfo.netWeightGrams+" g (confirmar a que embalagem/unidade se refere).":""].filter(Boolean).join(" ");
         const sourceBlock=sourceDescription?"Referência técnica CJ (origem):\n"+sourceDescription:"";
         const sourceAppend=sourceBlock?"\n\n"+sourceBlock:"";
-        await env.DB.prepare("UPDATE products SET model=COALESCE(NULLIF(model,''),?),manufacturer=COALESCE(NULLIF(manufacturer,''),'CJdropshipping'),description=CASE WHEN instr(COALESCE(description,''),'Dados comerciais e de embalagem CJ:')=0 THEN trim(COALESCE(description,''))||char(10)||char(10)||? ELSE description END,description=CASE WHEN ?<>'' AND instr(COALESCE(description,''),'Referência técnica CJ (origem):')=0 THEN trim(COALESCE(description,''))||? ELSE description END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-          .bind(text(p.model||p.productModel,120)||null,commercialNote,sourceBlock,sourceAppend,localProductId).run();
+        await env.DB.prepare("UPDATE products SET model=COALESCE(NULLIF(model,''),?),manufacturer=COALESCE(NULLIF(manufacturer,''),'CJdropshipping'),description=CASE WHEN instr(COALESCE(description,''),'Dados comerciais e de embalagem CJ:')=0 THEN trim(COALESCE(description,''))||char(10)||char(10)||? ELSE description END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(text(p.model||p.productModel,120)||null,commercialNote,localProductId).run();
+        if(sourceBlock)await env.DB.prepare("UPDATE products SET description=CASE WHEN instr(COALESCE(description,''),'Referência técnica CJ (origem):')=0 THEN trim(COALESCE(description,''))||? ELSE description END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(sourceAppend,localProductId).run();
       }
       const slugBase=slugify(productName)||"produto-cj";
       const slug=slugBase+"-"+slugify(productId).slice(-18);
