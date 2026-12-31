@@ -1607,11 +1607,17 @@ async function route(request, env) {
     const ids=items.map(x=>text(x.variantId,80));
     if(ids.some(x=>!x)||new Set(ids).size!==ids.length)return json({error:"Itens inválidos ou repetidos."},400);
     const variants=await env.DB.prepare(`SELECT v.id,v.product_id,v.sku,v.price_cents,v.cost_price_cents,v.stock_quantity,v.reserved_quantity,v.is_active,
-      p.name,p.status,sp.id AS supplier_product_id,sp.supplier_id,sp.dropship_enabled,sp.supplier_stock_quantity,sp.supplier_stock_status,sp.min_stock_buffer,sp.last_stock_sync_at,sp.sync_status,
-      si.id AS supplier_integration_id,si.status AS supplier_integration_status
+      p.name,p.status,
+      (SELECT sp.id FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS supplier_product_id,
+      (SELECT sp.supplier_id FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS supplier_id,
+      (SELECT sp.dropship_enabled FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS dropship_enabled,
+      (SELECT sp.supplier_stock_quantity FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS supplier_stock_quantity,
+      (SELECT sp.supplier_stock_status FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS supplier_stock_status,
+      (SELECT sp.min_stock_buffer FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS min_stock_buffer,
+      (SELECT sp.last_stock_sync_at FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS last_stock_sync_at,
+      (SELECT sp.sync_status FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS sync_status,
+      (SELECT si.id FROM supplier_products sp JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping' AND si.status='connected' WHERE sp.variant_id=v.id AND sp.dropship_enabled=1 ORDER BY sp.last_stock_sync_at DESC LIMIT 1) AS supplier_integration_id
       FROM product_variants v JOIN products p ON p.id=v.product_id
-      LEFT JOIN supplier_products sp ON sp.variant_id=v.id AND sp.dropship_enabled=1
-      LEFT JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id AND si.provider_code='cj_dropshipping'
       WHERE v.id IN (${ids.map(()=>"?").join(",")})`).bind(...ids).all();
     if((variants.results||[]).length!==items.length)return json({error:"Um ou mais produtos não estão disponíveis."},409);
     let subtotal=0,normalized=[];
