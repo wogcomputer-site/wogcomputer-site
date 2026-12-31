@@ -111,22 +111,23 @@ function parseCjPackagingInfo(description) {
 }
 function translateCjDescription(value) {
   const rules=[
-    [/Connection method to the computer\s*:/gi,"Conexão com o computador:"],
-    [/The keyboard is wireless, and the mouse is also wireless/gi,"Teclado e mouse sem fio."],
-    [/Optoelectronic resolution\s*:/gi,"Resolução óptica:"],
-    [/Line length\s*:/gi,"Comprimento do cabo:"],
-    [/Packaging dimensions\s*:/gi,"Dimensões da embalagem do produto:"],
-    [/Carton dimensions\s*:/gi,"Dimensões da caixa de transporte:"],
-    [/Gross weight per carton\s*:/gi,"Peso bruto por caixa:"],
-    [/Gross weight per unit\s*:/gi,"Peso bruto por unidade:"],
-    [/Net weight\s*:/gi,"Peso líquido:"],
-    [/Quantity per carton\s*:/gi,"Quantidade por caixa:"],
-    [/Product dimensions\s*:/gi,"Dimensões do produto:"],
-    [/Package weight\s*:/gi,"Peso da embalagem:"],
-    [/Gross weight\s*:/gi,"Peso bruto:"],
-    [/Color\s*:/gi,"Cor:"],
-    [/Size\s*:/gi,"Tamanho:"],
-    [/Material\s*:/gi,"Material:"],
+    [/Connection method to the computer/gi,"Método de conexão com o computador"],
+    [/Connection method to the compute/gi,"Método de conexão com o computador"],
+    [/The keyboard is wireless, and the mouse is also wireless/gi,"O teclado e o mouse são sem fio"],
+    [/Optoelectronic resolution/gi,"Resolução óptica"],
+    [/Line length/gi,"Comprimento do cabo"],
+    [/Packaging dimensions/gi,"Dimensões da embalagem do produto"],
+    [/Carton dimensions/gi,"Dimensões da caixa de transporte"],
+    [/Gross weight per carton/gi,"Peso bruto por caixa"],
+    [/Gross weight per unit/gi,"Peso bruto por unidade"],
+    [/Net weight/gi,"Peso líquido"],
+    [/Quantity per carton/gi,"Quantidade por caixa"],
+    [/Product dimensions/gi,"Dimensões do produto"],
+    [/Package weight/gi,"Peso da embalagem"],
+    [/Gross weight/gi,"Peso bruto"],
+    [/Color/gi,"Cor"],
+    [/Size/gi,"Tamanho"],
+    [/Material/gi,"Material"],
     [/Wireless keyboard and mouse/gi,"Teclado e mouse sem fio"],
     [/Wireless keyboard/gi,"Teclado sem fio"],
     [/Wireless mouse/gi,"Mouse sem fio"],
@@ -138,36 +139,18 @@ function translateCjDescription(value) {
     [/Battery life/gi,"Duração da bateria"],
     [/Package contents/gi,"Conteúdo da embalagem"],
     [/Operating system/gi,"Sistema operacional"],
-    [/Volume\\s*:/gi,"Volume:"],
-    [/meters?\\b/gi,"metros"],
-    [/centimeters?\\b/gi,"centímetros"],
-    [/millimeters?\\b/gi,"milímetros"],
-    [/Connection method to the compute/gi,"Método de conexão com o computador"],
-    [/The keyboard is wireless, and the mouse is also wireless/gi,"O teclado e o mouse são sem fio"],
-    [/Gross weight per carton/gi,"Peso bruto por caixa"],
-    [/Gross weight per unit/gi,"Peso bruto por unidade"],
-    [/Quantity per carton/gi,"Quantidade por caixa"],
-    [/Carton dimensions/gi,"Dimensões da caixa de transporte"],
-    [/Packaging dimensions/gi,"Dimensões da embalagem do produto"],
-    [/Line length/gi,"Comprimento do cabo"],
-    [/Optoelectronic resolution/gi,"Resolução óptica"],
-    [/kg\\b/gi,"kg"],
-    [/cm\\b/gi,"cm"],
-    [/mm\\b/gi,"mm"],
-    [/pcs\\b/gi,"peças"],
-    [/USB Desktop Set/gi,"Conjunto USB para computador"],
     [/Suitable for Gaming Office and Home Use/gi,"Adequado para jogos, escritório e uso doméstico"],
-    [/In Stock/gi,"Em estoque"];
-    [/Gross weight per carton/gi,"Peso bruto por caixa"],
-    [/Quantity per carton/gi,"Quantidade por caixa"],
+    [/USB Desktop Set/gi,"Conjunto USB para computador"],
+    [/Plug and play/gi,"Instalação automática (plug and play)"],
     [/In Stock/gi,"Em estoque"],
-    [/Suitable for Gaming Office and Home Use/gi,"Adequado para jogos, escritório e uso doméstico"],
-    [/USB Desktop Set/gi,"Conjunto USB para computador"],
-    [/Plug and play/gi,"Instalação automática (plug and play)"]
+    [/\\bmeters?\\b/gi,"metros"],
+    [/\\bcentimeters?\\b/gi,"centímetros"],
+    [/\\bmillimeters?\\b/gi,"milímetros"],
+    [/\\bpcs\\b/gi,"peças"]
   ];
   let output=String(value||"");
   for(const [pattern,replacement] of rules)output=output.replace(pattern,replacement);
-  return output.replace(/[ \t]+\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim();
+  return output.replace(/[ \\t]+\\n/g,"\\n").replace(/\\n{3,}/g,"\\n\\n").trim();
 }
 function cjNumber(value, divisor = 1) {
   if (value === null || value === undefined || value === "") return null;
