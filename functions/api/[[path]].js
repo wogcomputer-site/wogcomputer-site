@@ -3225,7 +3225,7 @@ async function route(request, env) {
         const existing=await env.DB.prepare("SELECT id,product_id,variant_id FROM supplier_products WHERE supplier_id=? AND external_product_id=? AND external_variant_id=?").bind(integration.supplier_id,productId,externalVariantId).first();
         if(existing){
           if(existing.variant_id&&(weightGrams||heightCm||widthCm||lengthCm)){
-            await env.DB.prepare("UPDATE product_variants SET weight_grams=COALESCE(weight_grams,?),package_height_cm=COALESCE(package_height_cm,?),package_width_cm=COALESCE(package_width_cm,?),package_length_cm=COALESCE(package_length_cm,?) WHERE id=?")
+            await env.DB.prepare("UPDATE product_variants SET weight_grams=CASE WHEN weight_grams IS NULL OR weight_grams<=0 THEN ? ELSE weight_grams END,package_height_cm=CASE WHEN package_height_cm IS NULL OR package_height_cm<=0 THEN ? ELSE package_height_cm END,package_width_cm=CASE WHEN package_width_cm IS NULL OR package_width_cm<=0 THEN ? ELSE package_width_cm END,package_length_cm=CASE WHEN package_length_cm IS NULL OR package_length_cm<=0 THEN ? ELSE package_length_cm END WHERE id=?")
               .bind(weightGrams,heightCm,widthCm,lengthCm,existing.variant_id).run();
             updatedExisting++;
           }
