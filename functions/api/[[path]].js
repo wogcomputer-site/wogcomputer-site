@@ -63,6 +63,21 @@ function isValidCpfCnpj(value){
   return false;
 }
 function text(v, max = 5000) { return String(v ?? "").trim().slice(0, max); }
+async function fetchCjVariantByVid(accessToken, variantId) {
+  const vid=String(variantId||"").trim();
+  if(!vid)return null;
+  const response=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/variant/queryByVid?vid="+encodeURIComponent(vid),{
+    method:"GET",headers:{"CJ-Access-Token":accessToken}
+  });
+  const result=await response.json().catch(()=>null);
+  if(!response.ok||result?.result!==true||!result?.data) return null;
+  return result.data;
+}
+function cjRangeText(value) {
+  if(value===null||value===undefined||value==="")return null;
+  const raw=String(value).trim();
+  return raw||null;
+}
 function cleanCjDescription(value, max = 8000) {
   return text(value, max * 3)
     .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\/\s*\1\s*>/gi, " ")
@@ -78,16 +93,18 @@ function cleanCjDescription(value, max = 8000) {
     .replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
 }
 function parseCjPackagingInfo(description) {
-  const source=String(description||"");
-  const first=(pattern)=>{const m=source.match(pattern);return m?text(m[1],120):null;};
+  const source=String(description||"").replace(/<[^>]+>/g," ").replace(/&nbsp;/gi," ");
+  const first=(patterns)=>{for(const pattern of patterns){const m=source.match(pattern);if(m)return text(m[1],160);}return null;};
   const weightGrams=(raw)=>{if(!raw)return null;const m=raw.match(/([0-9]+(?:[.,][0-9]+)?)\s*(kg|g)\b/i);if(!m)return null;const n=Number(m[1].replace(",","."));return Math.round(n*(m[2].toLowerCase()==="kg"?1000:1));};
-  const quantity=first(/quantity\s+per\s+carton\s*[:：]?\s*(\d+)/i);
-  const cartonGross=first(/gross\s+weight\s+per\s+carton\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i);
-  const unitGross=first(/gross\s+weight\s+per\s+unit\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i);
-  const cartonDimensions=first(/carton\s+dimensions\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i);
-  const productPackagingDimensions=first(/packaging\s+dimensions\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i);
-  return {quantityPerCarton:quantity?Number(quantity):null,cartonGrossWeightGrams:weightGrams(cartonGross),unitGrossWeightGrams:weightGrams(unitGross),
-    cartonDimensionsRaw:cartonDimensions,productPackagingDimensionsRaw:productPackagingDimensions,
+  const quantity=first([/quantity\s+per\s+carton\s*[:：]?\s*(\d+)/i,/pcs\s+per\s+carton\s*[:：]?\s*(\d+)/i,/units?\s+per\s+carton\s*[:：]?\s*(\d+)/i,/quantidade\s+por\s+caixa\s*[:：]?\s*(\d+)/i]);
+  const cartonGross=first([/gross\s+weight\s+per\s+carton\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i,/peso\s+bruto\s+por\s+caixa\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i]);
+  const unitGross=first([/gross\s+weight\s+per\s+unit\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i,/peso\s+bruto\s+por\s+unidade\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i]);
+  const netWeight=first([/net\s+weight\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i,/peso\s+líquido\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i]);
+  const cartonDimensions=first([/carton\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/caixa\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/dimensões\s+da\s+caixa\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i]);
+  const productDimensions=first([/product\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/item\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/dimensões\s+do\s+produto\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i]);
+  const packagingDimensions=first([/packaging\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/package\s+dimensions?\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i,/dimensões\s+da\s+embalagem\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i]);
+  return {quantityPerCarton:quantity?Number(quantity):null,cartonGrossWeightGrams:weightGrams(cartonGross),unitGrossWeightGrams:weightGrams(unitGross),netWeightGrams:weightGrams(netWeight),
+    cartonDimensionsRaw:cartonDimensions,productDimensionsRaw:productDimensions,productPackagingDimensionsRaw:packagingDimensions,
     cartonDimensionsSource:cartonDimensions?"description":"not_provided"};
 }
 function translateCjDescription(value) {
@@ -3150,31 +3167,53 @@ async function route(request, env) {
       const response=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/productDetail/query",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify({id:productId})});
       const result=await response.json().catch(()=>null);
       if(!response.ok||(result?.result!==true&&result?.success!==true))throw new Error("CJ_DETAIL_"+String(result?.code||response.status));
-      const p=result?.data||{},variants=Array.isArray(p.stanProducts)?p.stanProducts:(Array.isArray(p.variants)?p.variants:[]);
-      const inventory=Array.isArray(p.variantInventory)?p.variantInventory:[];
+      const p=result?.data||{},variants=Array.isArray(p.variants)?p.variants:(Array.isArray(p.stanProducts)?p.stanProducts:[]);
       const sourceDescription=cleanCjDescription(p.description,8000);
       const packagingInfo=parseCjPackagingInfo(sourceDescription);
       const productDescription=translateCjDescription(sourceDescription);
       const mappedVariants=variants.map(v=>{
-        const variantId=text(v.id||v.vid,200);
-        const inv=inventory.find(x=>String(x.vid||"")===variantId);
-        const stocks=Array.isArray(inv?.inventory)?inv.inventory:[];
+        const variantId=text(v.vid||v.id,200);
+        const inv=Array.isArray(v.inventories)?v.inventories.find(x=>String(x.countryCode||"").toUpperCase()==="CN"):null;
+        const allInventory=Array.isArray(v.inventories)?v.inventories:(Array.isArray(p.variantInventory)?p.variantInventory.find(x=>String(x.vid||"")===variantId)?.inventory||[]:[]);
         const lengthCm=cjNumber(v.variantLength??v.length,10),widthCm=cjNumber(v.variantWidth??v.width,10),heightCm=cjNumber(v.variantHeight??v.height,10);
         const weightGrams=cjNumber(v.variantWeight??v.weight);
-        return {variantId,sku:text(v.sku||v.variantSku,100),name:text(v.variantkey||v.variantKey||v.variantNameEn||v.nameen||v.sku,200),
-          imageUrl:text(v.img||v.variantImage,1000),priceUsd:Number(v.nowPrice??v.sellprice??v.variantSellPrice??0)||0,
-          unit:text(v.variantUnit||p.unit||p.productUnit,40),weightGrams,lengthCm,widthCm,heightCm,volumeMm3:cjNumber(v.variantVolume),
-          dimensionsComplete:Boolean(lengthCm&&widthCm&&heightCm&&weightGrams),
-          inventory:stocks.map(x=>({countryCode:text(x.countryCode,2),quantity:Number(x.totalInventory??0)||0,verifiedWarehouse:Number(x.verifiedWarehouse??0)||0}))};
+        return {variantId,sku:text(v.variantSku||v.sku,100),name:text(v.variantNameEn||v.variantkey||v.variantKey||v.nameen||v.sku,200),
+          imageUrl:text(v.variantImage||v.img,1000),priceUsd:Number(v.variantSellPrice??v.nowPrice??v.sellprice??0)||0,
+          unit:text(v.variantUnit||p.productUnit||p.unit,40),weightGrams,lengthCm,widthCm,heightCm,volumeMm3:cjNumber(v.variantVolume),
+          variantStandard:text(v.variantStandard,200),dimensionsComplete:Boolean(lengthCm&&widthCm&&heightCm&&weightGrams),
+          inventory:allInventory.map(x=>({countryCode:text(x.countryCode,2),quantity:Number(x.totalInventory??x.inventory??0)||0,verifiedWarehouse:Number(x.verifiedWarehouse??0)||0}))};
       }).filter(v=>v.variantId);
-      const unit=text(p.unit||p.productUnit,40);
+      let variantLookupCount=0;
+      for(const v of mappedVariants){
+        if(v.weightGrams&&v.lengthCm&&v.widthCm&&v.heightCm)continue;
+        if(variantLookupCount>=10)break;
+        const extra=await fetchCjVariantByVid(token,v.variantId);
+        variantLookupCount++;
+        if(!extra)continue;
+        v.weightGrams=v.weightGrams??cjNumber(extra.variantWeight);
+        v.lengthCm=v.lengthCm??cjNumber(extra.variantLength,10);
+        v.widthCm=v.widthCm??cjNumber(extra.variantWidth,10);
+        v.heightCm=v.heightCm??cjNumber(extra.variantHeight,10);
+        v.volumeMm3=v.volumeMm3??cjNumber(extra.variantVolume);
+        v.name=v.name||text(extra.variantNameEn,200);
+        v.sku=v.sku||text(extra.variantSku,100);
+        v.imageUrl=v.imageUrl||text(extra.variantImage,1000);
+        v.unit=v.unit||text(extra.variantUnit,40);
+        v.priceUsd=v.priceUsd||Number(extra.variantSellPrice||0);
+        v.dimensionsComplete=Boolean(v.lengthCm&&v.widthCm&&v.heightCm&&v.weightGrams);
+        if(!v.inventory.length&&Array.isArray(extra.inventories))v.inventory=extra.inventories.map(x=>({countryCode:text(x.countryCode,2),quantity:Number(x.totalInventory||0)||0,verifiedWarehouse:Number(x.verifiedWarehouse||0)||0}));
+      }
+      const unit=text(p.productUnit||p.unit,40),productWeight=cjRangeText(p.productWeight??p.weight);
+      const packageWeightRaw=cjRangeText(p.packingWeight??p.packWeight);
+      const packageName=text((Array.isArray(p.packingNameEnSet)?p.packingNameEnSet:p.packingNameEnSet||p.packingNameEn||p.packingEn||p.packing),300);
+      const basePrice=Number(p.sellPrice??p.nowPrice??p.sellprice??0)||0;
       await audit(env,user.id,"supplier.catalog.detail","supplier_integration",integrationId,{provider:"cj_dropshipping",productId,variantCount:mappedVariants.length},request);
-      return json({ok:true,product:{productId:text(p.id||productId,200),sku:text(p.sku||p.productSku,100),name:text(p.nameEn||p.nameen||p.name,200),
-        model:text(p.model||p.productModel,120),unit,unitPriceMeaning:unit?"Preço CJ por unidade comercial informada ("+unit+").":"Unidade comercial não informada pela CJ; confirmar antes de vender.",
-        imageUrl:text(p.bigimg||p.bigImage||p.productImage,1000),description:productDescription,category:text(p.category||p.categoryName,300),
-        priceUsd:Number(p.nowPrice??p.sellprice??p.sellPrice??0)||0,weightGrams:cjNumber(p.weight),packageWeightGrams:cjNumber(p.packWeight),packageWeightRaw:text(p.packWeight,80),
-        packageWeightIsRange:Boolean(String(p.packWeight||"").includes("-")),packaging:text(p.packingEn||p.packing,300),packagingInfo,
-        productUnit:unit,saleStatus:text(p.saleStatus,20),variants:mappedVariants}});
+      return json({ok:true,product:{productId:text(p.pid||p.id||productId,200),sku:text(p.productSku||p.sku,100),name:text(p.productNameEn||p.nameEn||p.nameen||p.name,200),
+        model:text(p.model||p.productModel,120),unit,unitPriceMeaning:unit?"Preço de variante em USD por "+unit+" (unidade comercial informada pela CJ).":"Unidade comercial não informada pela CJ. O preço não pode ser interpretado com segurança como peça ou caixa.",
+        imageUrl:text(p.bigImage||p.bigimg||p.productImage,1000),description:productDescription,sourceDescription,category:text(p.categoryName||p.category,300),
+        priceUsd:basePrice,weightGrams:productWeight,packageWeightGrams:cjNumber(packageWeightRaw),packageWeightRaw,
+        packageWeightIsRange:Boolean(String(packageWeightRaw||"").includes("-")),packaging:packageName,packagingInfo,
+        productUnit:unit,saleStatus:text(p.saleStatus||p.status,20),variantLookupCount,variants:mappedVariants}});
     }catch(error){
       const errorCode=String(error?.message||"CJ_DETAIL_FAILED").slice(0,80);
       console.error("[WOG V5.3.0] CJ product detail failed:",{integrationId,productId,errorCode});
@@ -3205,9 +3244,9 @@ async function route(request, env) {
       const response=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/productDetail/query",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify({id:productId})});
       const result=await response.json().catch(()=>null);
       if(!response.ok||(result?.result!==true&&result?.success!==true))throw new Error("CJ_DETAIL_"+String(result?.code||response.status));
-      const p=result?.data||{},variants=Array.isArray(p.stanProducts)?p.stanProducts:(Array.isArray(p.variants)?p.variants:[]);
+      const p=result?.data||{},variants=Array.isArray(p.variants)?p.variants:(Array.isArray(p.stanProducts)?p.stanProducts:[]);
       const inventory=Array.isArray(p.variantInventory)?p.variantInventory:[];
-      const productName=text(p.nameEn||p.nameen||p.name,200),unit=text(p.unit||p.productUnit,40);
+      const productName=text(p.productNameEn||p.nameEn||p.nameen||p.name,200),unit=text(p.productUnit||p.unit,40),productWeightRaw=cjRangeText(p.productWeight??p.weight);
       const sourceDescription=cleanCjDescription(p.description,8000);
       const packagingInfo=parseCjPackagingInfo(sourceDescription);
       const productDescription=translateCjDescription(sourceDescription);
@@ -3220,14 +3259,20 @@ async function route(request, env) {
       if(already){
         const commercialNote=["Dados comerciais e de embalagem CJ:",unit?"Unidade de venda informada pela CJ: "+unit+".":"Unidade de venda não informada pela CJ; confirmar se o preço é por peça, conjunto ou caixa antes de ativar.",
           packagingInfo.quantityPerCarton?"Quantidade por caixa de transporte: "+packagingInfo.quantityPerCarton+" unidades (não define a unidade do preço).":"",
+          packagingInfo.productDimensionsRaw?"Dimensões do produto conforme descrição: "+packagingInfo.productDimensionsRaw+" (referência do fornecedor; conferir com a variante).":"",
           packagingInfo.cartonDimensionsRaw?"Dimensões externas da caixa: "+packagingInfo.cartonDimensionsRaw+" (não usar como dimensão unitária).":"",
-          packagingInfo.cartonGrossWeightGrams?"Peso bruto da caixa: "+packagingInfo.cartonGrossWeightGrams+" g (não usar como peso unitário).":""].filter(Boolean).join(" ");
+          packagingInfo.cartonGrossWeightGrams?"Peso bruto da caixa: "+packagingInfo.cartonGrossWeightGrams+" g (não usar como peso unitário).":"",
+          packagingInfo.netWeightGrams?"Peso líquido informado na descrição: "+packagingInfo.netWeightGrams+" g (confirmar a que embalagem/unidade se refere).":""].filter(Boolean).join(" ");
+        const sourceBlock=sourceDescription?"Descrição técnica CJ (português):\n"+productDescription+"\n\nReferência técnica CJ (origem):\n"+sourceDescription:"";
+        const sourceAppend=sourceBlock?"\n\n"+sourceBlock:"";
         await env.DB.prepare("UPDATE products SET model=COALESCE(NULLIF(model,''),?),manufacturer=COALESCE(NULLIF(manufacturer,''),'CJdropshipping'),description=CASE WHEN instr(COALESCE(description,''),'Dados comerciais e de embalagem CJ:')=0 THEN trim(COALESCE(description,''))||char(10)||char(10)||? ELSE description END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
           .bind(text(p.model||p.productModel,120)||null,commercialNote,localProductId).run();
+        if(sourceBlock)await env.DB.prepare("UPDATE products SET description=CASE WHEN instr(COALESCE(description,''),'Referência técnica CJ (origem):')=0 THEN trim(COALESCE(description,''))||? ELSE description END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(sourceAppend,localProductId).run();
       }
       const slugBase=slugify(productName)||"produto-cj";
       const slug=slugBase+"-"+slugify(productId).slice(-18);
-      const packageWeightGrams=cjNumber(p.packWeight);
+      const packageWeightRaw=cjRangeText(p.packingWeight??p.packWeight),packageWeightGrams=cjNumber(packageWeightRaw);
       const packagingDescription=[
         packageWeightGrams?"Peso de embalagem informado pela CJ: "+packageWeightGrams+" g (não utilizado como peso unitário).":"",
         packagingInfo.quantityPerCarton?"Quantidade por caixa informada pela CJ: "+packagingInfo.quantityPerCarton+" unidades (não significa que o preço CJ seja por caixa).":"",
@@ -3243,27 +3288,51 @@ async function route(request, env) {
           .bind(localProductId,categoryId,productName,"CJ-"+slugify(productId).slice(-18)+"-"+slug,"CJdropshipping",text(p.model||p.productModel,120)||null,
             productDescription.slice(0,500)||"Produto importado da CJdropshipping. Especificações pendentes de validação.",
             [productDescription,unitDescription,packagingDescription].filter(Boolean).join("\n\n"),"novo","indisponivel",0,"cj_dropshipping",
-            JSON.stringify({provider:"cj_dropshipping",externalProductId:productId,source:"official_api",unit,unitPriceUsdMeaning:unit?"CJ variant sell price per "+unit:"unit_not_confirmed",packageWeightGrams,packageWeightSource:"packWeight",packaging:text(p.packingEn||p.packing,300)})));
-        if(text(p.bigimg||p.bigImage||p.productImage,1000))statements.push(env.DB.prepare("INSERT INTO product_images(product_id,image_url,alt_text,image_type,sort_order) VALUES(?,?,?,?,0)").bind(localProductId,text(p.bigimg||p.bigImage||p.productImage,1000),productName,"main"));
+            JSON.stringify({provider:"cj_dropshipping",externalProductId:productId,source:"official_api",unit,unitPriceUsdMeaning:unit?"CJ variant sell price per "+unit:"unit_not_confirmed",packageWeightGrams,packageWeightSource:p.packingWeight!==undefined?"packingWeight":"packWeight",productWeightRaw,packaging:text(p.packingNameEnSet||p.packingEn||p.packing,300),packagingInfo})));
+        if(text(p.bigImage||p.bigimg||p.productImage,1000))statements.push(env.DB.prepare("INSERT INTO product_images(product_id,image_url,alt_text,image_type,sort_order) VALUES(?,?,?,?,0)").bind(localProductId,text(p.bigimg||p.bigImage||p.productImage,1000),productName,"main"));
       }
-      let imported=0,skipped=0,updatedExisting=0,shippingDataPending=0;
+      let imported=0,skipped=0,updatedExisting=0,shippingDataPending=0,variantLookupCount=0;
       for(const v of rows){
-        const externalVariantId=text(v.id||v.vid,200),chosen=selectedMap.get(externalVariantId),freightUsd=Number(chosen.freightUsd);
+        const externalVariantId=text(v.vid||v.id,200),chosen=selectedMap.get(externalVariantId),freightUsd=Number(chosen.freightUsd);
         const invRow=inventory.find(x=>String(x.vid||"")===externalVariantId);
-        const stockRows=Array.isArray(invRow?.inventory)?invRow.inventory:[];
+        const stockRows=Array.isArray(v.inventories)?v.inventories:(Array.isArray(invRow?.inventory)?invRow.inventory:[]);
         const stockRow=stockRows.find(x=>String(x.countryCode||"").toUpperCase()===originCountryCode);
         const supplierStock=Math.max(0,Number(stockRow?.totalInventory??0)||0);
-        const priceUsd=Number(v.nowPrice??v.sellprice??v.variantSellPrice??0);
-        const weightGrams=cjNumber(v.variantWeight??v.weight)??cjNumber(p.weight);
-        const heightCm=cjNumber(v.variantHeight??v.height,10),widthCm=cjNumber(v.variantWidth??v.width,10),lengthCm=cjNumber(v.variantLength??v.length,10);
+        const priceUsd=Number(v.variantSellPrice??v.nowPrice??v.sellprice??0);
+        let weightGrams=cjNumber(v.variantWeight??v.weight);
+        let heightCm=cjNumber(v.variantHeight??v.height,10),widthCm=cjNumber(v.variantWidth??v.width,10),lengthCm=cjNumber(v.variantLength??v.length,10);
+        let variantVolumeMm3=cjNumber(v.variantVolume);
+        if(!(weightGrams&&heightCm&&widthCm&&lengthCm)&&variantLookupCount<10){
+          const authoritativeVariant=await fetchCjVariantByVid(token,externalVariantId);
+          variantLookupCount++;
+          if(authoritativeVariant){
+            weightGrams=weightGrams??cjNumber(authoritativeVariant.variantWeight);
+            heightCm=heightCm??cjNumber(authoritativeVariant.variantHeight,10);
+            widthCm=widthCm??cjNumber(authoritativeVariant.variantWidth,10);
+            lengthCm=lengthCm??cjNumber(authoritativeVariant.variantLength,10);
+            variantVolumeMm3=variantVolumeMm3??cjNumber(authoritativeVariant.variantVolume);
+          }
+        }
         const dimensionsComplete=Boolean(weightGrams&&heightCm&&widthCm&&lengthCm);
         if(!dimensionsComplete)shippingDataPending++;
         if(!Number.isFinite(priceUsd)||priceUsd<=0||!Number.isFinite(freightUsd)||freightUsd<0||freightUsd>10000)return json({error:"Preço ou frete inválido em uma das variantes selecionadas."},400);
         const existing=await env.DB.prepare("SELECT id,product_id,variant_id FROM supplier_products WHERE supplier_id=? AND external_product_id=? AND external_variant_id=?").bind(integration.supplier_id,productId,externalVariantId).first();
         if(existing){
-          if(existing.variant_id&&(weightGrams||heightCm||widthCm||lengthCm)){
+          let localVariantId=existing.variant_id||null;
+          if(!localVariantId){
+            const externalSku=text(v.variantSku||v.sku,60)||externalVariantId;
+            const expectedSku=("CJ-"+externalSku).replace(/[^a-zA-Z0-9._-]/g,"-").slice(0,90)+"-"+externalVariantId.slice(-6);
+            const exact=await env.DB.prepare("SELECT id FROM product_variants WHERE product_id=? AND sku=? LIMIT 2").bind(existing.product_id,expectedSku).all();
+            let matches=exact.results||[];
+            if(matches.length!==1)matches=(await env.DB.prepare("SELECT id FROM product_variants WHERE product_id=? AND attributes_json LIKE ? LIMIT 2").bind(existing.product_id,"%"+externalVariantId+"%").all()).results||[];
+            if(matches.length===1){
+              localVariantId=matches[0].id;
+              await env.DB.prepare("UPDATE supplier_products SET variant_id=? WHERE id=? AND variant_id IS NULL").bind(localVariantId,existing.id).run();
+            }
+          }
+          if(localVariantId&&(weightGrams||heightCm||widthCm||lengthCm)){
             await env.DB.prepare("UPDATE product_variants SET weight_grams=CASE WHEN weight_grams IS NULL OR weight_grams<=0 THEN ? ELSE weight_grams END,package_height_cm=CASE WHEN package_height_cm IS NULL OR package_height_cm<=0 THEN ? ELSE package_height_cm END,package_width_cm=CASE WHEN package_width_cm IS NULL OR package_width_cm<=0 THEN ? ELSE package_width_cm END,package_length_cm=CASE WHEN package_length_cm IS NULL OR package_length_cm<=0 THEN ? ELSE package_length_cm END WHERE id=?")
-              .bind(weightGrams,heightCm,widthCm,lengthCm,existing.variant_id).run();
+              .bind(weightGrams,heightCm,widthCm,lengthCm,localVariantId).run();
             updatedExisting++;
           }
           skipped++;continue;
@@ -3285,8 +3354,8 @@ async function route(request, env) {
         return json({ok:true,productId:localProductId,importedVariants:0,skippedVariants:skipped,updatedExistingVariants:updatedExisting,message:updatedExisting?"Variantes já vinculadas foram complementadas com peso/dimensões que estavam ausentes; nenhum duplicado foi criado.":"Todas as variantes selecionadas já estavam vinculadas; nenhum duplicado foi criado."});
       }
       await env.DB.batch(statements);
-      await audit(env,user.id,"supplier.catalog.import","product",localProductId,{provider:"cj_dropshipping",externalProductId:productId,importedVariants:imported,skippedVariants:skipped,updatedExistingVariants:updatedExisting,categoryId,exchangeRate,marginPercent,originCountryCode,status:"indisponivel",shippingDataPending,unit:unit||null,packageWeightGrams},request);
-      return json({ok:true,productId:localProductId,importedVariants:imported,skippedVariants:skipped,updatedExistingVariants:updatedExisting,shippingDataPending,productStatus:"indisponivel",
+      await audit(env,user.id,"supplier.catalog.import","product",localProductId,{provider:"cj_dropshipping",externalProductId:productId,importedVariants:imported,skippedVariants:skipped,updatedExistingVariants:updatedExisting,variantLookups:variantLookupCount,categoryId,exchangeRate,marginPercent,originCountryCode,status:"indisponivel",shippingDataPending,unit:unit||null,packageWeightGrams},request);
+      return json({ok:true,productId:localProductId,importedVariants:imported,skippedVariants:skipped,updatedExistingVariants:updatedExisting,variantLookups:variantLookupCount,shippingDataPending,productStatus:"indisponivel",
         message:"Produto importado como indisponível e sem estoque local. "+shippingDataPending+" variante(s) precisam de conferência de peso/dimensões antes da liberação logística."},201);
     }catch(error){
       const errorCode=String(error?.message||"CJ_IMPORT_FAILED").slice(0,80);
