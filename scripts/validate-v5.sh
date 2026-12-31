@@ -908,3 +908,11 @@ grep -q 'supplier_inventory_snapshots' 'functions/api/[[path]].js'
 grep -q 'sync-inventory' 'admin/modules-v520.js'
 grep -q 'data-cj-sync-stock' 'admin/modules-v520.js'
 echo 'CJ: controlled remote inventory sync, snapshots and admin action: OK'
+
+# CJ customer checkout freight routing: CJ products must use CJ quotes, not Melhor Envio or store pickup.
+grep -q 'store/shipping/profile' 'functions/api/[[path]].js'
+grep -q 'store/shipping/cj-quote' 'functions/api/[[path]].js'
+grep -q 'method==="cj_dropshipping"' 'functions/api/[[path]].js'
+grep -q '/api/store/shipping/cj-quote' 'loja/checkout/index.html'
+grep -q 'Entrega pelo fornecedor CJ' 'loja/checkout/index.html'
+echo 'CJ: customer checkout routes dropshipping products to CJ freight options: OK'
