@@ -3263,7 +3263,7 @@ async function route(request, env) {
     const {results=[]}=await env.DB.prepare("SELECT p.*,c.name AS customer_name FROM service_proposals p LEFT JOIN customers c ON c.id=p.customer_id ORDER BY p.created_at DESC LIMIT 500").all();
     return json({proposals:results});
   }
-  const proposalMatch=path.match(/^admin\\/service-proposals\\/([a-f0-9-]+)$/i);
+  const proposalMatch=path.match(/^admin\/service-proposals\/([a-f0-9-]+)$/i);
   if(proposalMatch&&method==="GET"){
     if(!await requireBusinessPermission(env,user,"service_quotes","view"))return json({error:"Permissão insuficiente."},403);
     const proposal=await env.DB.prepare("SELECT p.*,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone FROM service_proposals p LEFT JOIN customers c ON c.id=p.customer_id WHERE p.id=?").bind(proposalMatch[1]).first();
