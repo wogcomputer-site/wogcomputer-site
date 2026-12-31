@@ -79,20 +79,20 @@ function cjRangeText(value) {
   return raw||null;
 }
 function cleanCjDescription(value, max = 8000) {
-  return text(value, max * 3)
-    .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\/\s*\1\s*>/gi, " ")
-    .replace(/<\s*img\b[^>]*>/gi, " ")
-    .replace(/<\s*br\s*\/?>/gi, "\n")
-    .replace(/<\s*\/(p|div|li|tr|h[1-6])\s*>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;|&#160;/gi, " ")
-    .replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
-    .replace(/&times;/gi, "×").replace(/&deg;/gi, "°").replace(/&sup3;/gi, "³")
-    .replace(/&#(\\d+);/g, (_, n) => {const cp=Number(n);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";})
-    .replace(/<[^>]+>/g, " ")
-    .replace(/[ \t\f\v]+/g, " ").replace(/ *\n */g, "\n")
-    .replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
+  let output=String(value??"").slice(0,max*4);
+  output=output
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi," ")
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi," ")
+    .replace(/<br[^>]*>/gi,"\n")
+    .replace(/<\/(p|div|li|tr|h[1-6])[^>]*>/gi,"\n")
+    .replace(/<[^>]*>/g," ")
+    .replace(/&nbsp;|&#160;|&#xA0;/gi," ")
+    .replace(/&amp;/gi,"&").replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'")
+    .replace(/&lt;/gi,"<").replace(/&gt;/gi,">")
+    .replace(/&times;/gi,"×").replace(/&deg;/gi,"°").replace(/&sup3;/gi,"³")
+    .replace(/&#([0-9]+);/g,(_,n)=>{const cp=Number(n);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";})
+    .replace(/&#x([0-9a-f]+);/gi,(_,n)=>{const cp=parseInt(n,16);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";});
+  return output.replace(/[ ]+/g," ").replace(/ *\n */g,"\n").replace(/\n{3,}/g,"\n\n").trim().slice(0,max);
 }
 function parseCjPackagingInfo(description) {
   const source=String(description||"").replace(/<[^>]+>/g," ").replace(/&nbsp;/gi," ");
@@ -111,22 +111,23 @@ function parseCjPackagingInfo(description) {
 }
 function translateCjDescription(value) {
   const rules=[
-    [/Connection method to the computer\s*:/gi,"Conexão com o computador:"],
-    [/The keyboard is wireless, and the mouse is also wireless/gi,"Teclado e mouse sem fio."],
-    [/Optoelectronic resolution\s*:/gi,"Resolução óptica:"],
-    [/Line length\s*:/gi,"Comprimento do cabo:"],
-    [/Packaging dimensions\s*:/gi,"Dimensões da embalagem do produto:"],
-    [/Carton dimensions\s*:/gi,"Dimensões da caixa de transporte:"],
-    [/Gross weight per carton\s*:/gi,"Peso bruto por caixa:"],
-    [/Gross weight per unit\s*:/gi,"Peso bruto por unidade:"],
-    [/Net weight\s*:/gi,"Peso líquido:"],
-    [/Quantity per carton\s*:/gi,"Quantidade por caixa:"],
-    [/Product dimensions\s*:/gi,"Dimensões do produto:"],
-    [/Package weight\s*:/gi,"Peso da embalagem:"],
-    [/Gross weight\s*:/gi,"Peso bruto:"],
-    [/Color\s*:/gi,"Cor:"],
-    [/Size\s*:/gi,"Tamanho:"],
-    [/Material\s*:/gi,"Material:"],
+    [/Connection method to the computer/gi,"Método de conexão com o computador"],
+    [/Connection method to the compute/gi,"Método de conexão com o computador"],
+    [/The keyboard is wireless, and the mouse is also wireless/gi,"O teclado e o mouse são sem fio"],
+    [/Optoelectronic resolution/gi,"Resolução óptica"],
+    [/Line length/gi,"Comprimento do cabo"],
+    [/Packaging dimensions/gi,"Dimensões da embalagem do produto"],
+    [/Carton dimensions/gi,"Dimensões da caixa de transporte"],
+    [/Gross weight per carton/gi,"Peso bruto por caixa"],
+    [/Gross weight per unit/gi,"Peso bruto por unidade"],
+    [/Net weight/gi,"Peso líquido"],
+    [/Quantity per carton/gi,"Quantidade por caixa"],
+    [/Product dimensions/gi,"Dimensões do produto"],
+    [/Package weight/gi,"Peso da embalagem"],
+    [/Gross weight/gi,"Peso bruto"],
+    [/Color/gi,"Cor"],
+    [/Size/gi,"Tamanho"],
+    [/Material/gi,"Material"],
     [/Wireless keyboard and mouse/gi,"Teclado e mouse sem fio"],
     [/Wireless keyboard/gi,"Teclado sem fio"],
     [/Wireless mouse/gi,"Mouse sem fio"],
@@ -138,20 +139,18 @@ function translateCjDescription(value) {
     [/Battery life/gi,"Duração da bateria"],
     [/Package contents/gi,"Conteúdo da embalagem"],
     [/Operating system/gi,"Sistema operacional"],
-    [/Volume\\s*:/gi,"Volume:"],
-    [/meters?\\b/gi,"metros"],
-    [/centimeters?\\b/gi,"centímetros"],
-    [/millimeters?\\b/gi,"milímetros"],
-    [/Gross weight per carton/gi,"Peso bruto por caixa"],
-    [/Quantity per carton/gi,"Quantidade por caixa"],
-    [/In Stock/gi,"Em estoque"],
     [/Suitable for Gaming Office and Home Use/gi,"Adequado para jogos, escritório e uso doméstico"],
     [/USB Desktop Set/gi,"Conjunto USB para computador"],
-    [/Plug and play/gi,"Instalação automática (plug and play)"]
+    [/Plug and play/gi,"Instalação automática (plug and play)"],
+    [/In Stock/gi,"Em estoque"],
+    [/\bmeters?\b/gi,"metros"],
+    [/\bcentimeters?\b/gi,"centímetros"],
+    [/\bmillimeters?\b/gi,"milímetros"],
+    [/\bpcs\b/gi,"peças"]
   ];
   let output=String(value||"");
   for(const [pattern,replacement] of rules)output=output.replace(pattern,replacement);
-  return output.replace(/[ \t]+\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim();
+  return output.replace(/ +\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim();
 }
 function cjNumber(value, divisor = 1) {
   if (value === null || value === undefined || value === "") return null;
@@ -2544,6 +2543,7 @@ async function route(request, env) {
     if (!await requirePermission(env,user,"products","view")) return json({error:"Permissão insuficiente."},403);
     const { results = [] } = await env.DB.prepare(`SELECT p.id,p.name,p.slug,p.manufacturer,p.model,p.short_description,
       p.description,p.status,p.is_indexable,p.is_featured,p.category_id,
+      EXISTS(SELECT 1 FROM supplier_products sp WHERE sp.product_id=p.id AND sp.external_product_id IS NOT NULL) AS is_cj_imported,
       CASE WHEN c.parent_id IS NULL THEN c.id ELSE pc.id END AS parent_category_id,
       CASE WHEN c.parent_id IS NULL THEN NULL ELSE c.id END AS subcategory_id,
       CASE WHEN c.parent_id IS NULL THEN c.name ELSE pc.name || ' › ' || c.name END AS category,
@@ -2551,7 +2551,13 @@ async function route(request, env) {
       (SELECT image_url FROM product_images i WHERE i.product_id=p.id ORDER BY sort_order LIMIT 1) AS image_url
       FROM products p JOIN categories c ON c.id=p.category_id LEFT JOIN categories pc ON pc.id=c.parent_id
       LEFT JOIN product_variants v ON v.product_id=p.id ORDER BY p.created_at DESC LIMIT 1000`).all();
-    return json({ products: results });
+    const products=results.map(product=>{
+      if(!product.is_cj_imported)return product;
+      const short=translateCjDescription(cleanCjDescription(product.short_description,500));
+      const full=translateCjDescription(cleanCjDescription(product.description,5000));
+      return {...product,short_description:short,description:full};
+    });
+    return json({ products });
   }
 
   if (path === "products" && method === "POST") {
