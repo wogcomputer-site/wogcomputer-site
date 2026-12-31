@@ -2,10 +2,11 @@
 set -euo pipefail
 node --check 'functions/api/[[path]].js'
 node --check 'admin/modules-v520.js'
+node --check 'admin/modules-v530-commercial.js'
 python3 - <<'PYCODE'
 import re, subprocess
 from pathlib import Path
-for name in ['admin/index.html','admin/crm/index.html','loja/index.html','loja/checkout/index.html','minha-conta/index.html','minha-conta/recuperar-senha/index.html','minha-conta/redefinir-senha/index.html','minha-conta/verificar-email/index.html','minha-conta/pedidos/index.html','minha-conta/favoritos/index.html']:
+for name in ['admin/index.html','admin/crm/index.html','servicos/index.html','loja/index.html','loja/checkout/index.html','minha-conta/index.html','minha-conta/recuperar-senha/index.html','minha-conta/redefinir-senha/index.html','minha-conta/verificar-email/index.html','minha-conta/pedidos/index.html','minha-conta/favoritos/index.html']:
     html=Path(name).read_text(encoding='utf-8')
     for i,source in enumerate(re.findall(r'<script>(.*?)</script>',html,re.S)):
         tmp=Path('/tmp')/f'wog-v5-{Path(name).as_posix().replace("/","_")}-{i}.js'
@@ -19,7 +20,7 @@ from pathlib import Path
 root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
-files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/migrations-v5/0015_crm_independent_permissions.sql',root/'database/migrations-v5/0016_customer_commerce_experience.sql',root/'database/migrations-v5/0017_customer_profile_governance.sql',root/'database/migrations-v5/0018_supplier_dropshipping_foundation.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
+files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/migrations-v5/0015_crm_independent_permissions.sql',root/'database/migrations-v5/0016_customer_commerce_experience.sql',root/'database/migrations-v5/0017_customer_profile_governance.sql',root/'database/migrations-v5/0018_supplier_dropshipping_foundation.sql',root/'database/migrations-v5/0019_services_commercial_operations.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql']
 for file in files:
     # A migration 0008 atualiza os Superadministradores já existentes no D1.
     # Simula esse estado real antes de aplicar a nova migration no banco isolado.
@@ -103,8 +104,12 @@ assert {'supplier_kind','country_code','default_currency','fulfillment_mode'} <=
 assert {'external_product_id','external_variant_id','external_sku','supplier_stock_quantity','supplier_stock_status','dropship_enabled','sync_status'} <= {r[1] for r in db.execute('pragma table_info(supplier_products)')}
 assert db.execute("select count(*) from sqlite_master where type='table' and name in ('supplier_integrations','supplier_sync_runs','supplier_inventory_snapshots','supplier_order_fulfillments','supplier_order_fulfillment_items','supplier_webhook_events')").fetchone()[0] == 6
 assert db.execute("select count(*) from permissions where id in ('v530-supplier-integrations-view','v530-supplier-integrations-manage','v530-supplier-fulfillment-view','v530-supplier-fulfillment-manage')").fetchone()[0] == 4
-assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id where lower(r.name)='superadministrador' and rp.permission_id like 'v530-%'").fetchone()[0] == 4
+assert db.execute("select count(*) from role_permissions rp join roles r on r.id=rp.role_id where lower(r.name)='superadministrador' and rp.permission_id IN ('v530-supplier-integrations-view','v530-supplier-integrations-manage','v530-supplier-fulfillment-view','v530-supplier-fulfillment-manage')").fetchone()[0] == 4
 assert not db.execute('pragma foreign_key_check').fetchall()
+assert db.execute("select count(*) from sqlite_master where type='table' and name in ('wog_services','service_quote_requests','service_proposals','service_contracts','service_orders')").fetchone()[0] == 5
+assert db.execute("select count(*) from permissions where module in ('services','service_quotes','service_contracts','service_orders')").fetchone()[0] == 8
+assert not db.execute('pragma foreign_key_check').fetchall()
+print('Services, quotes, proposals, contracts and service orders migration 0019: OK')
 print('Hybrid marketplace + dropshipping foundation migration 0018: OK')
 
 

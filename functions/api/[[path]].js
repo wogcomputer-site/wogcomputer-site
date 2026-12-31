@@ -1680,6 +1680,26 @@ async function route(request, env) {
     return json({authenticated:true,isSuperAdmin:superAdmin,user:{id:user.id,email:user.email,fullName:user.full_name},permissions:permissionQuery.results||[]});
   }
 
+
+  // V5.3.0 — catálogo público e entrada de solicitações de orçamento.
+  if(path==="services" && method==="GET"){
+    const {results=[]}=await env.DB.prepare("SELECT id,category,name,slug,short_description,description,delivery_mode,pricing_type,price_cents,estimated_days FROM wog_services WHERE active=1 ORDER BY sort_order,category,name").all();
+    return json({services:results});
+  }
+  if(path==="service-quote-requests" && method==="POST"){
+    const body=await requireBody(request);
+    const name=text(body?.customerName,160),email=text(body?.customerEmail,190).toLowerCase(),phone=text(body?.customerPhone,40);
+    const description=text(body?.description,5000),serviceId=text(body?.serviceId,80)||null;
+    if(!name||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!phone||description.length<15)
+      return json({error:"Informe nome, e-mail válido, telefone e descreva a necessidade com pelo menos 15 caracteres."},400);
+    if(serviceId&&!await env.DB.prepare("SELECT id FROM wog_services WHERE id=? AND active=1").bind(serviceId).first())
+      return json({error:"O serviço selecionado não está disponível."},404);
+    const customer=await env.DB.prepare("SELECT id FROM customers WHERE lower(email)=? AND status='active' ORDER BY created_at DESC LIMIT 1").bind(email).first();
+    const id=randomId();
+    await env.DB.prepare("INSERT INTO service_quote_requests(id,service_id,customer_id,customer_name,customer_email,customer_phone,company_name,description,preferred_contact,status,source) VALUES(?,?,?,?,?,?,?,?,?,'new','store')")
+      .bind(id,serviceId,customer?.id||null,name,email,phone,text(body?.companyName,180),description,["whatsapp","email","phone"].includes(body?.preferredContact)?body.preferredContact:"whatsapp").run();
+    return json({ok:true,id,message:"Solicitação recebida. A equipe WOG COMPUTER entrará em contato."},201);
+  }
   const user = await currentAdmin(request, env);
   if (!user) return json({ error: "Acesso não autorizado." }, 401);
 
@@ -3114,6 +3134,143 @@ async function route(request, env) {
       FROM supplier_order_fulfillments f JOIN suppliers s ON s.id=f.supplier_id
       JOIN orders o ON o.id=f.order_id ORDER BY f.created_at DESC LIMIT 200`).all();
     return json({fulfillments:results});
+  }
+
+
+  if(path==="admin/service-customers" && method==="GET"){
+    const allowed=await requireBusinessPermission(env,user,"service_quotes","view")||await requireBusinessPermission(env,user,"service_contracts","view")||await requireBusinessPermission(env,user,"service_orders","view");
+    if(!allowed)return json({error:"Permissão insuficiente."},403);
+    const q=text(url.searchParams.get("q"),120),like="%"+q+"%";
+    const {results=[]}=await env.DB.prepare("SELECT id,name,email,phone FROM customers WHERE status='active' AND (?='' OR name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 500").bind(q,like,like,like).all();
+    return json({customers:results});
+  }
+  // WOG V5.3.0 — Serviços, orçamentos, propostas, contratos e ordens de serviço.
+  if(path==="admin/services" && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"services","view"))return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare("SELECT * FROM wog_services ORDER BY active DESC,sort_order,category,name").all();
+    return json({services:results});
+  }
+  if(path==="admin/services" && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"services","manage"))return json({error:"Permissão insuficiente."},403);
+    const b=await requireBody(request),name=text(b?.name,180),category=text(b?.category,100),slug=slugify(b?.slug||name);
+    const pricing=["fixed","quote","both"].includes(b?.pricingType)?b.pricingType:"quote";
+    const mode=["remote","onsite","hybrid"].includes(b?.deliveryMode)?b.deliveryMode:"remote";
+    const price=b?.priceCents===""||b?.priceCents==null?null:Math.round(Number(b.priceCents));
+    if(!name||!category||!slug||!Number.isInteger(price===null?0:price)||(price!==null&&price<0)||(pricing==="fixed"&&price===null))
+      return json({error:"Informe nome, categoria e preço válido para serviço com preço fixo."},400);
+    const id=randomId();
+    try{await env.DB.prepare("INSERT INTO wog_services(id,category,name,slug,short_description,description,delivery_mode,pricing_type,price_cents,estimated_days,active,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(id,category,name,slug,text(b.shortDescription,300),text(b.description,5000),mode,pricing,price,Math.max(0,Math.min(365,Number(b.estimatedDays)||0)),b.active===false?0:1,Math.round(Number(b.sortOrder)||0)).run();}
+    catch(e){return json({error:"Não foi possível cadastrar. Verifique se o slug já está em uso."},409);}
+    await audit(env,user.id,"service.create","wog_service",id,{name,category,pricing},request);
+    return json({ok:true,id},201);
+  }
+  const serviceMatch=path.match(/^admin\/services\/([a-f0-9-]+)$/i);
+  if(serviceMatch&&method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"services","manage"))return json({error:"Permissão insuficiente."},403);
+    const b=await requireBody(request),id=serviceMatch[1],old=await env.DB.prepare("SELECT * FROM wog_services WHERE id=?").bind(id).first();
+    if(!old)return json({error:"Serviço não encontrado."},404);
+    const name=text(b?.name??old.name,180),category=text(b?.category??old.category,100),pricing=["fixed","quote","both"].includes(b?.pricingType)?b.pricingType:old.pricing_type;
+    const price=b?.priceCents===undefined?old.price_cents:(b.priceCents===""||b.priceCents===null?null:Math.round(Number(b.priceCents)));
+    if(!name||!category||(pricing==="fixed"&&price===null)||price!==null&&(!Number.isInteger(price)||price<0))return json({error:"Dados do serviço inválidos."},400);
+    try{await env.DB.prepare("UPDATE wog_services SET category=?,name=?,slug=?,short_description=?,description=?,delivery_mode=?,pricing_type=?,price_cents=?,estimated_days=?,active=?,sort_order=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(category,name,slugify(b?.slug||name),text(b?.shortDescription??old.short_description,300),text(b?.description??old.description,5000),["remote","onsite","hybrid"].includes(b?.deliveryMode)?b.deliveryMode:old.delivery_mode,pricing,price,Math.max(0,Math.min(365,Number(b?.estimatedDays??old.estimated_days)||0)),b?.active===undefined?old.active:(b.active?1:0),Math.round(Number(b?.sortOrder??old.sort_order)||0),id).run();}
+    catch(e){return json({error:"Não foi possível atualizar. Verifique o slug."},409);}
+    await audit(env,user.id,"service.update","wog_service",id,{name,active:b?.active},request);
+    return json({ok:true});
+  }
+  if(path==="admin/service-quote-requests"&&method==="GET"){
+    if(!await requireBusinessPermission(env,user,"service_quotes","view"))return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare("SELECT q.*,s.name AS service_name FROM service_quote_requests q LEFT JOIN wog_services s ON s.id=q.service_id ORDER BY CASE q.status WHEN 'new' THEN 0 WHEN 'in_review' THEN 1 ELSE 2 END,q.created_at DESC LIMIT 500").all();
+    return json({requests:results});
+  }
+  const quoteMatch=path.match(/^admin\/service-quote-requests\/([a-f0-9-]+)$/i);
+  if(quoteMatch&&method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
+    const b=await requireBody(request),status=text(b?.status,30),allowed=["new","in_review","proposal_sent","approved","rejected","closed"];
+    if(!allowed.includes(status))return json({error:"Status de orçamento inválido."},400);
+    const result=await env.DB.prepare("UPDATE service_quote_requests SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(status,quoteMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"Solicitação não encontrada."},404);
+    await audit(env,user.id,"service_quote.status","service_quote_request",quoteMatch[1],{status},request);
+    return json({ok:true});
+  }
+  if(path==="admin/service-proposals"&&method==="GET"){
+    if(!await requireBusinessPermission(env,user,"service_quotes","view"))return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare("SELECT p.*,c.name AS customer_name FROM service_proposals p LEFT JOIN customers c ON c.id=p.customer_id ORDER BY p.created_at DESC LIMIT 500").all();
+    return json({proposals:results});
+  }
+  if(path==="admin/service-proposals"&&method==="POST"){
+    if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
+    const b=await requireBody(request),title=text(b?.title,180),customerId=text(b?.customerId,80)||null,total=Math.round(Number(b?.totalCents)||0);
+    if(!title||total<0||!Number.isSafeInteger(total))return json({error:"Informe título e valor válido."},400);
+    if(customerId&&!await env.DB.prepare("SELECT id FROM customers WHERE id=?").bind(customerId).first())return json({error:"Cliente não encontrado."},404);
+    const number="PROP-"+new Date().toISOString().slice(0,10).replace(/-/g,"")+"-"+crypto.randomUUID().slice(0,6).toUpperCase(),id=randomId();
+    await env.DB.prepare("INSERT INTO service_proposals(id,quote_request_id,customer_id,proposal_number,title,description,total_cents,status,valid_until,created_by) VALUES(?,?,?,?,?,?,?,'draft',?,?)")
+      .bind(id,text(b?.quoteRequestId,80)||null,customerId,number,title,text(b?.description,5000),total,text(b?.validUntil,10)||null,user.id).run();
+    await audit(env,user.id,"service_proposal.create","service_proposal",id,{number,total},request);
+    return json({ok:true,id,proposalNumber:number},201);
+  }
+  const proposalMatch=path.match(/^admin\/service-proposals\/([a-f0-9-]+)$/i);
+  if(proposalMatch&&method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
+    const b=await requireBody(request),status=text(b?.status,30);
+    if(!["draft","sent","approved","rejected","expired","cancelled"].includes(status))return json({error:"Status de proposta inválido."},400);
+    const result=await env.DB.prepare("UPDATE service_proposals SET status=?,approved_at=CASE WHEN ?='approved' THEN CURRENT_TIMESTAMP ELSE approved_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(status,status,proposalMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"Proposta não encontrada."},404);
+    await audit(env,user.id,"service_proposal.status","service_proposal",proposalMatch[1],{status},request);
+    return json({ok:true});
+  }
+  if(path==="admin/service-contracts"&&method==="GET"){
+    if(!await requireBusinessPermission(env,user,"service_contracts","view"))return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare("SELECT c.*,u.name AS customer_name FROM service_contracts c JOIN customers u ON u.id=c.customer_id ORDER BY CASE c.status WHEN 'active' THEN 0 ELSE 1 END,c.next_due_date,c.created_at DESC LIMIT 500").all();
+    return json({contracts:results});
+  }
+  if(path==="admin/service-contracts"&&method==="POST"){
+    if(!await requireBusinessPermission(env,user,"service_contracts","manage"))return json({error:"Permissão insuficiente."},403);
+    const b=await requireBody(request),customerId=text(b?.customerId,80),title=text(b?.title,180),cycle=text(b?.billingCycle,20),amount=Math.round(Number(b?.amountCents)||0),start=text(b?.startDate,10);
+    if(!customerId||!title||!["monthly","yearly","one_time"].includes(cycle)||amount<0||!Number.isSafeInteger(amount)||!/^\\d{4}-\\d{2}-\\d{2}$/.test(start))return json({error:"Informe cliente, título, periodicidade, valor e data inicial válidos."},400);
+    if(!await env.DB.prepare("SELECT id FROM customers WHERE id=?").bind(customerId).first())return json({error:"Cliente não encontrado."},404);
+    const number="CTR-"+new Date().toISOString().slice(0,10).replace(/-/g,"")+"-"+crypto.randomUUID().slice(0,6).toUpperCase(),id=randomId();
+    await env.DB.prepare("INSERT INTO service_contracts(id,customer_id,proposal_id,contract_number,title,scope_description,billing_cycle,amount_cents,start_date,end_date,next_due_date,renewal_type,status,sla_json,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(id,customerId,text(b?.proposalId,80)||null,number,title,text(b?.scopeDescription,5000),cycle,amount,start,text(b?.endDate,10)||null,text(b?.nextDueDate,10)||start,["automatic","manual"].includes(b?.renewalType)?b.renewalType:"manual",["draft","active"].includes(b?.status)?b.status:"draft",JSON.stringify(b?.sla&&typeof b.sla==="object"?b.sla:{}),text(b?.notes,3000),user.id).run();
+    await audit(env,user.id,"service_contract.create","service_contract",id,{number,cycle,amount},request);
+    return json({ok:true,id,contractNumber:number},201);
+  }
+  const contractMatch=path.match(/^admin\/service-contracts\/([a-f0-9-]+)$/i);
+  if(contractMatch&&method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"service_contracts","manage"))return json({error:"Permissão insuficiente."},403);
+    const b=await requireBody(request),status=text(b?.status,30);
+    if(!["draft","active","suspended","expired","cancelled"].includes(status))return json({error:"Status de contrato inválido."},400);
+    const result=await env.DB.prepare("UPDATE service_contracts SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(status,contractMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"Contrato não encontrado."},404);
+    await audit(env,user.id,"service_contract.status","service_contract",contractMatch[1],{status},request);
+    return json({ok:true});
+  }
+  if(path==="admin/service-orders"&&method==="GET"){
+    if(!await requireBusinessPermission(env,user,"service_orders","view"))return json({error:"Permissão insuficiente."},403);
+    const {results=[]}=await env.DB.prepare("SELECT o.*,c.name AS customer_name,s.name AS service_name FROM service_orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN wog_services s ON s.id=o.service_id ORDER BY CASE o.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,o.created_at DESC LIMIT 500").all();
+    return json({orders:results});
+  }
+  if(path==="admin/service-orders"&&method==="POST"){
+    if(!await requireBusinessPermission(env,user,"service_orders","manage"))return json({error:"Permissão insuficiente."},403);
+    const b=await requireBody(request),customerId=text(b?.customerId,80),title=text(b?.title,180);
+    if(!customerId||!title||!await env.DB.prepare("SELECT id FROM customers WHERE id=?").bind(customerId).first())return json({error:"Selecione um cliente existente e informe o título."},400);
+    const number="OS-"+new Date().toISOString().slice(0,10).replace(/-/g,"")+"-"+crypto.randomUUID().slice(0,6).toUpperCase(),id=randomId(),status=["open","diagnosis","awaiting_approval","scheduled","in_progress"].includes(b?.status)?b.status:"open";
+    await env.DB.prepare("INSERT INTO service_orders(id,customer_id,service_id,contract_id,proposal_id,order_number,title,description,status,priority,delivery_mode,scheduled_at,assigned_to,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(id,customerId,text(b?.serviceId,80)||null,text(b?.contractId,80)||null,text(b?.proposalId,80)||null,number,title,text(b?.description,5000),status,["low","normal","high","urgent"].includes(b?.priority)?b.priority:"normal",["remote","onsite","hybrid"].includes(b?.deliveryMode)?b.deliveryMode:"remote",text(b?.scheduledAt,30)||null,text(b?.assignedTo,80)||null,user.id).run();
+    await audit(env,user.id,"service_order.create","service_order",id,{number,customerId},request);
+    return json({ok:true,id,orderNumber:number},201);
+  }
+  const serviceOrderMatch=path.match(/^admin\/service-orders\/([a-f0-9-]+)$/i);
+  if(serviceOrderMatch&&method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"service_orders","manage"))return json({error:"Permissão insuficiente."},403);
+    const b=await requireBody(request),status=text(b?.status,30),allowed=["open","diagnosis","awaiting_approval","scheduled","in_progress","completed","cancelled"];
+    if(!allowed.includes(status))return json({error:"Status de ordem de serviço inválido."},400);
+    const result=await env.DB.prepare("UPDATE service_orders SET status=?,completion_notes=COALESCE(?,completion_notes),completed_at=CASE WHEN ?='completed' THEN CURRENT_TIMESTAMP ELSE completed_at END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(status,b?.completionNotes===undefined?null:text(b.completionNotes,4000),status,serviceOrderMatch[1]).run();
+    if(!result.meta?.changes)return json({error:"Ordem de serviço não encontrada."},404);
+    await audit(env,user.id,"service_order.status","service_order",serviceOrderMatch[1],{status},request);
+    return json({ok:true});
   }
 
   // V5.2.0 — Financeiro gerencial. Não duplica transações de gateways.
