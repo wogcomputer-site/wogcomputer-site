@@ -1524,7 +1524,7 @@ async function route(request, env) {
         VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?,?,?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}),shippingMethod==='melhor_envio'?Number(body.shipping.serviceId):null,recipientDocumentEnc,recipientDocumentType)
     ];
     if(shippingMethod==='melhor_envio'&&address){
-      const postalCode=text(address.postalCode||address.postal_code,9).replace(/\\D/g,"");
+      const postalCode=text(address.postalCode||address.postal_code,9).replace(/\D/g,"");
       statements.push(env.DB.prepare(`INSERT INTO customer_addresses(id,customer_id,recipient,postal_code,street,number,complement,district,city,state,is_default)
         SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=?) THEN 0 ELSE 1 END
         WHERE NOT EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=? AND postal_code=? AND street=? AND number=?)`)
@@ -2079,7 +2079,7 @@ async function route(request, env) {
       taxpayerIndicator=["contributor","exempt","non_contributor"].includes(body.taxpayerIndicator)?body.taxpayerIndicator:(oldProfile?.taxpayer_indicator||null);
     if(personType==="company"&&!legalName)return json({error:"Informe a razão social para pessoa jurídica."},400);
     let documentEnc=oldProfile?.document_enc||null,documentHash=oldProfile?.document_hash||null,documentMasked=oldProfile?.document_masked||null,documentType=oldProfile?.document_type||null;
-    const digits=String(body.document||"").replace(/\\D/g,"");
+    const digits=String(body.document||"").replace(/\D/g,"");
     if(digits){if(!isValidCpfCnpj(digits))return json({error:"CPF/CNPJ inválido."},400);if(!env.WOG_PII_ENCRYPTION_KEY)return json({error:"Chave de proteção fiscal não configurada."},503);documentType=digits.length===11?"cpf":"cnpj";documentEnc=await wogPiiEncrypt(env,digits);documentHash=await sha256(digits);documentMasked=digits.length===11?digits.replace(/^(\\d{3})\\d{6}(\\d{2})$/,"$1.***.***-$2"):digits.replace(/^(\\d{2})\\d{8}(\\d{4})$/,"$1.****.****/$2");}
     await env.DB.prepare("UPDATE customers SET name=?,email=?,phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(name,account?existing.email:email,phone,id).run();
     await env.DB.prepare(`INSERT INTO customer_profiles(customer_id,person_type,document_type,document_enc,document_hash,document_masked,legal_name,trade_name,state_registration,municipal_registration,taxpayer_indicator)
@@ -2144,7 +2144,7 @@ async function route(request, env) {
       }
     }
     const cepCandidates=[address.postalCode,address.postal_code,address.zipCode,address.zip_code,address.cep,address.zip,address.zipcode,address.address?.postalCode,address.destination?.postalCode,address.shipping?.postalCode];
-    const postalCode=cepCandidates.map(v=>String(v||"").replace(/\\D/g,"")).find(v=>v.length===8)||"";
+    const postalCode=cepCandidates.map(v=>String(v||"").replace(/\D/g,"")).find(v=>v.length===8)||"";
     return json({order:{id:order.id,order_number:order.order_number,payment_status:order.payment_status,shipping_method:order.shipping_method,shipping_service_id:order.shipping_service_id},
       customer:{name:order.name,email:order.email,phone:order.phone},address:{...address,postalCode:postalCode||address.postalCode||""},
       package:{weightKg:weightGrams===null?null:Number((weightGrams/1000).toFixed(3)),...packageDimensions},
@@ -3202,7 +3202,7 @@ async function route(request, env) {
     await audit(env,user.id,"service_quote.status","service_quote_request",quoteMatch[1],{status},request);
     return json({ok:true});
   }
-  const quoteConvertMatch=path.match(/^admin\/service-quote-requests\/([a-f0-9-]+)\\/convert-customer$/i);
+  const quoteConvertMatch=path.match(/^admin\/service-quote-requests\/([a-f0-9-]+)\/convert-customer$/i);
   if(quoteConvertMatch&&method==="POST"){
     if(!await requireBusinessPermission(env,user,"service_quotes","manage"))return json({error:"Permissão insuficiente."},403);
     const quote=await env.DB.prepare("SELECT * FROM service_quote_requests WHERE id=?").bind(quoteConvertMatch[1]).first();
@@ -3211,7 +3211,7 @@ async function route(request, env) {
     let customer=await env.DB.prepare("SELECT id FROM customers WHERE lower(email)=? ORDER BY created_at DESC LIMIT 1").bind(quote.customer_email.toLowerCase()).first();
     if(!customer){const id=randomId();await env.DB.prepare("INSERT INTO customers(id,name,email,phone,status) VALUES(?,?,?,?, 'active')").bind(id,quote.customer_name,quote.customer_email,quote.customer_phone).run();customer={id};}
     await env.DB.prepare("UPDATE service_quote_requests SET customer_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(customer.id,quote.id).run();
-    const digits=String(quote.customer_phone||"").replace(/\\D/g,""),phoneE164=String(quote.customer_phone||"").startsWith("+")?"+"+digits:(digits.length>=10&&digits.length<=11?"+55"+digits:"+"+digits);
+    const digits=String(quote.customer_phone||"").replace(/\D/g,""),phoneE164=String(quote.customer_phone||"").startsWith("+")?"+"+digits:(digits.length>=10&&digits.length<=11?"+55"+digits:"+"+digits);
     if(digits.length>=10&&digits.length<=15)await env.DB.prepare("INSERT INTO crm_contacts(id,customer_id,phone_e164,display_name) VALUES(?,?,?,?) ON CONFLICT(phone_e164) DO UPDATE SET customer_id=excluded.customer_id,updated_at=CURRENT_TIMESTAMP").bind(randomId(),customer.id,phoneE164,quote.customer_name).run();
     await audit(env,user.id,"service_quote.convert_customer","customer",customer.id,{quoteId:quote.id,email:quote.customer_email},request);
     return json({ok:true,customerId:customer.id});
