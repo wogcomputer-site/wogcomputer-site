@@ -8,7 +8,7 @@ python3 - <<'PYCODE'
 from pathlib import Path
 api=Path('functions/api/[[path]].js').read_text(encoding='utf-8')
 admin=Path('admin/modules-v520.js').read_text(encoding='utf-8')
-assert 'supplierProductDropshipMatch' in api and 'dropship
+assert 'supplierProductDropshipMatch' in api
 assert 'last_stock_sync_at' in api and '30*60*1000' in api
 assert 'supplier_order_fulfillments' in api and 'supplier_order_fulfillment_items' in api
 assert 'reservationChecks' in api and 'dropshipReady' in api
