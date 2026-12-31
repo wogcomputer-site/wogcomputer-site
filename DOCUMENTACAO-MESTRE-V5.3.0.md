@@ -139,3 +139,18 @@ Arquivo: `database/migrations-v5/0020_services_catalog_proposal_document.sql`.
 - O módulo de catálogo e propostas é exclusivo do painel autenticado e respeita a permissão `service_quotes` / `services`.
 - Não altera a `main`, produção, D1 Production, pagamentos ou número WhatsApp.
 - Não automatiza cobrança recorrente; a proposta é um documento comercial e o contrato permanece no módulo existente.
+
+
+## 12. Importação controlada CJdropshipping e precificação — homologação
+
+- O teste de frete CJ para produto real e destino brasileiro foi realizado anteriormente; não repetir autenticação, consulta global, detalhes/variantes nem cotação de frete como pré-requisitos.
+- Produto usado no teste anterior: CJPB1102964, duas variantes Black/Grey 80x40x2cm, preço informado de US$ 7,33 e inventário CN consultado.
+- A cotação anterior retornou opções como CJPacket BR Sensitive (US$ 20,94), Eub Special Line (US$ 22,25), Latin America Cream (US$ 22,94), Postal (US$ 25,12) e PostNL (US$ 29,09). Os valores são referências da cotação registrada e não devem ser tratados como frete atual garantido.
+- A interface de detalhes CJ permite selecionar variantes, selecionar a opção de frete cotada, escolher uma categoria existente da WOG e informar câmbio USD/BRL e margem bruta desejada.
+- A prévia calcula custo estimado (produto + frete total selecionado) convertido para BRL e preço sugerido pela fórmula de margem bruta: custo / (1 - margem).
+- A rota autenticada POST /api/admin/supplier-integrations/:id/products/:productId/import importa somente variantes selecionadas, consulta novamente os detalhes oficiais da CJ, cria produto/variantes e vínculo em supplier_products, registra custo, moeda, estoque remoto e identificadores externos.
+- A importação é idempotente por fornecedor + produto externo + variante externa; não duplica vínculos já existentes.
+- Produtos importados ficam inicialmente com status indisponivel, estoque local zero e dropship_enabled=0. Não são publicados/ativados automaticamente nem autorizados para fulfillment automático.
+- O fluxo não altera estoque local, não reserva estoque no carrinho e não envia pedidos à CJ. Sincronização de estoque, ativação comercial, tributos/tarifas, revisão de margem e fulfillment permanecem etapas posteriores.
+- O câmbio e a margem são informados pelo operador; o cálculo não inclui automaticamente tributos, tarifas de pagamento, despesas operacionais ou variação cambial futura.
+- Alterações implementadas em homologação no commit 186efbbf1a28b7d2808a7d2bc0927a9b705df92c. CI estático/banco isolado e Cloudflare Pages concluídos com sucesso. Não houve alteração em main, D1 Production ou secrets.
