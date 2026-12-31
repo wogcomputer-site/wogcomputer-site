@@ -2925,12 +2925,20 @@ async function route(request, env) {
   // Cotação cambial USD/BRL para formação de preço de importação CJ.
   if(path==="admin/exchange-rates/usd-brl" && method==="GET"){
     if(!await requireBusinessPermission(env,user,"supplier_integrations","view")) return json({error:"Permissão insuficiente."},403);
-    const response=await fetch("https://economia.awesomeapi.com.br/json/last/USD-BRL",{headers:{Accept:"application/json"}});
-    if(!response.ok) return json({error:"Fonte cambial indisponível no momento."},502);
-    const payload=await response.json(),quote=payload?.USDBRL;
-    const rate=Number(quote?.bid);
-    if(!Number.isFinite(rate)||rate<=0) return json({error:"A fonte cambial retornou uma cotação inválida."},502);
-    return json({currency:"USD/BRL",rate,source:"AwesomeAPI",quotedAt:quote.create_date||null});
+    const providers=[
+      {name:"AwesomeAPI",url:"https://economia.awesomeapi.com.br/json/last/USD-BRL",read:data=>({rate:Number(data?.USDBRL?.bid),quotedAt:data?.USDBRL?.create_date||null})},
+      {name:"Frankfurter / Banco Central Europeu",url:"https://api.frankfurter.app/latest?from=USD&to=BRL",read:data=>({rate:Number(data?.rates?.BRL),quotedAt:data?.date||null})}
+    ];
+    for(const provider of providers){
+      try{
+        const response=await fetch(provider.url,{headers:{Accept:"application/json"},signal:AbortSignal.timeout(7000)});
+        if(!response.ok)continue;
+        const quote=provider.read(await response.json());
+        if(Number.isFinite(quote.rate)&&quote.rate>0)
+          return json({currency:"USD/BRL",rate:quote.rate,source:provider.name,quotedAt:quote.quotedAt});
+      }catch{}
+    }
+    return json({error:"Fontes cambiais indisponíveis no momento. Informe a cotação manualmente."},502);
   }
 
   // WOG V5.3.0 — Integrações e operação de dropshipping.
