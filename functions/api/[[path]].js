@@ -63,6 +63,51 @@ function isValidCpfCnpj(value){
   return false;
 }
 function text(v, max = 5000) { return String(v ?? "").trim().slice(0, max); }
+function cleanCjDescription(value, max = 8000) {
+  const translations = [
+    [/Connection method to the compute:?/gi, "Conexão com o computador:"],
+    [/The keyboard is wireless, and the mouse is also wireless/gi, "Teclado e mouse sem fio"],
+    [/Optoelectronic resolution:?/gi, "Resolução óptica:"],
+    [/Line length:?/gi, "Comprimento do cabo:"],
+    [/Packaging dimensions:?/gi, "Dimensões da embalagem:"],
+    [/Carton dimensions:?/gi, "Dimensões da caixa:"],
+    [/Gross weight per carton:?/gi, "Peso bruto por caixa:"],
+    [/Gross weight per unit:?/gi, "Peso bruto por unidade:"],
+    [/Quantity per carton:?/gi, "Quantidade por caixa:"],
+    [/Wireless keyboard and mouse combo/gi, "Conjunto de teclado e mouse sem fio"],
+    [/Suitable for gaming, office and home use/gi, "Indicado para jogos, escritório e uso doméstico"],
+    [/USB desktop set/gi, "Conjunto USB para computador"],
+    [/In stock/gi, "Disponível no fornecedor"],
+    [/Color:?/gi, "Cor:"],
+    [/Material:?/gi, "Material:"],
+    [/Size:?/gi, "Tamanho:"],
+    [/Weight:?/gi, "Peso:"]
+  ];
+  let result = String(value ?? "")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<img\b[^>]*>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, "\n")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&").replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/[ \t\f\v]+/g, " ")
+    .replace(/\s*\n\s*/g, "\n")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
+  for (const [pattern, replacement] of translations) result = result.replace(pattern, replacement);
+  return result.slice(0, max);
+}
+function localizeCjProductName(value) {
+  const name = text(value, 200);
+  if (/KP-J452/i.test(name) && /keyboard/i.test(name) && /mouse/i.test(name))
+    return "Kit Teclado e Mouse sem Fio KP-J452 – USB para Computador";
+  return name;
+}
+
 function slugify(v) {
   return text(v, 180).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 90);
@@ -3126,7 +3171,7 @@ async function route(request, env) {
       if(!response.ok||(result?.result!==true&&result?.success!==true))throw new Error("CJ_DETAIL_"+String(result?.code||response.status));
       const p=result?.data||{},variants=Array.isArray(p.stanProducts)?p.stanProducts:[];
       const inventory=Array.isArray(p.variantInventory)?p.variantInventory:[];
-      const productName=text(p.nameen||p.name,200);
+      const productName=localizeCjProductName(p.nameen||p.name),supplierDescription=cleanCjDescription(p.description,8000);
       if(!productName||!variants.length)return json({error:"A CJ não retornou dados válidos ou variantes para este produto."},422);
       const selectedMap=new Map(selected.map(v=>[text(v.variantId,200),v]));
       const rows=variants.filter(v=>selectedMap.has(String(v.id||"")));
@@ -3138,7 +3183,7 @@ async function route(request, env) {
       const statements=[];
       if(!already){
         statements.push(env.DB.prepare("INSERT INTO products(id,category_id,name,slug,manufacturer,short_description,description,condition,status,is_indexable,import_source,import_reference_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(localProductId,categoryId,productName,slug,"CJdropshipping",text(p.description,500)||"Produto importado do catálogo CJdropshipping.",text(p.description,8000),"novo","indisponivel",0,"cj_dropshipping",JSON.stringify({provider:"cj_dropshipping",externalProductId:productId,source:"official_api"})));
+          .bind(localProductId,categoryId,productName,slug,"CJdropshipping",supplierDescription.slice(0,500)||"Kit importado do catálogo CJdropshipping. Consulte as características e especificações abaixo.",supplierDescription||"Produto importado do catálogo CJdropshipping. Consulte nossa equipe para mais informações.","novo","indisponivel",0,"cj_dropshipping",JSON.stringify({provider:"cj_dropshipping",externalProductId:productId,source:"official_api"})));
         if(text(p.bigimg,1000))statements.push(env.DB.prepare("INSERT INTO product_images(product_id,image_url,alt_text,image_type,sort_order) VALUES(?,?,?,?,0)").bind(localProductId,text(p.bigimg,1000),productName,"main"));
       }
       let imported=0,skipped=0;
