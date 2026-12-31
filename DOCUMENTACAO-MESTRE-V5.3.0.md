@@ -178,3 +178,17 @@ Arquivo: `database/migrations-v5/0020_services_catalog_proposal_document.sql`.
 - Na atualização de produto já importado, se `supplier_products.variant_id` estiver vazio, tenta resolver a variante local pela SKU gerada e depois pelo `externalVariantId` nos atributos. Só complementa registros quando encontra uma correspondência única; não cria duplicatas nem associa variantes ambíguas.
 - A descrição original limpa da CJ é anexada ao cadastro existente como referência de origem sem apagar a descrição manual. O painel mostra a descrição original e a versão com rótulos técnicos em português, além de separar peso de produto, peso de embalagem, dimensões de produto, embalagem e caixa.
 - O preço da variante é mostrado como preço-base CJ em USD e só é rotulado como preço por unidade quando `productUnit` ou `variantUnit` estiver informado. `Quantity per carton` descreve quantidade logística por caixa e não é usada para inferir o preço da caixa.
+
+
+## Correção de qualidade de dados CJ — 31/12/2026
+
+Correção incremental na homologação para produtos CJ já vinculados e importações futuras:
+
+- Ao reprocessar uma variante já vinculada, o backfill resolve a variante local pelo vínculo existente, SKU externo ou atributo com ID externo; quando o produto possui somente uma variante local, permite essa associação inequívoca.
+- Peso e dimensões de transporte da variante são gravados apenas a partir de valores positivos retornados pela variante CJ. Dimensões de caixa/embalagem não são utilizadas como dimensões individuais.
+- Após a gravação, o backend relê os campos logísticos para verificar o resultado antes de informar o backfill como concluído.
+- A descrição curta e completa de produtos já vinculados é reconstruída com texto limpo e rótulos em português, sem HTML visível. A descrição original CJ e os dados de embalagem permanecem em `import_reference_json` como metadados internos para auditoria e conferência, não como conteúdo público.
+- A unidade comercial continua explicitamente pendente quando a CJ não a informa; quantidade por caixa, peso bruto de caixa e dimensões externas não autorizam inferir preço por unidade ou por caixa.
+- A importação continua sem duplicar variantes, com estoque local zero e status indisponível até validação e liberação manual.
+
+Esta alteração não aplica migrations, não altera D1 Production e não altera a branch `main`. Requer validação funcional em Preview para confirmar os dados reais retornados pela CJ e o preenchimento do formulário administrativo.
