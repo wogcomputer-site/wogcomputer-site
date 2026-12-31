@@ -1423,7 +1423,38 @@ async function route(request, env) {
               AND julianday('now')-julianday(sp.last_stock_sync_at)<= (30.0/1440.0)
           )
         ) THEN 1 ELSE 0 END AS available,
-        (SELECT image_url FROM product_images i WHERE i.product_id=p.id ORDER BY sort_order,id LIMIT 1) AS image_url
+        (SELECT image_url FROM product_images i WHERE i.product_id=p.id ORDER BY sort_order,id LIMIT 1) AS image_url,
+        (SELECT sp.id FROM supplier_products sp
+          JOIN suppliers su ON su.id=sp.supplier_id AND su.status='active'
+          JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id
+            AND si.provider_code='cj_dropshipping' AND si.status='connected'
+          WHERE sp.variant_id=v.id AND sp.dropship_enabled=1
+          ORDER BY COALESCE(sp.last_stock_sync_at,'') DESC LIMIT 1) AS supplier_product_id,
+        (SELECT sp.external_product_id FROM supplier_products sp
+          JOIN suppliers su ON su.id=sp.supplier_id AND su.status='active'
+          JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id
+            AND si.provider_code='cj_dropshipping' AND si.status='connected'
+          WHERE sp.variant_id=v.id AND sp.dropship_enabled=1
+          ORDER BY COALESCE(sp.last_stock_sync_at,'') DESC LIMIT 1) AS external_product_id,
+        (SELECT sp.external_variant_id FROM supplier_products sp
+          JOIN suppliers su ON su.id=sp.supplier_id AND su.status='active'
+          JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id
+            AND si.provider_code='cj_dropshipping' AND si.status='connected'
+          WHERE sp.variant_id=v.id AND sp.dropship_enabled=1
+          ORDER BY COALESCE(sp.last_stock_sync_at,'') DESC LIMIT 1) AS external_variant_id,
+        (SELECT sp.min_stock_buffer FROM supplier_products sp
+          JOIN suppliers su ON su.id=sp.supplier_id AND su.status='active'
+          JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id
+            AND si.provider_code='cj_dropshipping' AND si.status='connected'
+          WHERE sp.variant_id=v.id AND sp.dropship_enabled=1
+          ORDER BY COALESCE(sp.last_stock_sync_at,'') DESC LIMIT 1) AS min_stock_buffer,
+        (SELECT sp.last_stock_sync_at FROM supplier_products sp
+          JOIN suppliers su ON su.id=sp.supplier_id AND su.status='active'
+          JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id
+            AND si.provider_code='cj_dropshipping' AND si.status='connected'
+          WHERE sp.variant_id=v.id AND sp.dropship_enabled=1
+          ORDER BY COALESCE(sp.last_stock_sync_at,'') DESC LIMIT 1) AS last_stock_sync_at,
+        v.attributes_json
       FROM products p
       JOIN categories c ON c.id=p.category_id
       LEFT JOIN categories pc ON pc.id=c.parent_id
