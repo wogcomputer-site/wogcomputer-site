@@ -167,3 +167,5 @@ Arquivo: `database/migrations-v5/0020_services_catalog_proposal_document.sql`.
 - Importações permanecem idempotentes, com estoque local zero, status indisponível e dropship_enabled=0. Nenhum pedido ou pagamento é enviado à CJ.
 
 - Ao reprocessar uma variante CJ já vinculada, a integração complementa somente peso/dimensões ausentes e o modelo quando disponível, preserva descrições manuais existentes e acrescenta um bloco explicativo de unidade comercial/caixa; a operação é auditada e não cria duplicatas.
+
+- O texto técnico de origem CJ passa por tradução local de rótulos e expressões técnicas comuns para português brasileiro (sem serviço externo ou credencial); valores, códigos, medidas e trechos desconhecidos são preservados. A tradução local é assistiva, não substitui revisão comercial do produto.

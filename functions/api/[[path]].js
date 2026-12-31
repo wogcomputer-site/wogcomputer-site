@@ -90,6 +90,41 @@ function parseCjPackagingInfo(description) {
     cartonDimensionsRaw:cartonDimensions,productPackagingDimensionsRaw:productPackagingDimensions,
     cartonDimensionsSource:cartonDimensions?"description":"not_provided"};
 }
+function translateCjDescription(value) {
+  const rules=[
+    [/Connection method to the computer\s*:/gi,"Conexão com o computador:"],
+    [/The keyboard is wireless, and the mouse is also wireless/gi,"Teclado e mouse sem fio."],
+    [/Optoelectronic resolution\s*:/gi,"Resolução óptica:"],
+    [/Line length\s*:/gi,"Comprimento do cabo:"],
+    [/Packaging dimensions\s*:/gi,"Dimensões da embalagem do produto:"],
+    [/Carton dimensions\s*:/gi,"Dimensões da caixa de transporte:"],
+    [/Gross weight per carton\s*:/gi,"Peso bruto por caixa:"],
+    [/Gross weight per unit\s*:/gi,"Peso bruto por unidade:"],
+    [/Net weight\s*:/gi,"Peso líquido:"],
+    [/Quantity per carton\s*:/gi,"Quantidade por caixa:"],
+    [/Product dimensions\s*:/gi,"Dimensões do produto:"],
+    [/Package weight\s*:/gi,"Peso da embalagem:"],
+    [/Gross weight\s*:/gi,"Peso bruto:"],
+    [/Color\s*:/gi,"Cor:"],
+    [/Size\s*:/gi,"Tamanho:"],
+    [/Material\s*:/gi,"Material:"],
+    [/Wireless keyboard and mouse/gi,"Teclado e mouse sem fio"],
+    [/Wireless keyboard/gi,"Teclado sem fio"],
+    [/Wireless mouse/gi,"Mouse sem fio"],
+    [/Wireless/gi,"Sem fio"],
+    [/Bluetooth connection/gi,"Conexão Bluetooth"],
+    [/USB connection/gi,"Conexão USB"],
+    [/Optical resolution/gi,"Resolução óptica"],
+    [/Battery type/gi,"Tipo de bateria"],
+    [/Battery life/gi,"Duração da bateria"],
+    [/Package contents/gi,"Conteúdo da embalagem"],
+    [/Operating system/gi,"Sistema operacional"],
+    [/Plug and play/gi,"Instalação automática (plug and play)"]
+  ];
+  let output=String(value||"");
+  for(const [pattern,replacement] of rules)output=output.replace(pattern,replacement);
+  return output.replace(/[ \t]+\n/g,"\n").replace(/\n{3,}/g,"\n\n").trim();
+}
 function cjNumber(value, divisor = 1) {
   if (value === null || value === undefined || value === "") return null;
   const raw = String(value).trim();
@@ -3117,8 +3152,9 @@ async function route(request, env) {
       if(!response.ok||(result?.result!==true&&result?.success!==true))throw new Error("CJ_DETAIL_"+String(result?.code||response.status));
       const p=result?.data||{},variants=Array.isArray(p.stanProducts)?p.stanProducts:(Array.isArray(p.variants)?p.variants:[]);
       const inventory=Array.isArray(p.variantInventory)?p.variantInventory:[];
-      const productDescription=cleanCjDescription(p.description,8000);
-      const packagingInfo=parseCjPackagingInfo(productDescription);
+      const sourceDescription=cleanCjDescription(p.description,8000);
+      const packagingInfo=parseCjPackagingInfo(sourceDescription);
+      const productDescription=translateCjDescription(sourceDescription);
       const mappedVariants=variants.map(v=>{
         const variantId=text(v.id||v.vid,200);
         const inv=inventory.find(x=>String(x.vid||"")===variantId);
@@ -3172,8 +3208,9 @@ async function route(request, env) {
       const p=result?.data||{},variants=Array.isArray(p.stanProducts)?p.stanProducts:(Array.isArray(p.variants)?p.variants:[]);
       const inventory=Array.isArray(p.variantInventory)?p.variantInventory:[];
       const productName=text(p.nameEn||p.nameen||p.name,200),unit=text(p.unit||p.productUnit,40);
-      const productDescription=cleanCjDescription(p.description,8000);
-      const packagingInfo=parseCjPackagingInfo(productDescription);
+      const sourceDescription=cleanCjDescription(p.description,8000);
+      const packagingInfo=parseCjPackagingInfo(sourceDescription);
+      const productDescription=translateCjDescription(sourceDescription);
       if(!productName||!variants.length)return json({error:"A CJ não retornou dados válidos ou variantes para este produto."},422);
       const selectedMap=new Map(selected.map(v=>[text(v.variantId,200),v]));
       const rows=variants.filter(v=>selectedMap.has(String(v.id||v.vid||"")));
