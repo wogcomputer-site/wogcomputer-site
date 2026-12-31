@@ -73,9 +73,22 @@ function cleanCjDescription(value, max = 8000) {
     .replace(/&nbsp;|&#160;/gi, " ")
     .replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
     .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#(\d+);/g, (_, n) => {const cp=Number(n);return cp>0&&cp<=0x10ffff?String.fromCodePoint(cp):" ";})
     .replace(/[ \t\f\v]+/g, " ").replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
+}
+function parseCjPackagingInfo(description) {
+  const source=String(description||"");
+  const first=(pattern)=>{const m=source.match(pattern);return m?text(m[1],120):null;};
+  const weightGrams=(raw)=>{if(!raw)return null;const m=raw.match(/([0-9]+(?:[.,][0-9]+)?)\s*(kg|g)\b/i);if(!m)return null;const n=Number(m[1].replace(",","."));return Math.round(n*(m[2].toLowerCase()==="kg"?1000:1));};
+  const quantity=first(/quantity\s+per\s+carton\s*[:：]?\s*(\d+)/i);
+  const cartonGross=first(/gross\s+weight\s+per\s+carton\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i);
+  const unitGross=first(/gross\s+weight\s+per\s+unit\s*[:：]?\s*([0-9.,]+\s*(?:kg|g))/i);
+  const cartonDimensions=first(/carton\s+dimensions\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i);
+  const productPackagingDimensions=first(/packaging\s+dimensions\s*[:：]?\s*([0-9.,*x×\s]+\s*(?:mm|cm)?)/i);
+  return {quantityPerCarton:quantity?Number(quantity):null,cartonGrossWeightGrams:weightGrams(cartonGross),unitGrossWeightGrams:weightGrams(unitGross),
+    cartonDimensionsRaw:cartonDimensions,productPackagingDimensionsRaw:productPackagingDimensions,
+    cartonDimensionsSource:cartonDimensions?"description":"not_provided"};
 }
 function cjNumber(value, divisor = 1) {
   if (value === null || value === undefined || value === "") return null;
@@ -3105,6 +3118,7 @@ async function route(request, env) {
       const p=result?.data||{},variants=Array.isArray(p.stanProducts)?p.stanProducts:(Array.isArray(p.variants)?p.variants:[]);
       const inventory=Array.isArray(p.variantInventory)?p.variantInventory:[];
       const productDescription=cleanCjDescription(p.description,8000);
+      const packagingInfo=parseCjPackagingInfo(productDescription);
       const mappedVariants=variants.map(v=>{
         const variantId=text(v.id||v.vid,200);
         const inv=inventory.find(x=>String(x.vid||"")===variantId);
@@ -3123,7 +3137,7 @@ async function route(request, env) {
         model:text(p.model||p.productModel,120),unit,unitPriceMeaning:unit?"Preço CJ por unidade comercial informada ("+unit+").":"Unidade comercial não informada pela CJ; confirmar antes de vender.",
         imageUrl:text(p.bigimg||p.bigImage||p.productImage,1000),description:productDescription,category:text(p.category||p.categoryName,300),
         priceUsd:Number(p.nowPrice??p.sellprice??p.sellPrice??0)||0,weightGrams:cjNumber(p.weight),packageWeightGrams:cjNumber(p.packWeight),
-        packageWeightIsRange:Boolean(String(p.packWeight||"").includes("-")),packaging:text(p.packingEn||p.packing,300),
+        packageWeightIsRange:Boolean(String(p.packWeight||"").includes("-")),packaging:text(p.packingEn||p.packing,300),packagingInfo,
         productUnit:unit,saleStatus:text(p.saleStatus,20),variants:mappedVariants}});
     }catch(error){
       const errorCode=String(error?.message||"CJ_DETAIL_FAILED").slice(0,80);
@@ -3159,6 +3173,7 @@ async function route(request, env) {
       const inventory=Array.isArray(p.variantInventory)?p.variantInventory:[];
       const productName=text(p.nameEn||p.nameen||p.name,200),unit=text(p.unit||p.productUnit,40);
       const productDescription=cleanCjDescription(p.description,8000);
+      const packagingInfo=parseCjPackagingInfo(productDescription);
       if(!productName||!variants.length)return json({error:"A CJ não retornou dados válidos ou variantes para este produto."},422);
       const selectedMap=new Map(selected.map(v=>[text(v.variantId,200),v]));
       const rows=variants.filter(v=>selectedMap.has(String(v.id||v.vid||"")));
@@ -3168,7 +3183,14 @@ async function route(request, env) {
       const slugBase=slugify(productName)||"produto-cj";
       const slug=slugBase+"-"+slugify(productId).slice(-18);
       const packageWeightGrams=cjNumber(p.packWeight);
-      const packagingDescription=packageWeightGrams?"Peso de embalagem informado pela CJ: "+packageWeightGrams+" g (não utilizado como peso unitário).":"Peso da embalagem não informado de forma numérica pela CJ.";
+      const packagingDescription=[
+        packageWeightGrams?"Peso de embalagem informado pela CJ: "+packageWeightGrams+" g (não utilizado como peso unitário).":"",
+        packagingInfo.quantityPerCarton?"Quantidade por caixa informada pela CJ: "+packagingInfo.quantityPerCarton+" unidades (não significa que o preço CJ seja por caixa).":"",
+        packagingInfo.cartonGrossWeightGrams?"Peso bruto da caixa: "+packagingInfo.cartonGrossWeightGrams+" g (não utilizar como peso unitário).":"",
+        packagingInfo.unitGrossWeightGrams?"Peso bruto por unidade informado na descrição: "+packagingInfo.unitGrossWeightGrams+" g.":"",
+        packagingInfo.cartonDimensionsRaw?"Dimensões externas da caixa de transporte: "+packagingInfo.cartonDimensionsRaw+" (não são as dimensões do produto individual).":"",
+        packagingInfo.productPackagingDimensionsRaw?"Dimensões da embalagem do produto: "+packagingInfo.productPackagingDimensionsRaw+" (não assumir como dimensão da unidade sem validação).":""
+      ].filter(Boolean).join(" ");
       const unitDescription=unit?"Unidade comercial informada pela CJ: "+unit+". O preço da variante é considerado por esta unidade comercial.":"Unidade comercial não informada pela CJ. Confirmar se o preço corresponde a peça, conjunto ou kit antes de liberar a venda.";
       const statements=[];
       if(!already){
