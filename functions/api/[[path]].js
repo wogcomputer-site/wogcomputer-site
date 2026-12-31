@@ -3181,8 +3181,12 @@ async function route(request, env) {
       const already=await env.DB.prepare("SELECT sp.product_id FROM supplier_products sp WHERE sp.supplier_id=? AND sp.external_product_id=? LIMIT 1").bind(integration.supplier_id,productId).first();
       const localProductId=already?.product_id||randomId();
       if(already){
-        await env.DB.prepare("UPDATE products SET model=COALESCE(NULLIF(model,''),?),manufacturer=COALESCE(NULLIF(manufacturer,''),'CJdropshipping'),updated_at=CURRENT_TIMESTAMP WHERE id=?")
-          .bind(text(p.model||p.productModel,120)||null,localProductId).run();
+        const commercialNote=["Dados comerciais e de embalagem CJ:",unit?"Unidade de venda informada pela CJ: "+unit+".":"Unidade de venda não informada pela CJ; confirmar se o preço é por peça, conjunto ou caixa antes de ativar.",
+          packagingInfo.quantityPerCarton?"Quantidade por caixa de transporte: "+packagingInfo.quantityPerCarton+" unidades (não define a unidade do preço).":"",
+          packagingInfo.cartonDimensionsRaw?"Dimensões externas da caixa: "+packagingInfo.cartonDimensionsRaw+" (não usar como dimensão unitária).":"",
+          packagingInfo.cartonGrossWeightGrams?"Peso bruto da caixa: "+packagingInfo.cartonGrossWeightGrams+" g (não usar como peso unitário).":""].filter(Boolean).join(" ");
+        await env.DB.prepare("UPDATE products SET model=COALESCE(NULLIF(model,''),?),manufacturer=COALESCE(NULLIF(manufacturer,''),'CJdropshipping'),description=CASE WHEN instr(COALESCE(description,''),'Dados comerciais e de embalagem CJ:')=0 THEN trim(COALESCE(description,''))||char(10)||char(10)||? ELSE description END,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+          .bind(text(p.model||p.productModel,120)||null,commercialNote,localProductId).run();
       }
       const slugBase=slugify(productName)||"produto-cj";
       const slug=slugBase+"-"+slugify(productId).slice(-18);
@@ -3220,7 +3224,7 @@ async function route(request, env) {
         if(!Number.isFinite(priceUsd)||priceUsd<=0||!Number.isFinite(freightUsd)||freightUsd<0||freightUsd>10000)return json({error:"Preço ou frete inválido em uma das variantes selecionadas."},400);
         const existing=await env.DB.prepare("SELECT id,product_id,variant_id FROM supplier_products WHERE supplier_id=? AND external_product_id=? AND external_variant_id=?").bind(integration.supplier_id,productId,externalVariantId).first();
         if(existing){
-          if(existing.variant_id){
+          if(existing.variant_id&&(weightGrams||heightCm||widthCm||lengthCm)){
             await env.DB.prepare("UPDATE product_variants SET weight_grams=COALESCE(weight_grams,?),package_height_cm=COALESCE(package_height_cm,?),package_width_cm=COALESCE(package_width_cm,?),package_length_cm=COALESCE(package_length_cm,?) WHERE id=?")
               .bind(weightGrams,heightCm,widthCm,lengthCm,existing.variant_id).run();
             updatedExisting++;
