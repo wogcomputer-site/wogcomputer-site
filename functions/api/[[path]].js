@@ -2963,8 +2963,12 @@ async function route(request, env) {
     const page=Math.max(1,Math.min(1000,Number(url.searchParams.get("page")||1)));
     const size=Math.max(1,Math.min(50,Number(url.searchParams.get("size")||20)));
     const keyword=text(url.searchParams.get("q"),100);
-    const params=new URLSearchParams({page:String(page),size:String(size),countryCode:"BR"});
+    // A consulta padrão é global. countryCode é opcional porque, quando fixado em BR,
+    // a CJ retorna somente produtos com inventário no Brasil e pode ocultar o catálogo global.
+    const params=new URLSearchParams({page:String(page),size:String(size)});
     if(keyword)params.set("keyWord",keyword);
+    const countryCode=text(url.searchParams.get("countryCode"),2).toUpperCase();
+    if(/^[A-Z]{2}$/.test(countryCode))params.set("countryCode",countryCode);
     try{
       const authResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})});
       const auth=await authResponse.json().catch(()=>null);
@@ -2972,14 +2976,24 @@ async function route(request, env) {
       if(!authResponse.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_"+String(auth?.code||authResponse.status));
       const response=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/listV2?"+params.toString(),{headers:{"CJ-Access-Token":token}});
       const result=await response.json().catch(()=>null);
-      if(!response.ok||result?.success!==true)throw new Error("CJ_CATALOG_"+String(result?.code||response.status));
+      // A documentação CJ V2 usa result:true; algumas respostas também expõem success:true.
+      if(!response.ok||(result?.result!==true&&result?.success!==true))throw new Error("CJ_CATALOG_"+String(result?.code||response.status));
       const contents=Array.isArray(result?.data?.content)?result.data.content:[];
-      const products=contents.flatMap(group=>Array.isArray(group?.productList)?group.productList:[]).map(p=>({
-        externalProductId:text(p.id,200),sku:text(p.sku||p.spu,100),name:text(p.nameEn,200),
-        imageUrl:text(p.bigImage,1000),priceUsd:Number(p.nowPrice||p.sellPrice||0),
-        stock:Number(p.warehouseInventoryNum||0),category:text(p.threeCategoryName,160),
-        deliveryCycle:text(p.deliveryCycle,40)
-      })).filter(p=>p.externalProductId&&p.name);
+      const products=contents.flatMap(group=>Array.isArray(group?.productList)?group.productList:[]).map(p=>{
+        const rawPrice=p.nowPrice??p.discountPrice??p.sellPrice??0;
+        const rawStock=p.warehouseInventoryNum??p.totalVerifiedInventory??0;
+        const price=Number(rawPrice),stock=Number(rawStock);
+        return {
+          externalProductId:text(p.id||p.pid,200),
+          sku:text(p.sku||p.spu||p.productSku,100),
+          name:text(p.nameEn||p.productNameEn||p.productName,200),
+          imageUrl:text(p.bigImage||p.productImage,1000),
+          priceUsd:Number.isFinite(price)?price:0,
+          stock:Number.isFinite(stock)?stock:0,
+          category:text(p.threeCategoryName||p.categoryName,160),
+          deliveryCycle:text(p.deliveryCycle,40)
+        };
+      }).filter(p=>p.externalProductId&&p.name);
       await audit(env,user.id,"supplier.catalog.search","supplier_integration",id,{provider:"cj_dropshipping",page,size,keyword,resultCount:products.length},request);
       return json({ok:true,page,size,totalRecords:Number(result?.data?.totalRecords||0),totalPages:Number(result?.data?.totalPages||0),products});
     }catch(error){
