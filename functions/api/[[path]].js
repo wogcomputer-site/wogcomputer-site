@@ -3137,6 +3137,13 @@ async function route(request, env) {
   }
 
 
+  if(path==="admin/service-customers" && method==="GET"){
+    const allowed=await requireBusinessPermission(env,user,"service_quotes","view")||await requireBusinessPermission(env,user,"service_contracts","view")||await requireBusinessPermission(env,user,"service_orders","view");
+    if(!allowed)return json({error:"Permissão insuficiente."},403);
+    const q=text(url.searchParams.get("q"),120),like="%"+q+"%";
+    const {results=[]}=await env.DB.prepare("SELECT id,name,email,phone FROM customers WHERE status='active' AND (?='' OR name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 500").bind(q,like,like,like).all();
+    return json({customers:results});
+  }
   // WOG V5.3.0 — Serviços, orçamentos, propostas, contratos e ordens de serviço.
   if(path==="admin/services" && method==="GET"){
     if(!await requireBusinessPermission(env,user,"services","view"))return json({error:"Permissão insuficiente."},403);
