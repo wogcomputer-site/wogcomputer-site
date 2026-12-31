@@ -181,7 +181,6 @@
         try{
           const data=await api("admin/supplier-integrations/"+integration+"/products/"+encodeURIComponent(cjDetail.dataset.cjDetail));
           const p=data.product||{},variants=p.variants||[];
-          try{const cats=await api("store/categories");const select=document.getElementById("v530CjImportCategory");if(select)select.innerHTML="<option value=''>Selecione a categoria</option>"+(cats.categories||[]).map(c=>"<option value='"+esc(c.id)+"'>"+esc(c.name)+"</option>").join("");}catch{const select=document.getElementById("v530CjImportCategory");if(select)select.innerHTML="<option value=''>Não foi possível carregar categorias</option>";}
           detailRoot.dataset.cjProductId=p.productId||cjDetail.dataset.cjDetail;
           detailRoot.innerHTML="<h3>"+esc(p.name||"Produto CJ")+"</h3>"+(p.imageUrl?"<img src='"+esc(p.imageUrl)+"' alt='' style='width:120px;height:120px;object-fit:contain'>":"")+
             "<p><strong>SKU:</strong> "+esc(p.sku||"—")+" · <strong>Categoria:</strong> "+esc(p.category||"—")+" · <strong>Preço base:</strong> "+Number(p.priceUsd||0).toLocaleString("en-US",{style:"currency",currency:"USD"})+"</p>"+
@@ -190,6 +189,19 @@
             "<table><thead><tr><th>Selecionar</th><th>Variante</th><th>SKU</th><th>Preço USD</th><th>Estoque por país</th><th>Origem</th><th>Frete total USD</th><th>Ação</th></tr></thead><tbody>"+
             variants.map(v=>{const origins=(v.inventory||[]).filter(x=>Number(x.quantity)>0);return "<tr><td><input type='checkbox' data-cj-variant-select='"+esc(v.variantId)+"' data-cj-price-usd='"+Number(v.priceUsd||0)+"' aria-label='Selecionar variante'></td><td>"+esc(v.name||"—")+"</td><td>"+esc(v.sku||"—")+"</td><td>"+Number(v.priceUsd||0).toLocaleString("en-US",{style:"currency",currency:"USD"})+"</td><td>"+(v.inventory||[]).map(x=>esc(x.countryCode)+": "+Number(x.quantity||0)+(Number(x.verifiedWarehouse)===1?" (verificado)":"")).join("<br>")+"</td><td><select data-cj-origin='"+esc(v.variantId)+"'>"+origins.map(x=>"<option value='"+esc(x.countryCode)+"'>"+esc(x.countryCode)+" ("+Number(x.quantity)+")</option>").join("")+"</select></td><td><input type='number' min='0' step='0.01' placeholder='Selecione frete' data-cj-freight-value='"+esc(v.variantId)+"' style='width:110px'></td><td><button type='button' data-cj-freight='"+esc(v.variantId)+"' "+(origins.length?"":"disabled")+">Consultar frete BR</button><div id='v530CjFreight-"+esc(v.variantId)+"' class='muted'></div></td></tr>"}).join("")+
             (variants.length?"":"<tr><td colspan='8'>A CJ não retornou variantes para este produto.</td></tr>")+"</tbody></table><div class='panel' style='margin-top:14px'><h4>Importação controlada e formação de preço</h4><div class='grid'><div class='field'><label for='v530CjImportCategory'>Categoria existente na WOG</label><select id='v530CjImportCategory'><option value=''>Carregando categorias...</option></select></div><div class='field'><label for='v530CjExchangeRate'>Câmbio USD/BRL (R$ por US$ 1)</label><input id='v530CjExchangeRate' type='number' min='0.0001' max='100' step='0.0001' placeholder='Informe o câmbio utilizado'></div><div class='field'><label for='v530CjMargin'>Margem bruta desejada (%)</label><input id='v530CjMargin' type='number' min='1' max='85' step='0.1' placeholder='Ex.: 35'></div></div><p class='muted'>O custo estimado considera produto + frete total selecionado, convertido pelo câmbio informado. O preço sugerido é calculado pela margem bruta desejada. O produto será criado como indisponível, com estoque local zero e sem publicação automática.</p><button type='button' class='secondary' data-cj-calc>Calcular preço de venda</button><div id='v530CjPricePreview' class='table-wrap' style='margin-top:10px'></div><button type='button' data-cj-import>Importar variantes selecionadas para a WOG</button><div id='v530CjImportMsg' class='msg' hidden></div></div><p class='muted'>A consulta não altera produtos. Somente ao confirmar a importação as variantes selecionadas serão cadastradas e vinculadas ao fornecedor CJ.</p>";
+          const categorySelect=document.getElementById("v530CjImportCategory");
+          if(categorySelect){
+            try{
+              const cats=await api("store/categories");
+              const categories=Array.isArray(cats.categories)?cats.categories:[];
+              categorySelect.innerHTML="<option value=''>Selecione a categoria</option>"+categories.map(c=>"<option value='"+esc(c.id)+"'>"+esc(c.name)+"</option>").join("");
+              if(!categories.length)categorySelect.innerHTML="<option value=''>Nenhuma categoria disponível</option>";
+            }catch(categoryError){
+              categorySelect.innerHTML="<option value=''>Falha ao carregar categorias</option>";
+              const note=document.createElement("p");note.className="msg error";note.textContent="Não foi possível carregar as categorias da WOG: "+categoryError.message;
+              categorySelect.parentElement.appendChild(note);
+            }
+          }
         }catch(e){detailRoot.innerHTML="<div class='msg error'>"+esc(e.message)+"</div>";}
         finally{cjDetail.disabled=false;}
       }
