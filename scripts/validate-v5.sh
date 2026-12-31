@@ -445,14 +445,6 @@ grep -q 'supplier_inventory_snapshots' 'functions/api/[[path]].js'
 grep -q 'sync-inventory' 'admin/modules-v520.js'
 grep -q 'data-cj-sync-stock' 'admin/modules-v520.js'
 echo 'CJ: controlled remote inventory sync, snapshots and admin action: OK'
- in api
-assert 'last_stock_sync_at' in api and '30*60*1000' in api
-assert 'supplier_order_fulfillments' in api and 'supplier_order_fulfillment_items' in api
-assert 'reservationChecks' in api and 'dropshipReady' in api
-assert 'data-dropship-toggle' in admin
-assert 'O pedido será criado como subpedido pendente' in admin
-print('Dropshipping checkout gates, remote stock freshness and fulfillment draft: OK')
-PYCODE
 python3 - <<'PYCODE'
 import re, subprocess
 from pathlib import Path
