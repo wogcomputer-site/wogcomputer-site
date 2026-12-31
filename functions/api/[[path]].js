@@ -3002,6 +3002,41 @@ async function route(request, env) {
       return json({error:"Falha ao consultar catálogo CJ. Confira autenticação e tente novamente.",code:errorCode},502);
     }
   }
+  const supplierProductDetailMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)\/products\/([a-zA-Z0-9-]+)$/i);
+  if(supplierProductDetailMatch && method==="GET"){
+    if(!await requireBusinessPermission(env,user,"supplier_integrations","view")) return json({error:"Permissão insuficiente."},403);
+    const integrationId=supplierProductDetailMatch[1],productId=text(supplierProductDetailMatch[2],200);
+    const integration=await env.DB.prepare("SELECT id,provider_code,status FROM supplier_integrations WHERE id=?").bind(integrationId).first();
+    if(!integration)return json({error:"Integração não encontrada."},404);
+    if(integration.provider_code!=="cj_dropshipping"||integration.status!=="connected")return json({error:"Integração CJ não está conectada."},409);
+    const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();
+    if(!apiKey)return json({error:"Secret CJ_DROPSHIPPING_API_KEY não configurado no ambiente Preview."},503);
+    try{
+      const authResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})});
+      const auth=await authResponse.json().catch(()=>null),token=String(auth?.data?.accessToken||"");
+      if(!authResponse.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_"+String(auth?.code||authResponse.status));
+      const response=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/productDetail/query",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify({id:productId})});
+      const result=await response.json().catch(()=>null);
+      if(!response.ok||(result?.result!==true&&result?.success!==true))throw new Error("CJ_DETAIL_"+String(result?.code||response.status));
+      const p=result?.data||{},variants=Array.isArray(p.stanProducts)?p.stanProducts:[];
+      const inventory=Array.isArray(p.variantInventory)?p.variantInventory:[];
+      const mappedVariants=variants.map(v=>{
+        const inv=inventory.find(x=>String(x.vid||"")===String(v.id||""));
+        const stocks=Array.isArray(inv?.inventory)?inv.inventory:[];
+        return {variantId:text(v.id,200),sku:text(v.sku,100),name:text(v.variantkey||v.nameen||v.sku,200),
+          imageUrl:text(v.img,1000),priceUsd:Number(v.nowPrice??v.sellprice??0)||0,weightGrams:Number(v.weight||0)||0,
+          inventory:stocks.map(x=>({countryCode:text(x.countryCode,2),quantity:Number(x.totalInventory??0)||0,verifiedWarehouse:Number(x.verifiedWarehouse??0)||0}))};
+      }).filter(v=>v.variantId);
+      await audit(env,user.id,"supplier.catalog.detail","supplier_integration",integrationId,{provider:"cj_dropshipping",productId,variantCount:mappedVariants.length},request);
+      return json({ok:true,product:{productId:text(p.id||productId,200),sku:text(p.sku,100),name:text(p.nameen||p.name,200),
+        imageUrl:text(p.bigimg,1000),description:text(p.description,8000),category:text(p.category,300),
+        priceUsd:Number(p.nowPrice??p.sellprice??0)||0,weightGrams:Number(p.weight||0)||0,saleStatus:text(p.saleStatus,20),variants:mappedVariants}});
+    }catch(error){
+      const errorCode=String(error?.message||"CJ_DETAIL_FAILED").slice(0,80);
+      console.error("[WOG V5.3.0] CJ product detail failed:",{integrationId,productId,errorCode});
+      return json({error:"Falha ao consultar detalhes do produto CJ.",code:errorCode},502);
+    }
+  }
   const supplierIntegrationMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)$/i);
   if(supplierIntegrationMatch && method==="PATCH"){
     if(!await requireBusinessPermission(env,user,"supplier_integrations","manage")) return json({error:"Permissão insuficiente."},403);
