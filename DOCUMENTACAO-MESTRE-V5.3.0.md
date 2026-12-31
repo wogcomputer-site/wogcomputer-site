@@ -154,3 +154,14 @@ Arquivo: `database/migrations-v5/0020_services_catalog_proposal_document.sql`.
 - O fluxo não altera estoque local, não reserva estoque no carrinho e não envia pedidos à CJ. Sincronização de estoque, ativação comercial, tributos/tarifas, revisão de margem e fulfillment permanecem etapas posteriores.
 - O câmbio e a margem são informados pelo operador; o cálculo não inclui automaticamente tributos, tarifas de pagamento, despesas operacionais ou variação cambial futura.
 - Alterações implementadas em homologação no commit 186efbbf1a28b7d2808a7d2bc0927a9b705df92c. CI estático/banco isolado e Cloudflare Pages concluídos com sucesso. Não houve alteração em main, D1 Production ou secrets.
+
+### Aprimoramentos de importação CJ — 31/12/2026
+
+- Detalhes de produto aceitam os nomes de campos documentados pela CJ (nameEn, variants, variantSellPrice, variantWeight, variantLength, variantWidth, variantHeight, unit, packWeight) e mantêm compatibilidade com os nomes legados já observados (stanProducts, nowPrice, weight).
+- Dimensões de variante recebidas em milímetros são convertidas para centímetros e gravadas nos campos nativos package_height_cm, package_width_cm e package_length_cm; peso de variante é gravado em gramas. Não se usa peso bruto da caixa como peso individual.
+- Descrições HTML são convertidas em texto legível, com remoção de tags e imagens embutidas (as imagens continuam em product_images). O texto original de características é preservado em formato limpo; não se declara tradução automática quando a fonte CJ só fornece inglês.
+- Unidade comercial CJ (unit / productUnit) é exibida separadamente do preço em USD. Quando ausente, o painel sinaliza que a unidade deve ser confirmada antes de liberar venda.
+- Dados como quantidade por caixa, peso bruto por caixa, dimensões externas da caixa e dimensões de embalagem são extraídos da descrição e identificados separadamente. Não são utilizados para preencher dimensões da variante nem para inferir que o preço é por caixa.
+- Variantes sem peso/dimensões suficientes são importadas como indisponíveis e registradas como pendência logística; os fluxos de cotação/expedição existentes continuam bloqueando a geração de frete quando faltam dados obrigatórios.
+- Catálogo CJ permite selecionar vários produtos em uma fila sequencial. Cada produto continua exigindo conferência de categoria, variante, frete, câmbio e margem antes de sua importação; a fila não simula cotação nem elimina as validações individuais.
+- Importações permanecem idempotentes, com estoque local zero, status indisponível e dropship_enabled=0. Nenhum pedido ou pagamento é enviado à CJ.
