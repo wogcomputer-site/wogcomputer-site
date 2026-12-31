@@ -1410,18 +1410,6 @@ async function route(request, env) {
               AND sp.last_stock_sync_at IS NOT NULL
               AND julianday('now')-julianday(sp.last_stock_sync_at)<= (30.0/1440.0)),0)
         END AS available_quantity,
-        CASE WHEN (v.stock_quantity-v.reserved_quantity)>0 THEN MAX(0,v.stock_quantity-v.reserved_quantity)
-          ELSE COALESCE((SELECT MAX(MAX(0,sp.supplier_stock_quantity-sp.min_stock_buffer))
-            FROM supplier_products sp
-            JOIN suppliers su ON su.id=sp.supplier_id AND su.status='active'
-            JOIN supplier_integrations si ON si.supplier_id=sp.supplier_id
-              AND si.provider_code='cj_dropshipping' AND si.status='connected'
-            WHERE sp.variant_id=v.id AND sp.dropship_enabled=1
-              AND sp.sync_status='ok' AND sp.supplier_stock_status='in_stock'
-              AND sp.supplier_stock_quantity>sp.min_stock_buffer
-              AND sp.last_stock_sync_at IS NOT NULL
-              AND julianday('now')-julianday(sp.last_stock_sync_at)<= (30.0/1440.0)),0)
-        END AS available_quantity,
         CASE WHEN v.is_active=1 AND (
           (v.stock_quantity-v.reserved_quantity)>0 OR EXISTS(
             SELECT 1 FROM supplier_products sp
