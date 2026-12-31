@@ -263,7 +263,7 @@
     async function loadPurchaseVariants(){
       const selects=[document.getElementById("v520PurchaseVariant"),document.getElementById("v520LinkVariant")].filter(Boolean);
       if(!selects.length)return;
-      try{const data=await api("admin/inventory"),rows=data.items||[];for(const select of selects){select.innerHTML='<option value="">Selecione variante</option>'+rows.map(r=>'<option value="'+esc(r.variant_id)+'" data-product-id="'+esc(r.product_id)+'">'+esc(r.product_name+" · "+r.sku)+'</option>').join("");}}
+      try{const data=await api("admin/inventory"),rows=data.items||data.inventory||[];for(const select of selects){select.innerHTML='<option value="">Selecione variante</option>'+rows.map(r=>'<option value="'+esc(r.variant_id)+'" data-product-id="'+esc(r.product_id)+'">'+esc(r.product_name+" · "+r.sku)+'</option>').join("");}}
       catch(e){for(const select of selects)select.innerHTML='<option value="">Falha ao carregar produtos</option>'}
     }
     async function loadPurchases(){
