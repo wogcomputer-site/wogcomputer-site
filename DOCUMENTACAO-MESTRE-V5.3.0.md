@@ -1,6 +1,6 @@
 # WOG COMPUTER V5.3.0 — Marketplace Híbrido e Dropshipping
 
-**Status:** início da implantação em homologação; não publicado em produção.  
+**Status:** marketplace híbrido em homologação; migration 0018 aplicada no Preview conforme confirmação do responsável; módulos comerciais 0019 integrados ao código e aguardando aplicação/validação no Preview. Não publicado em produção.  
 **Branch:** `wog-v5.3.0-homologacao`  
 **Base:** HEAD da branch `wog-v5.2.5-production-integration` no momento da criação.  
 **Escopo aprovado:** marketplace híbrido; fornecedores nacionais e internacionais; arquitetura orientada a API; catálogo geral.
@@ -60,7 +60,7 @@ Cada fornecedor terá adaptador isolado com operações padronizadas: autenticar
 
 ## 6. Primeira entrega de software (30/12/2026)
 
-- Migration 0018: criada e validada em SQLite isolado pelo CI. A aplicação no D1 Preview remoto NÃO está confirmada nesta sessão e permanece bloqueada até conferência do histórico remoto, backup verificável e execução autorizada.
+- Migration 0018: aplicada no D1 Preview conforme confirmação expressa do responsável do projeto em 31/12/2026; não reaplicar. O CI também valida a sequência de migrations em SQLite isolado.
 - API administrativa protegida por permissões: listar/criar integrações, pausar/alterar estados não conectados, consultar execuções de sincronização e consultar subpedidos/fulfillment.
 - Cadastro de fornecedores passou a expor modelo tradicional/dropshipping/híbrido, país, moeda e modo de fulfillment.
 - Painel administrativo de fornecedores recebeu preparação de integrações, histórico de sincronizações e visão de subpedidos.
@@ -69,27 +69,19 @@ Cada fornecedor terá adaptador isolado com operações padronizadas: autenticar
 
 ## 7. Etapas de implantação
 
-1. Auditar branches, PRs e histórico remoto D1 de Preview/Production.
-2. Validar migrações 0017 e 0018 em banco SQLite isolado.
-3. Homologar migration 0018 no D1 Preview após backup e conferência do histórico.
-4. Implementar APIs administrativas para conexões, mapeamento de produtos, sincronização e subpedidos.
-5. Implementar adaptador CJ em Sandbox com credenciais fornecidas pelo titular da conta.
-6. Solicitar homologação de integração à Dropify.
-7. Implementar fila assíncrona, retentativas, webhooks e observabilidade.
-8. Homologar checkout híbrido, split de pedidos, cancelamentos, devoluções, rastreamento e conciliação financeira.
-9. Revisar segurança, LGPD, obrigações fiscais e contratos de fornecedores.
-10. Planejar promoção seletiva para produção, com backup, rollback e autorização específica.
+1. Continuar a auditoria funcional da V5.3.0 sobre a base já implantada, sem repetir a migration 0018.
+2. Aplicar a migration 0019 no D1 Preview com backup verificável e executar testes funcionais dos módulos comerciais.
+3. Homologar catálogo público, solicitação de orçamento, propostas, contratos e ordens de serviço com clientes de teste.
+4. Continuar o adaptador CJ em Sandbox, incluindo sincronização controlada, mapeamento de variantes e validação de estoque/preço.
+5. Solicitar/acompanhar homologação oficial da Dropify.
+6. Implementar e homologar fila assíncrona, retentativas, webhooks e observabilidade de fulfillment.
+7. Homologar checkout híbrido, split de pedidos, cancelamentos, devoluções, rastreamento e conciliação financeira.
+8. Revisar segurança, LGPD, obrigações fiscais e contratos de fornecedores.
+9. Planejar promoção seletiva para produção, com backup, rollback e autorização específica.
 
 ## 8. Estado de bancos e limitações de auditoria
 
-O documento/PR V5.2.5 registra 0010–0016 no Preview e 0010–0016 pendentes em Production em 28/12/2026. A PR #11 também descreve a 0017 como pendente no Preview no seu corpo atual. Há informação mais recente do responsável pelo projeto de que 0017 foi aplicada e está funcionando em homologação.
-
-Essa divergência precisa ser resolvida com uma consulta remota atual de:
-`npx wrangler d1 migrations list wogcomputer-v5-homologacao --remote --env preview`
-e
-`npx wrangler d1 migrations list wogcomputer-loja-v4 --remote`.
-
-Nenhuma ferramenta Cloudflare D1 está conectada nesta sessão; portanto, não declarar o estado remoto como verificado até que o comando seja executado e o resultado registrado.
+O histórico anterior da PR #11 e dos documentos V5.2.5 ficou desatualizado após a implantação confirmada das migrations 0017 e 0018 no Preview pelo responsável do projeto. Não usar esses registros antigos para solicitar novamente conferências já realizadas. A aplicação da 0019 no Preview será registrada após sua execução no ambiente Cloudflare. A Production permanece isolada e não deve receber essas migrations durante esta etapa.
 
 ## 9. Proteções de release
 
@@ -98,3 +90,22 @@ Nenhuma ferramenta Cloudflare D1 está conectada nesta sessão; portanto, não d
 - Preservar a integração WhatsApp atual terminada em 9719.
 - Não executar migrations remotas sem backup verificável, histórico conferido e autorização específica.
 - CI verde e testes SQLite não substituem homologação funcional com fornecedores e pagamentos Sandbox.
+
+
+## 10. Módulos comerciais — Migration 0019 (31/12/2026)
+
+Branch de implementação: `wog-v5.3.0-servicos-comerciais`. PR #12 foi validada e integrada à branch `wog-v5.3.0-homologacao`.
+
+A migration `0019_services_commercial_operations.sql` acrescenta:
+- `wog_services`: catálogo de serviços com categoria, preço fixo, orçamento ou ambos, modalidade remota/presencial/híbrida e ativação;
+- `service_quote_requests`: solicitações públicas e administrativas, vinculáveis a clientes existentes;
+- `service_proposals`: propostas comerciais numeradas, com validade, valor e status;
+- `service_contracts`: contratos mensais, anuais ou de pagamento único, com datas, vencimento, renovação, SLA e status;
+- `service_orders`: ordens de serviço com cliente, serviço, contrato/proposta, prioridade, agendamento, responsável e execução;
+- permissões separadas para catálogo, orçamentos/propostas, contratos e ordens de serviço.
+
+A API inclui consulta pública do catálogo e envio de solicitação de orçamento; rotas administrativas protegidas por permissão para cadastrar/ativar serviços, administrar solicitações, criar/atualizar propostas, contratos e ordens de serviço. O novo módulo administrativo consulta os clientes existentes, sem duplicar cadastros. A página pública `/servicos/` consome o catálogo e envia solicitações à API.
+
+Contratos são registros comerciais com periodicidade e renovação cadastradas. A migration não cria cobranças recorrentes automáticas nem presume que o gateway atual suporte assinatura. A integração de faturamento deve respeitar os recursos efetivamente homologados do gateway e o financeiro existente.
+
+O CI executa verificação de sintaxe JavaScript e aplica todas as migrations, inclusive 0019, em SQLite isolado com verificação de integridade referencial. A aprovação do CI não substitui a aplicação controlada de 0019 no D1 Preview nem os testes funcionais de interface/API.
