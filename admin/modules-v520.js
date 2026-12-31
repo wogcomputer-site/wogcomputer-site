@@ -112,6 +112,25 @@
       const cjTest=event.target.closest("[data-cj-test]");
       if(cjTest){cjTest.disabled=true;cjTest.textContent="Testando...";try{const result=await api("admin/supplier-integrations/"+cjTest.dataset.cjTest+"/test",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});msg("v530IntegrationMsg","CJ autenticada com sucesso. Categorias consultadas: "+Number(result.categoryCount||0)+".");await loadSupplierIntegrations();await loadSupplierSyncRuns();}catch(e){msg("v530IntegrationMsg",e.message,true);cjTest.disabled=false;cjTest.textContent="Testar conexão"}}
       if(event.target.closest("#v530CatalogSearchButton"))searchSupplierCatalog();
+      const cjDetail=event.target.closest("[data-cj-detail]");
+      if(cjDetail){
+        const detailRoot=document.getElementById("v530CatalogProductDetail");
+        const integration=document.querySelector("#v530Integrations [data-cj-test]")?.dataset.cjTest;
+        if(!detailRoot||!integration)return;
+        detailRoot.hidden=false;detailRoot.innerHTML="<p class='muted'>Consultando detalhes e variantes na CJ...</p>";
+        cjDetail.disabled=true;
+        try{
+          const data=await api("admin/supplier-integrations/"+integration+"/products/"+encodeURIComponent(cjDetail.dataset.cjDetail));
+          const p=data.product||{},variants=p.variants||[];
+          detailRoot.innerHTML="<h3>"+esc(p.name||"Produto CJ")+"</h3>"+(p.imageUrl?"<img src='"+esc(p.imageUrl)+"' alt='' style='width:120px;height:120px;object-fit:contain'>":"")+
+            "<p><strong>SKU:</strong> "+esc(p.sku||"—")+" · <strong>Categoria:</strong> "+esc(p.category||"—")+" · <strong>Preço base:</strong> "+Number(p.priceUsd||0).toLocaleString("en-US",{style:"currency",currency:"USD"})+"</p>"+
+            "<p><strong>Variantes:</strong> "+variants.length+" · <strong>Peso:</strong> "+Number(p.weightGrams||0)+" g</p>"+
+            "<table><thead><tr><th>Variante</th><th>SKU</th><th>Preço USD</th><th>Estoque por país</th></tr></thead><tbody>"+
+            variants.map(v=>"<tr><td>"+esc(v.name||"—")+"</td><td>"+esc(v.sku||"—")+"</td><td>"+Number(v.priceUsd||0).toLocaleString("en-US",{style:"currency",currency:"USD"})+"</td><td>"+(v.inventory||[]).map(x=>esc(x.countryCode)+": "+Number(x.quantity||0)+(Number(x.verifiedWarehouse)===1?" (verificado)":"")).join("<br>")+"</td></tr>").join("")+
+            (variants.length?"":"<tr><td colspan='4'>A CJ não retornou variantes para este produto.</td></tr>")+"</tbody></table><p class='muted'>Consulta somente leitura. Nenhum produto, preço ou estoque foi alterado na WOG COMPUTER.</p>";
+        }catch(e){detailRoot.innerHTML="<div class='msg error'>"+esc(e.message)+"</div>";}
+        finally{cjDetail.disabled=false;}
+      }
       if(event.target.closest("#v530IntegrationReload")){loadSupplierIntegrations();loadSupplierSyncRuns();loadSupplierFulfillments();}
       if(event.target.closest("#v520FinanceReload"))loadFinance();
       if(event.target.closest("#v520CarrierReload"))loadCarriers();
@@ -310,9 +329,9 @@
         const q=document.getElementById("v530CatalogSearch")?.value||"";
         const data=await api("admin/supplier-integrations/"+integration+"/catalog?q="+encodeURIComponent(q));
         const rows=data.products||[];
-        root.innerHTML="<p class='muted'>"+Number(data.totalRecords||0)+" produtos encontrados. Consulta somente leitura; nenhum produto foi importado.</p><table><thead><tr><th>Produto</th><th>SKU CJ</th><th>Preço USD</th><th>Estoque</th><th>Prazo</th></tr></thead><tbody>"+
-          rows.map(p=>"<tr><td>"+(p.imageUrl?"<img src='"+esc(p.imageUrl)+"' alt='' loading='lazy' style='width:48px;height:48px;object-fit:contain;vertical-align:middle;margin-right:8px'>":"")+esc(p.name)+"</td><td>"+esc(p.sku)+"</td><td>"+Number(p.priceUsd||0).toLocaleString("en-US",{style:"currency",currency:"USD"})+"</td><td>"+Number(p.stock||0)+"</td><td>"+esc(p.deliveryCycle||"—")+"</td></tr>").join("")+
-          (rows.length?"":"<tr><td colspan='5'>Nenhum produto encontrado nesta página.</td></tr>")+"</tbody></table>";
+        root.innerHTML="<p class='muted'>"+Number(data.totalRecords||0)+" produtos encontrados. Consulta somente leitura; nenhum produto foi importado.</p><table><thead><tr><th>Produto</th><th>SKU CJ</th><th>Preço USD</th><th>Estoque</th><th>Prazo</th><th>Detalhes</th></tr></thead><tbody>"+
+          rows.map(p=>"<tr><td>"+(p.imageUrl?"<img src='"+esc(p.imageUrl)+"' alt='' loading='lazy' style='width:48px;height:48px;object-fit:contain;vertical-align:middle;margin-right:8px'>":"")+esc(p.name)+"</td><td>"+esc(p.sku)+"</td><td>"+Number(p.priceUsd||0).toLocaleString("en-US",{style:"currency",currency:"USD"})+"</td><td>"+Number(p.stock||0)+"</td><td>"+esc(p.deliveryCycle||"—")+"</td><td><button type='button' data-cj-detail='"+esc(p.externalProductId)+"'>Ver detalhes</button></td></tr>").join("")+
+          (rows.length?"":"<tr><td colspan='6'>Nenhum produto encontrado nesta página.</td></tr>")+"</tbody></table><div id='v530CatalogProductDetail' class='panel' style='margin-top:14px' hidden></div>";
       }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
     }
     async function loadSupplierSyncRuns(){
