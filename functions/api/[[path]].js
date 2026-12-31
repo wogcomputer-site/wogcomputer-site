@@ -3037,6 +3037,57 @@ async function route(request, env) {
       return json({error:"Falha ao consultar detalhes do produto CJ.",code:errorCode},502);
     }
   }
+  const supplierProductFreightMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)\/products\/([a-zA-Z0-9-]+)\/freight$/i);
+  if(supplierProductFreightMatch && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"supplier_integrations","view")) return json({error:"Permissão insuficiente."},403);
+    const integrationId=supplierProductFreightMatch[1],productId=text(supplierProductFreightMatch[2],200),body=await requireBody(request);
+    const variantId=text(body?.variantId,200),originCountryCode=text(body?.originCountryCode,2).toUpperCase();
+    const quantity=Math.max(1,Math.min(10,Math.floor(Number(body?.quantity)||1)));
+    const zip=String(body?.zip||"").replace(/\D/g,"").slice(0,8);
+    if(!variantId||!/^[A-Z]{2}$/.test(originCountryCode))return json({error:"Selecione uma variante e um país de origem válidos."},400);
+    if(zip&&zip.length!==8)return json({error:"Informe um CEP brasileiro com 8 números ou deixe o campo vazio."},400);
+    const integration=await env.DB.prepare("SELECT id,provider_code,status FROM supplier_integrations WHERE id=?").bind(integrationId).first();
+    if(!integration)return json({error:"Integração não encontrada."},404);
+    if(integration.provider_code!=="cj_dropshipping"||integration.status!=="connected")return json({error:"Integração CJ não está conectada."},409);
+    const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();
+    if(!apiKey)return json({error:"Secret CJ_DROPSHIPPING_API_KEY não configurado no ambiente Preview."},503);
+    try{
+      const authResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})});
+      const auth=await authResponse.json().catch(()=>null),token=String(auth?.data?.accessToken||"");
+      if(!authResponse.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_"+String(auth?.code||authResponse.status));
+      const detailResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/productDetail/query",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify({id:productId})});
+      const detail=await detailResponse.json().catch(()=>null);
+      if(!detailResponse.ok||(detail?.result!==true&&detail?.success!==true))throw new Error("CJ_DETAIL_"+String(detail?.code||detailResponse.status));
+      const product=detail?.data||{},variant=(Array.isArray(product.stanProducts)?product.stanProducts:[]).find(v=>String(v.id||"")===variantId);
+      if(!variant) return json({error:"A variante não pertence ao produto consultado. Atualize os detalhes e tente novamente."},400);
+      const inventoryRow=(Array.isArray(product.variantInventory)?product.variantInventory:[]).find(x=>String(x.vid||"")===variantId);
+      const inventory=Array.isArray(inventoryRow?.inventory)?inventoryRow.inventory:[];
+      const origin=inventory.find(x=>String(x.countryCode||"").toUpperCase()===originCountryCode);
+      const available=Number(origin?.totalInventory??0);
+      if(!origin||!Number.isFinite(available)||available<quantity)return json({error:"Estoque insuficiente ou não confirmado no armazém de origem selecionado.",availableStock:Number.isFinite(available)?available:0},409);
+      const freightBody={startCountryCode:originCountryCode,endCountryCode:"BR",products:[{quantity,vid:variantId}]};
+      if(zip)freightBody.zip=zip;
+      const freightResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify(freightBody)});
+      const freight=await freightResponse.json().catch(()=>null);
+      if(!freightResponse.ok||(freight?.result!==true&&freight?.success!==true))throw new Error("CJ_FREIGHT_"+String(freight?.code||freightResponse.status));
+      const options=(Array.isArray(freight?.data)?freight.data:[]).map(row=>{
+        const shipping=Number(row.logisticPrice??row.totalPostageFee??0)||0;
+        const taxes=Number(row.taxesFee??0)||0,clearance=Number(row.clearanceOperationFee??0)||0;
+        const total=Number(row.totalPostageFee??(shipping+taxes+clearance));
+        return {logisticsName:text(row.logisticName||row.option?.enName||row.channel?.enName,200),
+          shippingUsd:shipping,taxesUsd:taxes,customsClearanceUsd:clearance,
+          totalUsd:Number.isFinite(total)?total:shipping+taxes+clearance,
+          deliveryEstimate:text(row.logisticAging||row.arrivalTime||row.option?.arrivalTime,80),
+          trackabilityWarning:text(row.message,500)};
+      }).filter(x=>x.logisticsName);
+      await audit(env,user.id,"supplier.catalog.freight_quote","supplier_integration",integrationId,{provider:"cj_dropshipping",productId,variantId,originCountryCode,destinationCountryCode:"BR",quantity,zipProvided:Boolean(zip),optionsCount:options.length,requestId:text(freight?.requestId,80)},request);
+      return json({ok:true,destinationCountryCode:"BR",originCountryCode,zip:zip||null,quantity,variant:{sku:text(variant.sku,100),name:text(variant.variantkey||variant.nameen||variant.sku,200),priceUsd:Number(variant.nowPrice??variant.sellprice??0)||0},options,requestId:text(freight?.requestId,80),message:options.length?"Cotação estimada retornada pela CJ. O valor final pode mudar no fechamento do pedido.":"A CJ não retornou métodos de envio disponíveis para esta variante, origem e destino."});
+    }catch(error){
+      const errorCode=String(error?.message||"CJ_FREIGHT_FAILED").slice(0,80);
+      console.error("[WOG V5.3.0] CJ freight quote failed:",{integrationId,productId,variantId,originCountryCode,errorCode});
+      return json({error:"Falha ao consultar frete CJ para o Brasil.",code:errorCode},502);
+    }
+  }
   const supplierIntegrationMatch=path.match(/^admin\/supplier-integrations\/([a-f0-9-]+)$/i);
   if(supplierIntegrationMatch && method==="PATCH"){
     if(!await requireBusinessPermission(env,user,"supplier_integrations","manage")) return json({error:"Permissão insuficiente."},403);
