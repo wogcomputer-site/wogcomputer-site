@@ -1433,7 +1433,73 @@ async function route(request, env) {
         AND (?='' OR c.slug=? OR pc.slug=?)
         AND (?='' OR c.slug=?)
       ORDER BY p.is_featured DESC,p.name COLLATE NOCASE
-      LIMIT ? OFFSET ?`).bind(q,q,q,q,category,category,category,subcategory,subcategory,limit,offset).all();
+      LIMIT ? OFFSET ?\`).bind(q,q,q,q,category,category,category,subcategory,subcategory,limit,offset).all();
+
+    // Atualiza somente vínculos CJ vencidos da página solicitada; o estoque físico WOG permanece intocado.
+    let cjAccessToken=null;
+    const cjProductCache=new Map();
+    for(const item of results){
+      if(!item.supplier_product_id||!item.external_product_id||!item.external_variant_id)continue;
+      const fresh=item.last_stock_sync_at&&await env.DB.prepare(
+        "SELECT CASE WHEN julianday('now')-julianday(?) <= (2.0/1440.0) THEN 1 ELSE 0 END AS fresh"
+      ).bind(item.last_stock_sync_at).first().then(row=>Number(row?.fresh)===1);
+      if(fresh)continue;
+      try{
+        let attributes={};try{attributes=JSON.parse(item.attributes_json||"{}")||{};}catch{}
+        const originCountryCode=String(attributes.originCountryCode||"").toUpperCase();
+        if(!/^[A-Z]{2}$/.test(originCountryCode))throw new Error("CJ_ORIGIN_COUNTRY_NOT_CONFIGURED");
+        const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();
+        if(!apiKey)throw new Error("CJ_API_KEY_NOT_CONFIGURED");
+        if(!cjAccessToken){
+          const authResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{
+            method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})
+          });
+          const auth=await authResponse.json().catch(()=>null);
+          cjAccessToken=String(auth?.data?.accessToken||"");
+          if(!authResponse.ok||auth?.success!==true||!cjAccessToken)throw new Error("CJ_AUTH_FAILED");
+        }
+        const productId=text(item.external_product_id,200);
+        let liveProduct=cjProductCache.get(productId);
+        if(!liveProduct){
+          const detailResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/productDetail/query",{
+            method:"POST",headers:{"CJ-Access-Token":cjAccessToken,"Content-Type":"application/json"},body:JSON.stringify({id:productId})
+          });
+          const detail=await detailResponse.json().catch(()=>null);
+          if(!detailResponse.ok||(detail?.result!==true&&detail?.success!==true)||!detail?.data)throw new Error("CJ_DETAIL_FAILED");
+          liveProduct=detail.data;cjProductCache.set(productId,liveProduct);
+        }
+        const variants=Array.isArray(liveProduct.variants)?liveProduct.variants:(Array.isArray(liveProduct.stanProducts)?liveProduct.stanProducts:[]);
+        const variant=variants.find(row=>String(row.vid||row.id||"")===String(item.external_variant_id));
+        const inventoryRows=Array.isArray(liveProduct.variantInventory)?liveProduct.variantInventory:[];
+        const fallbackInventory=inventoryRows.find(row=>String(row.vid||"")===String(item.external_variant_id))?.inventory;
+        const inventory=Array.isArray(variant?.inventories)?variant.inventories:(Array.isArray(fallbackInventory)?fallbackInventory:[]);
+        const stockRow=inventory.find(row=>String(row.countryCode||"").toUpperCase()===originCountryCode);
+        const quantity=Number(stockRow?.totalInventory??stockRow?.inventory);
+        if(!variant||!stockRow||!Number.isFinite(quantity)||quantity<0)throw new Error("CJ_INVENTORY_NOT_CONFIRMED");
+        const safeQuantity=Math.floor(quantity),buffer=Math.max(0,Number(item.min_stock_buffer)||0);
+        const remoteAvailable=Math.max(0,safeQuantity-buffer);
+        const remoteStatus=remoteAvailable>0?"in_stock":"out_of_stock";
+        await env.DB.batch([
+          env.DB.prepare("UPDATE supplier_products SET supplier_stock_quantity=?,supplier_stock_status=?,last_stock_sync_at=CURRENT_TIMESTAMP,sync_status='ok' WHERE id=?")
+            .bind(safeQuantity,remoteStatus,item.supplier_product_id),
+          env.DB.prepare("INSERT INTO supplier_inventory_snapshots(id,supplier_product_id,quantity,availability,source_updated_at) VALUES(?,?,?,?,?)")
+            .bind(randomId(),item.supplier_product_id,safeQuantity,remoteStatus,text(stockRow.updatedAt||stockRow.updateTime,80)||null)
+        ]);
+        item.supplier_stock_quantity=safeQuantity;
+        item.last_stock_sync_at=new Date().toISOString();
+        const physicalAvailable=Math.max(0,Number(item.stock_quantity||0)-Number(item.reserved_quantity||0));
+        item.available_quantity=physicalAvailable>0?physicalAvailable:remoteAvailable;
+        item.available=Number(item.available_quantity>0?1:0);
+      }catch(error){
+        await env.DB.prepare("UPDATE supplier_products SET sync_status='stale' WHERE id=?").bind(item.supplier_product_id).run();
+        if(Number(item.stock_quantity||0)-Number(item.reserved_quantity||0)<=0){
+          item.available_quantity=0;item.available=0;
+        }
+        console.warn("[WOG STORE] CJ catalog inventory refresh failed:",{
+          supplierProductId:item.supplier_product_id,code:String(error?.message||"CJ_INVENTORY_REFRESH_FAILED").slice(0,80)
+        });
+      }
+    }
     return json({ products: results, limit, offset });
   }
   const publicProductMatch = path.match(/^store\/products\/([a-z0-9-]+)$/i);
