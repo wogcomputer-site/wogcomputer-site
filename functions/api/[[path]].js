@@ -1695,7 +1695,7 @@ async function route(request, env) {
     if(serviceId&&!await env.DB.prepare("SELECT id FROM wog_services WHERE id=? AND active=1").bind(serviceId).first())
       return json({error:"O serviço selecionado não está disponível."},404);
     const customer=await env.DB.prepare("SELECT id FROM customers WHERE lower(email)=? AND status='active' ORDER BY created_at DESC LIMIT 1").bind(email).first();
-    const phoneDigits=phone.replace(/\\D/g,""),phoneE164=phone.startsWith("+")?"+"+phoneDigits:(phoneDigits.length>=10&&phoneDigits.length<=11?"+55"+phoneDigits:"+"+phoneDigits);
+    const phoneDigits=phone.replace(/\D/g,""),phoneE164=phone.startsWith("+")?"+"+phoneDigits:(phoneDigits.length>=10&&phoneDigits.length<=11?"+55"+phoneDigits:"+"+phoneDigits);
     if(phoneDigits.length<10||phoneDigits.length>15)return json({error:"Informe um telefone com DDD e número válidos."},400);
     const id=randomId();
     await env.DB.prepare("INSERT INTO service_quote_requests(id,service_id,customer_id,customer_name,customer_email,customer_phone,company_name,description,preferred_contact,status,source) VALUES(?,?,?,?,?,?,?,?,?,'new','store')")
