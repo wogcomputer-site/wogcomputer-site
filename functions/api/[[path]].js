@@ -1433,7 +1433,7 @@ async function route(request, env) {
         AND (?='' OR c.slug=? OR pc.slug=?)
         AND (?='' OR c.slug=?)
       ORDER BY p.is_featured DESC,p.name COLLATE NOCASE
-      LIMIT ? OFFSET ?\`).bind(q,q,q,q,category,category,category,subcategory,subcategory,limit,offset).all();
+      LIMIT ? OFFSET ?`).bind(q,q,q,q,category,category,category,subcategory,subcategory,limit,offset).all();
 
     // Atualiza somente vínculos CJ vencidos da página solicitada; o estoque físico WOG permanece intocado.
     let cjAccessToken=null;
