@@ -2013,8 +2013,8 @@ async function route(request, env) {
     }
     for(const group of fulfillmentGroups.values()){
       const fulfillmentId=randomId(),fulfillmentNumber=`WOG-F-${orderNumber}-${fulfillmentId.slice(0,6).toUpperCase()}`;
-      statements.push(env.DB.prepare("INSERT INTO supplier_order_fulfillments(id,order_id,supplier_id,integration_id,fulfillment_number,idempotency_key,status,currency,supplier_cost_cents) VALUES(?,?,?,?,?,?,'pending','BRL',?)")
-        .bind(fulfillmentId,orderId,group.supplierId,group.integrationId,fulfillmentNumber,`${orderId}:${group.supplierId}`,group.items.reduce((sum,item)=>sum+item.unitCostCents*item.quantity,0)));
+      statements.push(env.DB.prepare("INSERT INTO supplier_order_fulfillments(id,order_id,supplier_id,integration_id,fulfillment_number,idempotency_key,status,currency,supplier_cost_cents,shipping_cost_cents) VALUES(?,?,?,?,?,?,'pending','BRL',?,?)")
+        .bind(fulfillmentId,orderId,group.supplierId,group.integrationId,fulfillmentNumber,`${orderId}:${group.supplierId}`,group.items.reduce((sum,item)=>sum+item.unitCostCents*item.quantity,0),shippingMethod==="cj_dropshipping"?shipping:0));
       for(const item of group.items)statements.push(env.DB.prepare("INSERT INTO supplier_order_fulfillment_items(id,fulfillment_id,order_item_id,supplier_product_id,quantity,unit_cost_cents,total_cost_cents) VALUES(?,?,?,?,?,?,?)")
         .bind(randomId(),fulfillmentId,item.orderItemId,item.supplierProductId,item.quantity,item.unitCostCents,item.unitCostCents*item.quantity));
     }
