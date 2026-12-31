@@ -195,11 +195,43 @@
               const cats=await api("store/categories");
               const categories=Array.isArray(cats.categories)?cats.categories:[];
               categorySelect.innerHTML="<option value=''>Selecione a categoria</option>"+categories.map(c=>"<option value='"+esc(c.id)+"'>"+esc(c.name)+"</option>").join("");
+              const productText=(String(p.category||"")+" "+String(p.name||"")).toLocaleLowerCase("pt-BR");
+              const keywords=[
+                {terms:["keyboard","teclado","mouse","mouse combo","keycap","perifer"],hints:["teclado","mouse","perif","acessório","acessorio"]},
+                {terms:["computer","office","tablet","laptop","notebook"],hints:["informática","informatica","computador","acessório","acessorio"]},
+                {terms:["phone","mobile","cell phone"],hints:["celular","telefone","smartphone","acessório","acessorio"]}
+              ];
+              const group=keywords.find(g=>g.terms.some(term=>productText.includes(term)));
+              let best=null,bestScore=0;
+              if(group) for(const c of categories){
+                const name=String(c.name||"").toLocaleLowerCase("pt-BR");
+                const score=group.hints.reduce((sum,h)=>sum+(name.includes(h)?(h.length>8?3:1):0),0);
+                if(score>bestScore){best=c;bestScore=score;}
+              }
+              if(best){categorySelect.value=best.id;}
+              const note=document.createElement("p");note.className="muted";note.style.marginTop="6px";
+              note.textContent=best?"Sugestão automática: "+best.name+". Revise ou altere para outra categoria antes de importar.":"Categoria CJ: "+(p.category||"não informada")+". Não foi encontrada uma categoria equivalente; selecione manualmente a categoria mais adequada.";
+              categorySelect.parentElement.appendChild(note);
               if(!categories.length)categorySelect.innerHTML="<option value=''>Nenhuma categoria disponível</option>";
             }catch(categoryError){
               categorySelect.innerHTML="<option value=''>Falha ao carregar categorias</option>";
               const note=document.createElement("p");note.className="msg error";note.textContent="Não foi possível carregar as categorias da WOG: "+categoryError.message;
               categorySelect.parentElement.appendChild(note);
+            }
+          }
+          const exchangeField=document.getElementById("v530CjExchangeRate");
+          if(exchangeField){
+            exchangeField.placeholder="Consultando câmbio atual...";
+            try{
+              const fx=await api("admin/exchange-rates/usd-brl");
+              exchangeField.value=Number(fx.rate).toFixed(4);
+              const fxNote=document.createElement("p");fxNote.className="muted";fxNote.style.marginTop="6px";
+              fxNote.textContent="Câmbio de referência: R$ "+Number(fx.rate).toLocaleString("pt-BR",{minimumFractionDigits:4,maximumFractionDigits:4})+" por US$ 1 · Fonte: "+fx.source+(fx.quotedAt?" · Atualizado em "+fx.quotedAt:"")+". Você pode editar o valor manualmente.";
+              exchangeField.parentElement.appendChild(fxNote);
+            }catch(fxError){
+              exchangeField.placeholder="Informe o câmbio manualmente";
+              const fxNote=document.createElement("p");fxNote.className="msg error";fxNote.textContent="Não foi possível obter o câmbio automático. Informe a cotação manualmente: "+fxError.message;
+              exchangeField.parentElement.appendChild(fxNote);
             }
           }
         }catch(e){detailRoot.innerHTML="<div class='msg error'>"+esc(e.message)+"</div>";}
