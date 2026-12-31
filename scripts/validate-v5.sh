@@ -403,7 +403,11 @@ echo 'CJ: clean descriptions, unit/carton separation, variant dimensions and seq
 
 grep -q 'updatedExistingVariants' 'functions/api/[[path]].js'
 grep -q 'Dados comerciais e de embalagem CJ:' 'functions/api/[[path]].js'
-echo 'CJ: existing imported products can be safely backfilled without duplicate variants: OK'
+grep -q 'short_description=?,description=?,import_reference_json=?' 'functions/api/[[path]].js'
+grep -q 'lastTechnicalSyncAt' 'functions/api/[[path]].js'
+grep -q 'logisticsReadbackComplete' 'functions/api/[[path]].js'
+grep -q 'onlyVariant.results||\[\]).length===1' 'functions/api/[[path]].js'
+echo 'CJ: existing products receive clean pt-BR descriptions, source metadata, and verified variant logistics backfill without duplicates: OK'
 
 grep -q 'function translateCjDescription' 'functions/api/[[path]].js'
 grep -q 'Dimensões da caixa de transporte' 'functions/api/[[path]].js'
