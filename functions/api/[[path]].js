@@ -4221,7 +4221,7 @@ async function route(request, env) {
     if(!await requireBusinessPermission(env,user,"supplier_fulfillment","view")) return json({error:"Permissão insuficiente."},403);
     const {results=[]}=await env.DB.prepare(`SELECT f.id,f.order_id,f.supplier_id,f.integration_id,f.fulfillment_number,
       f.provider_order_id,f.status,f.currency,f.supplier_cost_cents,f.shipping_cost_cents,f.tracking_code,
-      f.tracking_url,f.error_code,f.created_at,f.updated_at,s.name AS supplier_name,o.order_number,
+      f.tracking_url,f.error_code,f.error_message,f.created_at,f.updated_at,s.name AS supplier_name,o.order_number,
       o.payment_status,o.shipping_address_json,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone,
       dg.service_id AS delivery_service_id,dg.shipping_cents AS delivery_shipping_cents
       FROM supplier_order_fulfillments f JOIN suppliers s ON s.id=f.supplier_id
