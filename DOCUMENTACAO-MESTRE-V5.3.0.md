@@ -250,9 +250,18 @@ Branch de trabalho: `wog-v5.3.0-checkout-hibrido`, destinada a PR para `wog-v5.3
 - As migrations 0021, 0022 e 0023 foram aplicadas no D1 Preview em 01/01/2027. O Wrangler confirmou as três como concluídas e, na consulta seguinte, retornou "No migrations to apply". Não reaplicar.
 - Auditoria do código confirmou que o checkout cria subpedido CJ pendente após validar estoque e frete e que o pagamento Mercado Pago aprovado move o grupo logístico para pronto. A implementação anterior ainda não enviava automaticamente o pedido à CJ; não havia rota administrativa para registrar o despacho.
 - A entrega de software em homologação acrescenta fila operacional protegida para fulfillment: detalhes do destinatário/endereço/itens, método CJ e frete cotados; transições condicionadas ao pagamento WOG aprovado; registro do número do pedido criado manualmente no portal CJ; captura de rastreamento HTTPS; confirmação de entrega; auditoria de cada transição.
-- O fluxo desta primeira etapa é manual e assistido: o operador usa os dados do subpedido para realizar a compra/expedição no portal CJ, registra o número externo e o rastreamento no ERP. Nenhum saldo CJ é pago automaticamente pela WOG, e nenhuma ordem externa é criada automaticamente pela API.
-- A rota PATCH não permite avançar fulfillment antes de payment_status='paid'; exige número de pedido externo para marcar como submetido e código/link HTTPS para marcar como enviado; bloqueia transições inválidas e atualizações concorrentes.
-- A produção ainda não está autorizada. A homologação deve testar pedido pago, fila, registro de número CJ, rastreamento e entrega, incluindo pagamento falho/expirado e tentativa de alteração indevida.
+- Na primeira entrega, o fluxo era manual/assistido: o operador criava a ordem no portal CJ e registrava o número externo e o rastreamento no ERP. A atualização seguinte implementa o envio automático.
+- A rota PATCH continua protegida por pagamento WOG aprovado e exige rastreamento HTTPS para registrar envio; bloqueia transições inválidas e atualizações concorrentes.
+
+### Automação de pedido e pagamento CJ — implementação em homologação
+- Após o webhook assinado do Mercado Pago consultar a API oficial e confirmar `status=processed` + `status_detail=accredited`, o ERP procura subpedidos CJ pendentes do pedido WOG.
+- A automação usa o endpoint oficial CJ `POST /shopping/order/createOrderV2`, com `payType=2`, `shopLogisticsType=2`, variante CJ, quantidade, endereço e método logístico selecionado. Esse fluxo cria a ordem, confirma o carrinho e paga com o saldo CJ.
+- A chamada só ocorre com os controles explícitos `CJ_AUTO_SUBMIT_ENABLED=true` e `CJ_AUTO_PAY_ENABLED=true`. Em Preview, configurar também `CJ_ORDER_SANDBOX=true` para simular o pagamento e não realizar compra/expedição reais.
+- O número `fulfillment_number` é reutilizado como `orderNumber` estável para a CJ reconhecer a mesma ordem; claim atômico impede chamadas concorrentes. O código exige confirmação de `orderId`, `payId` e `shipmentOrderId` antes de marcar o subpedido como submetido.
+- Interceptações, falhas e respostas incompletas são encaminhadas para `manual_review`. Timeout/rede com resultado ambíguo recebe `CJ_TIMEOUT_AMBIGUOUS` e não pode ser reenviado automaticamente nem pelo botão de reprocessamento; o operador deve consultar a CJ antes de qualquer nova tentativa.
+- O painel informa os estados e permite reprocessar apenas erros não ambíguos, com permissão de gestão de fulfillment. Não grava credenciais nem payloads pessoais na auditoria.
+- A integração automática ainda precisa ser executada em Preview com as três variáveis de controle e credencial CJ configuradas. Somente depois de validar a resposta sandbox, a ordem CJ, o pagamento simulado e a fila do ERP deve ser preparada a liberação em produção.
+- Em Production, `CJ_ORDER_SANDBOX=false` e `CJ_AUTO_PAY_ENABLED=true` autorizam débito real do saldo da conta CJ após pagamento real aprovado pelo Mercado Pago. Essa ativação é uma decisão financeira separada e não é aplicada automaticamente nesta branch.
 
 ### Auditoria complementar do ciclo de estoque e pagamento
 

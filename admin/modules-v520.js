@@ -332,6 +332,12 @@
       if(purchaseAction){purchaseAction.disabled=true;try{if(purchaseAction.dataset.purchaseAction==="order"){await api("admin/purchase-orders/"+purchaseAction.dataset.id+"/order",{method:"POST"});}else{const detail=await api("admin/purchase-orders/"+purchaseAction.dataset.id),items=(detail.items||[]).map(x=>({itemId:x.id,quantity:Number(x.quantity_ordered)-Number(x.quantity_received)})).filter(x=>x.quantity>0);if(!items.length)throw new Error("Não há saldo pendente para receber.");await api("admin/purchase-orders/"+purchaseAction.dataset.id+"/receive",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({items})});}await loadPurchases();await loadInventory();}catch(e){msg("v520PurchaseMsg",e.message,true);purchaseAction.disabled=false}}
       const paid=event.target.closest("[data-finance-paid]");
       if(paid){try{await api("admin/finance/transactions/"+paid.dataset.financePaid,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({status:"paid"})});loadFinance()}catch(e){msg("v520FinanceMsg",e.message,true)}}
+      const cjSubmitAction=event.target.closest("[data-cj-fulfillment-submit]");
+      if(cjSubmitAction){
+        cjSubmitAction.disabled=true;
+        try{const result=await api("admin/supplier-fulfillments/"+encodeURIComponent(cjSubmitAction.dataset.cjFulfillmentSubmit)+"/submit-cj",{method:"POST"});msg("v530IntegrationMsg",result.skipped?"Automação CJ ainda não está habilitada neste ambiente.":("Pedido enviado à CJ: "+(result.providerOrderId||"confirmado")));await loadSupplierFulfillments();}
+        catch(e){msg("v530IntegrationMsg",e.message,true);cjSubmitAction.disabled=false;}
+      }
       const fulfillmentAction=event.target.closest("[data-fulfillment-action]");
       if(fulfillmentAction){
         const id=fulfillmentAction.dataset.id,status=fulfillmentAction.dataset.fulfillmentAction,body={status};
@@ -564,19 +570,20 @@
       const root=document.getElementById("v530Fulfillments");if(!root)return;
       try{const data=await api("admin/supplier-fulfillments"),rows=data.fulfillments||[];
         const action=(r,status,label)=>"<button type='button' data-fulfillment-action='"+status+"' data-id='"+esc(r.id)+"'>"+label+"</button>";
-        root.innerHTML="<p class='muted'>A fila só pode ser processada depois da confirmação do pagamento. O envio CJ desta primeira fase é manual no portal do fornecedor; o ERP registra o número externo e o rastreamento.</p><table><thead><tr><th>Pedido WOG</th><th>Cliente</th><th>Fornecedor</th><th>Subpedido</th><th>Pagamento</th><th>Status</th><th>Rastreio</th><th>Operação</th></tr></thead><tbody>"+
+        root.innerHTML="<p class='muted'>Após a aprovação do pagamento WOG, o ERP envia o pedido à CJ e solicita o pagamento com o saldo da conta CJ quando CJ_AUTO_SUBMIT_ENABLED e CJ_AUTO_PAY_ENABLED estiverem habilitados. Em homologação, CJ_ORDER_SANDBOX=true simula o pagamento. Respostas inconclusivas ficam em revisão e nunca são reenviadas automaticamente.</p><table><thead><tr><th>Pedido WOG</th><th>Cliente</th><th>Fornecedor</th><th>Subpedido</th><th>Pagamento</th><th>Status</th><th>Rastreio</th><th>Operação</th></tr></thead><tbody>"+
           rows.map(r=>{
             const address=r.shipping_address||{},items=(r.items||[]).map(i=>"<li>"+esc(i.product_name_snapshot)+" · SKU "+esc(i.external_sku||i.sku_snapshot||"—")+" · "+Number(i.quantity)+" un. · custo "+money(i.total_cost_cents)+"</li>").join("");
             const detail="<details><summary>Dados para expedição</summary><div class='muted' style='white-space:normal;min-width:260px'><strong>Destinatário:</strong> "+esc(r.customer_name||"—")+" · "+esc(r.customer_phone||"—")+" · "+esc(r.customer_email||"—")+"<br><strong>Endereço:</strong> "+esc([address.street,address.number,address.complement,address.district,address.city,address.state,address.postalCode].filter(Boolean).join(", ")||"—")+"<br><strong>Logística CJ cotada:</strong> "+esc(r.delivery_service_id||"—")+" · frete "+money(r.delivery_shipping_cents)+"<br><strong>Itens:</strong><ul>"+(items||"<li>Itens não disponíveis</li>")+"</ul><strong>Pedido CJ:</strong> "+esc(r.provider_order_id||"a registrar")+"</div></details>";
             let buttons="";
             if(r.payment_status!=="paid")buttons="<span class='muted'>Aguardando pagamento</span>";
-            else if(r.status==="pending"||r.status==="failed")buttons=action(r,"queued",r.status==="failed"?"Recolocar na fila":"Liberar para expedição");
+            else if(r.status==="pending")buttons="<span class='muted'>Aguardando envio automático à CJ</span>";
+            else if(r.status==="manual_review"&&!r.provider_order_id&&r.error_code!=="CJ_TIMEOUT_AMBIGUOUS")buttons="<button type='button' data-cj-fulfillment-submit='"+esc(r.id)+"'>Reprocessar envio CJ</button>";
             else if(r.status==="queued")buttons=action(r,"submitted","Registrar pedido CJ");
             else if(["submitted","accepted"].includes(r.status))buttons=action(r,"processing","Marcar em processamento")+" "+action(r,"shipped","Registrar envio");
             else if(r.status==="processing")buttons=action(r,"shipped","Registrar envio");
             else if(r.status==="shipped")buttons=action(r,"delivered","Confirmar entrega");
             else buttons="<span class='muted'>Sem ação disponível</span>";
-            return "<tr><td>"+esc(r.order_number||r.order_id)+"</td><td>"+esc(r.customer_name||"—")+"</td><td>"+esc(r.supplier_name)+"</td><td>"+esc(r.fulfillment_number)+"</td><td>"+esc(r.payment_status||"—")+"</td><td>"+esc(r.status)+"</td><td>"+esc(r.tracking_code||"—")+(r.tracking_url?"<br><a href='"+esc(r.tracking_url)+"' target='_blank' rel='noopener'>Abrir rastreio</a>":"")+"</td><td>"+buttons+detail+"</td></tr>";
+            return "<tr><td>"+esc(r.order_number||r.order_id)+"</td><td>"+esc(r.customer_name||"—")+"</td><td>"+esc(r.supplier_name)+"</td><td>"+esc(r.fulfillment_number)+"</td><td>"+esc(r.payment_status||"—")+"</td><td>"+esc(r.status)+"</td><td>"+esc(r.tracking_code||"—")+(r.tracking_url?"<br><a href='"+esc(r.tracking_url)+"' target='_blank' rel='noopener'>Abrir rastreio</a>":"")+"</td><td>"+buttons+(r.error_message?"<p class='muted' style='max-width:260px;white-space:normal'>"+esc(r.error_message)+"</p>":"")+detail+"</td></tr>";
           }).join("")+
           (rows.length?"":"<tr><td colspan='8'>Nenhum subpedido CJ registrado até o momento.</td></tr>")+"</tbody></table>";
       }catch(e){root.innerHTML='<div class="msg error">'+esc(e.message)+'</div>'}
