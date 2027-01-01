@@ -557,6 +557,14 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
   }
   const tx = mpOrder.transactions?.payments?.[0] || null;
   const transactionId = tx?.id ? String(tx.id) : String(mpOrder.id || mpOrderId);
+  // Somente metadados não sensíveis. Nunca persistir número completo, CVV, senha ou token do cartão.
+  const paymentCard = {
+    payment_method_id: text(tx?.payment_method?.id || tx?.payment_method_id || mpOrder.payment_method?.id || "",60),
+    payment_type_id: text(tx?.payment_type_id || mpOrder.payment_type_id || "",40),
+    issuer_id: text(tx?.issuer_id || tx?.card?.issuer?.id || "",40),
+    card_last_four: /^\d{4}$/.test(String(tx?.card?.last_four_digits || "")) ? String(tx.card.last_four_digits) : "",
+    installments: Number.isInteger(Number(tx?.installments)) && Number(tx.installments)>0 ? Math.min(36,Number(tx.installments)) : null
+  };
 
   if (status === "processed" && detail === "accredited") {
     if (order.status === "expired" || order.payment_status === "expired") {
@@ -638,7 +646,7 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
     VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)`).bind(
       randomId(),pay.id,providerEventId,`order.${status}`,
       JSON.stringify({id:mpOrder.id,status:mpOrder.status,status_detail:mpOrder.status_detail,
-        transaction_id:transactionId})
+        transaction_id:transactionId,payment_card:paymentCard})
     ).run();
   // Dispara a integração CJ somente após confirmação consultada na API oficial do Mercado Pago.
   // O processo é idempotente e não é iniciado para pedidos expirados, cancelados ou estornados.
@@ -2517,7 +2525,7 @@ async function route(request, env) {
       for(const p of payments.results||[]){const ev=await env.DB.prepare("SELECT * FROM payment_events WHERE payment_id=? ORDER BY created_at DESC").bind(p.id).all();paymentEvents.push(...(ev.results||[]));}
       for(const s of shipments.results||[]){const ev=await env.DB.prepare("SELECT * FROM tracking_events WHERE shipment_id=? ORDER BY occurred_at DESC").bind(s.id).all();trackingEvents.push(...(ev.results||[]));}
       let shippingAddress={};try{shippingAddress=JSON.parse(order.shipping_address_json||"{}")}catch{}
-      return json({type,order:{...order,shipping_address:shippingAddress},items:items.results||[],payments:payments.results||[],payment_events:paymentEvents,shipments:shipments.results||[],tracking_events:trackingEvents,delivery_groups:deliveryGroups.results||[],customer_addresses:addresses.results||[],shipping_origin:{name:String(env.MELHORENVIO_FROM_NAME||""),email:String(env.MELHORENVIO_FROM_EMAIL||""),phone:String(env.MELHORENVIO_FROM_PHONE||""),cnpj:String(env.MELHORENVIO_FROM_CNPJ||""),state_registration:String(env.MELHORENVIO_FROM_STATE_REGISTER||""),street:String(env.MELHORENVIO_FROM_ADDRESS||""),number:String(env.MELHORENVIO_FROM_NUMBER||""),complement:String(env.MELHORENVIO_FROM_COMPLEMENT||""),district:String(env.MELHORENVIO_FROM_DISTRICT||""),city:String(env.MELHORENVIO_FROM_CITY||""),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\D/g,""),state:String(env.MELHORENVIO_FROM_STATE_ABBR||"")}});
+      return json({type,can_reveal_fiscal_document:await isSuperAdministrator(env,user.id),order:{...order,shipping_address:shippingAddress},items:items.results||[],payments:payments.results||[],payment_events:paymentEvents,shipments:shipments.results||[],tracking_events:trackingEvents,delivery_groups:deliveryGroups.results||[],customer_addresses:addresses.results||[],shipping_origin:{name:String(env.MELHORENVIO_FROM_NAME||""),email:String(env.MELHORENVIO_FROM_EMAIL||""),phone:String(env.MELHORENVIO_FROM_PHONE||""),cnpj:String(env.MELHORENVIO_FROM_CNPJ||""),state_registration:String(env.MELHORENVIO_FROM_STATE_REGISTER||""),street:String(env.MELHORENVIO_FROM_ADDRESS||""),number:String(env.MELHORENVIO_FROM_NUMBER||""),complement:String(env.MELHORENVIO_FROM_COMPLEMENT||""),district:String(env.MELHORENVIO_FROM_DISTRICT||""),city:String(env.MELHORENVIO_FROM_CITY||""),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\D/g,""),state:String(env.MELHORENVIO_FROM_STATE_ABBR||"")}});
     }
     if(type==="customer"){
       const customer=await env.DB.prepare("SELECT id,name,email,phone,status,created_at,updated_at FROM customers WHERE id=?").bind(id).first();
@@ -2532,7 +2540,9 @@ async function route(request, env) {
       const payment=await env.DB.prepare("SELECT p.*,o.order_number,o.customer_id,c.name AS customer_name,c.email AS customer_email FROM payments p JOIN orders o ON o.id=p.order_id LEFT JOIN customers c ON c.id=o.customer_id WHERE p.id=?").bind(id).first();
       if(!payment)return json({error:"Pagamento não encontrado."},404);
       const events=await env.DB.prepare("SELECT * FROM payment_events WHERE payment_id=? ORDER BY created_at DESC").bind(id).all();
-      return json({type,payment,events:events.results||[]});
+      let paymentCard={};
+      for(const event of events.results||[]){try{const payload=JSON.parse(event.payload_json||"{}");if(payload.payment_card&&Object.keys(payload.payment_card).length){paymentCard=payload.payment_card;break;}}catch{}}
+      return json({type,payment,payment_card:paymentCard,events:events.results||[]});
     }
     if(type==="shipment"){
       const shipment=await env.DB.prepare("SELECT s.*,o.order_number,o.customer_id,o.shipping_address_json,o.shipping_cents,o.shipping_method,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN customers c ON c.id=o.customer_id WHERE s.id=?").bind(id).first();
@@ -2547,6 +2557,18 @@ async function route(request, env) {
       const movements=await env.DB.prepare("SELECT * FROM inventory_movements WHERE variant_id=? ORDER BY created_at DESC LIMIT 200").bind(id).all();
       return json({type,inventory,movements:movements.results||[]});
     }
+  }
+
+  const revealFiscalMatch=path.match(/^admin\/orders\/([a-f0-9-]+)\/reveal-fiscal-document$/i);
+  if(revealFiscalMatch && method==="POST"){
+    if(!await isSuperAdministrator(env,user?.id))return json({error:"A visualização do documento completo é exclusiva do Superadministrador."},403);
+    const order=await env.DB.prepare("SELECT id,order_number,recipient_document_enc,recipient_document_type FROM orders WHERE id=?").bind(revealFiscalMatch[1]).first();
+    if(!order)return json({error:"Pedido não encontrado."},404);
+    if(!order.recipient_document_enc)return json({error:"Este pedido não possui documento fiscal armazenado."},404);
+    let document;
+    try{document=await wogPiiDecrypt(env,order.recipient_document_enc)}catch(error){console.error("[WOG] Falha na leitura fiscal autorizada:",error?.message||error);return json({error:"Não foi possível descriptografar o documento com a chave configurada."},503)}
+    await audit(env,user.id,"order.fiscal_document.reveal","order",order.id,{orderNumber:order.order_number,documentType:order.recipient_document_type||null},request);
+    return json({document,documentType:order.recipient_document_type||null,orderNumber:order.order_number,warning:"Acesso registrado em auditoria. Não copie o documento para canais não autorizados."});
   }
 
   const orderMatch=path.match(/^admin\/orders\/([a-f0-9-]+)$/i);
