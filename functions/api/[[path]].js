@@ -4108,15 +4108,18 @@ async function route(request, env) {
           }
           skipped++;continue;
         }
-        const landedCostCents=Math.round((priceUsd+freightUsd)*exchangeRate*100);
-        const salePriceCents=Math.ceil(landedCostCents/(1-marginPercent/100));
+        // O preço do item considera somente o custo da mercadoria.
+        // O frete CJ é cotado e cobrado separadamente no checkout por endereço.
+        const productCostCents=Math.round(priceUsd*exchangeRate*100);
+        const estimatedFreightCents=Math.round(freightUsd*exchangeRate*100);
+        const salePriceCents=Math.ceil(productCostCents/(1-marginPercent/100));
         const variantLocalId=randomId(),externalSku=text(v.sku||v.variantSku,60)||externalVariantId;
         const sku=("CJ-"+externalSku).replace(/[^a-zA-Z0-9._-]/g,"-").slice(0,90)+"-"+externalVariantId.slice(-6);
         const attributes=JSON.stringify({source:"CJdropshipping",externalVariantId,originCountryCode,priceUsd,priceCurrency:"USD",unit:unit||text(v.variantUnit,40)||null,priceBasis:unit?"per_"+unit:"unit_unconfirmed",freightUsd,exchangeRate,marginPercent,weightGrams,heightCm,widthCm,lengthCm,dimensionsComplete,packageWeightGrams,packaging:text(p.packingEn||p.packing,300)});
         statements.push(env.DB.prepare("INSERT INTO product_variants(id,product_id,sku,variant_name,attributes_json,price_cents,cost_price_cents,stock_quantity,manage_stock,weight_grams,package_height_cm,package_width_cm,package_length_cm,is_active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1)")
-          .bind(variantLocalId,localProductId,sku,text(v.variantkey||v.variantKey||v.variantNameEn||v.nameen||v.variantSku||v.sku,200)||"Variante CJ",attributes,salePriceCents,landedCostCents,0,1,weightGrams,heightCm,widthCm,lengthCm));
+          .bind(variantLocalId,localProductId,sku,text(v.variantkey||v.variantKey||v.variantNameEn||v.nameen||v.variantSku||v.sku,200)||"Variante CJ",attributes,salePriceCents,productCostCents,0,1,weightGrams,heightCm,widthCm,lengthCm));
         statements.push(env.DB.prepare("INSERT INTO supplier_products(id,supplier_id,product_id,variant_id,supplier_sku,unit_cost_cents,lead_time_days,is_preferred,external_product_id,external_variant_id,external_sku,currency,supplier_stock_quantity,supplier_stock_status,dropship_enabled,min_stock_buffer,sync_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(randomId(),integration.supplier_id,localProductId,variantLocalId,externalSku,landedCostCents,0,imported===0?1:0,productId,externalVariantId,externalSku,"USD",supplierStock,supplierStock>0?"in_stock":"out_of_stock",0,0,"pending"));
+          .bind(randomId(),integration.supplier_id,localProductId,variantLocalId,externalSku,productCostCents,0,imported===0?1:0,productId,externalVariantId,externalSku,"USD",supplierStock,supplierStock>0?"in_stock":"out_of_stock",0,0,"pending"));
         if(text(v.img||v.variantImage,1000))statements.push(env.DB.prepare("INSERT INTO product_images(product_id,variant_id,image_url,alt_text,image_type,sort_order) VALUES(?,?,?,?,?,?)").bind(localProductId,variantLocalId,text(v.img||v.variantImage,1000),productName,"variant",imported+1));
         imported++;
       }
