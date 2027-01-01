@@ -33,6 +33,12 @@ assert 'remoteConfirmed&&remoteAvailable>=qty' in api
 assert 'A CJ foi consultada em tempo real' in api
 assert 'data-dropship-toggle' in admin
 assert 'subpedido pendente' in admin
+assert 'supplierFulfillmentMatch && method==="PATCH"' in api
+assert 'current.payment_status!=="paid"' in api
+assert 'providerOrderId' in api and 'trackingUrl' in api
+assert 'data-fulfillment-action' in admin
+assert 'Registrar pedido CJ' in admin
+assert 'Confirmar entrega' in admin
 assert api.count('sp.dropship_enabled=1') >= 3
 assert api.count('julianday(\'now\')-julianday(sp.last_stock_sync_at)') >= 2
 assert 'AS supplier_integration_status' in api
