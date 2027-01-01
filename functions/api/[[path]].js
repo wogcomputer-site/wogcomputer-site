@@ -2761,19 +2761,35 @@ async function route(request, env) {
     return json({ok:true,message:"Conta encerrada e dados cadastrais anonimizados. Pedidos e registros que exigem conservação legal foram preservados."});
   }
 
+  const customerFiscalRevealMatch=path.match(/^admin\/customers\/([a-f0-9-]+)\/reveal-fiscal-document$/i);
+  if(customerFiscalRevealMatch && method==="POST"){
+    if(!await isSuperAdministrator(env,user?.id))return json({error:"A visualização do CPF/CNPJ completo é exclusiva do Superadministrador."},403);
+    const id=customerFiscalRevealMatch[1];
+    const profile=await env.DB.prepare("SELECT document_enc,document_type FROM customer_profiles WHERE customer_id=?").bind(id).first();
+    if(!profile)return json({error:"Perfil fiscal do cliente não encontrado."},404);
+    if(!profile.document_enc)return json({error:"Este cliente não possui CPF/CNPJ armazenado."},404);
+    let document;
+    try{document=await wogPiiDecrypt(env,profile.document_enc)}catch(error){console.error("[WOG] Falha na leitura fiscal autorizada do cliente:",error?.message||error);return json({error:"Não foi possível descriptografar o documento com a chave configurada."},503)}
+    await audit(env,user.id,"customer.fiscal_document.reveal","customer",id,{documentType:profile.document_type||null},request);
+    await env.DB.prepare("INSERT INTO customer_profile_audit(id,customer_id,actor_type,actor_id,action,changed_fields_json,ip_hash) VALUES(?,?,'admin',?,'admin.fiscal_document.reveal','[]',?)").bind(randomId(),id,user.id,await ipHash(request)).run();
+    return json({document,documentType:profile.document_type||null,warning:"Acesso registrado na auditoria. Não copie o documento para canais não autorizados."});
+  }
+
   const customerAdminMatch=path.match(/^admin\/customers\/([a-f0-9-]+)$/i);
   if(customerAdminMatch && method==="GET"){
     if(!await requirePermission(env,user,"customers","view"))return json({error:"Permissão insuficiente."},403);
     const id=customerAdminMatch[1];
-    const [customer,profile,addresses,account,orders]=await Promise.all([
+    const [customer,profile,addresses,account,orders,consentEvents,profileAudit]=await Promise.all([
       env.DB.prepare("SELECT id,name,email,phone,document_hash,status,created_at,updated_at FROM customers WHERE id=?").bind(id).first(),
-      env.DB.prepare("SELECT person_type,document_type,document_masked,legal_name,trade_name,state_registration,municipal_registration,taxpayer_indicator FROM customer_profiles WHERE customer_id=?").bind(id).first().catch(()=>null),
-      env.DB.prepare("SELECT id,address_label,address_type,recipient,postal_code,street,number,complement,district,city,state,is_default FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC,created_at DESC").bind(id).all(),
-      env.DB.prepare("SELECT id,status,email_verified_at,created_at,last_login_at FROM customer_accounts WHERE customer_id=?").bind(id).first(),
-      env.DB.prepare("SELECT id,order_number,status,payment_status,shipping_status,total_cents,created_at FROM orders WHERE customer_id=? ORDER BY created_at DESC LIMIT 200").bind(id).all()
+      env.DB.prepare("SELECT person_type,document_type,document_masked,legal_name,trade_name,state_registration,municipal_registration,taxpayer_indicator,created_at,updated_at FROM customer_profiles WHERE customer_id=?").bind(id).first().catch(()=>null),
+      env.DB.prepare("SELECT id,address_label,address_type,recipient,postal_code,street,number,complement,district,city,state,is_default,created_at,updated_at FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC,created_at DESC").bind(id).all(),
+      env.DB.prepare("SELECT id,status,birth_date,email_marketing_consent,whatsapp_marketing_consent,email_consent_at,whatsapp_consent_at,privacy_notice_version,terms_version,email_verified_at,phone_verified_at,created_at,updated_at,last_login_at FROM customer_accounts WHERE customer_id=?").bind(id).first().catch(()=>null),
+      env.DB.prepare("SELECT id,order_number,status,payment_status,shipping_status,subtotal_cents,shipping_cents,discount_cents,total_cents,shipping_method,recipient_document_type,recipient_document_masked,created_at,updated_at FROM orders WHERE customer_id=? ORDER BY created_at DESC LIMIT 200").bind(id).all(),
+      env.DB.prepare("SELECT channel,consent_given,source,notice_version,created_at FROM customer_consent_events WHERE customer_account_id=(SELECT id FROM customer_accounts WHERE customer_id=?) ORDER BY created_at DESC LIMIT 200").bind(id).all().catch(()=>({results:[]})),
+      env.DB.prepare("SELECT actor_type,action,changed_fields_json,created_at FROM customer_profile_audit WHERE customer_id=? ORDER BY created_at DESC LIMIT 200").bind(id).all().catch(()=>({results:[]}))
     ]);
     if(!customer)return json({error:"Cliente não encontrado."},404);
-    return json({customer,profile:profile||null,addresses:addresses.results||[],account:account||null,orders:orders.results||[]});
+    return json({customer,profile:profile||null,addresses:addresses.results||[],account:account||null,orders:orders.results||[],consent_events:consentEvents.results||[],profile_audit:profileAudit.results||[],can_reveal_fiscal_document:await isSuperAdministrator(env,user.id)&&!!profile?.document_type&&!!profile?.document_masked});
   }
   if(customerAdminMatch && method==="PUT"){
     if(!await requirePermission(env,user,"customers","update"))return json({error:"Permissão insuficiente."},403);
