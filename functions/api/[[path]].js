@@ -378,6 +378,149 @@ async function expirePendingReservations(env) {
     }
   }
 }
+async function submitCjFulfillment(env, fulfillmentId, {manualRetry=false} = {}){
+  // O envio e o pagamento na CJ só são permitidos quando ambos os controles
+  // explícitos estão habilitados no ambiente. Em Preview, isSandbox=1 evita
+  // compra/expedição reais; em Production a ativação exige decisão operacional.
+  if(String(env.CJ_AUTO_SUBMIT_ENABLED||"").toLowerCase()!=="true" ||
+     String(env.CJ_AUTO_PAY_ENABLED||"").toLowerCase()!=="true")
+    return {skipped:true,reason:"CJ_AUTO_SUBMIT_DISABLED"};
+  const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();
+  if(!apiKey)return {skipped:true,reason:"CJ_API_KEY_MISSING"};
+  const row=await env.DB.prepare(\`SELECT f.id,f.order_id,f.supplier_id,f.integration_id,f.fulfillment_number,
+      f.provider_order_id,f.status,f.error_code,o.order_number,o.payment_status,o.shipping_address_json,
+      c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone,
+      dg.service_id AS logistic_name,i.provider_code,i.status AS integration_status
+    FROM supplier_order_fulfillments f
+    JOIN orders o ON o.id=f.order_id
+    LEFT JOIN customers c ON c.id=o.customer_id
+    LEFT JOIN order_delivery_groups dg ON dg.order_id=f.order_id AND dg.supplier_id=f.supplier_id AND dg.provider_code='cj_dropshipping'
+    LEFT JOIN supplier_integrations i ON i.id=f.integration_id
+    WHERE f.id=? LIMIT 1\`).bind(fulfillmentId).first();
+  if(!row)throw new Error("CJ_FULFILLMENT_NOT_FOUND");
+  if(row.payment_status!=="paid")throw new Error("CJ_WOG_PAYMENT_NOT_APPROVED");
+  if(row.provider_order_id)return {alreadySubmitted:true,providerOrderId:row.provider_order_id};
+  if(row.provider_code!=="cj_dropshipping"||row.integration_status!=="connected")throw new Error("CJ_INTEGRATION_NOT_CONNECTED");
+  if(row.error_code==="CJ_TIMEOUT_AMBIGUOUS"&&!manualRetry)
+    throw new Error("CJ_AMBIGUOUS_RESULT_REQUIRES_RECONCILIATION");
+  if(row.error_code==="CJ_TIMEOUT_AMBIGUOUS"&&manualRetry)
+    throw new Error("Consulte o número do pedido WOG no portal CJ antes de qualquer reenvio; a resposta anterior foi inconclusiva.");
+  const address=(()=>{try{return JSON.parse(row.shipping_address_json||"{}")}catch{return {}}})();
+  const postalCode=String(address.postalCode||address.postal_code||"").replace(/\D/g,"").slice(0,8);
+  const street=text(address.street,180),number=text(address.number,30),city=text(address.city,100),state=text(address.state,50);
+  const recipient=text(row.customer_name,50),phone=text(row.customer_phone,20),email=text(row.customer_email,50);
+  const logisticName=text(row.logistic_name,50);
+  if(postalCode.length!==8||!street||!number||!city||!state||!recipient||!logisticName)
+    throw new Error("CJ_RECIPIENT_OR_LOGISTICS_DATA_INCOMPLETE");
+  const {results:items=[]}=await env.DB.prepare(\`SELECT fi.quantity,oi.id AS order_item_id,oi.sku_snapshot,
+      sp.external_variant_id,v.attributes_json
+    FROM supplier_order_fulfillment_items fi
+    JOIN order_items oi ON oi.id=fi.order_item_id
+    JOIN supplier_products sp ON sp.id=fi.supplier_product_id
+    JOIN product_variants v ON v.id=sp.variant_id
+    WHERE fi.fulfillment_id=? ORDER BY fi.id\`).bind(fulfillmentId).all();
+  if(!items.length||items.length>20)throw new Error("CJ_FULFILLMENT_ITEMS_INVALID");
+  const origins=new Set();
+  const products=items.map(item=>{
+    let attrs={};try{attrs=JSON.parse(item.attributes_json||"{}")||{}}catch{}
+    const origin=String(attrs.originCountryCode||"").toUpperCase();
+    if(!/^[A-Z]{2}$/.test(origin)||!item.external_variant_id)throw new Error("CJ_VARIANT_ORIGIN_MISSING");
+    origins.add(origin);
+    return {vid:String(item.external_variant_id),quantity:Number(item.quantity),storeLineItemId:String(item.order_item_id)};
+  });
+  if(origins.size!==1||products.some(p=>!Number.isInteger(p.quantity)||p.quantity<1))
+    throw new Error("CJ_ITEMS_ORIGIN_OR_QUANTITY_INVALID");
+  // Claim atômico: webhook repetido/concorrrente não cria duas chamadas de pedido.
+  const claim=await env.DB.prepare(\`UPDATE supplier_order_fulfillments SET status='processing',
+      error_code=NULL,error_message=NULL,updated_at=CURRENT_TIMESTAMP
+    WHERE id=? AND provider_order_id IS NULL AND status IN ('pending','queued','manual_review')\`)
+    .bind(fulfillmentId).run();
+  if(!claim.meta?.changes) {
+    const latest=await env.DB.prepare("SELECT status,provider_order_id FROM supplier_order_fulfillments WHERE id=?").bind(fulfillmentId).first();
+    return {alreadyProcessing:true,status:latest?.status||"unknown",providerOrderId:latest?.provider_order_id||null};
+  }
+  try{
+    const authResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})
+    });
+    const auth=await authResponse.json().catch(()=>null),token=String(auth?.data?.accessToken||"");
+    if(!authResponse.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_"+String(auth?.code||authResponse.status));
+    const payload={
+      orderNumber:String(row.fulfillment_number),
+      shippingZip:postalCode,
+      shippingCountryCode:"BR",
+      shippingCountry:"Brazil",
+      shippingProvince:state,
+      shippingCity:city,
+      shippingCounty:text(address.district,100),
+      shippingPhone:phone,
+      shippingCustomerName:recipient,
+      shippingAddress:street,
+      shippingAddress2:text([address.complement].filter(Boolean).join(" "),180),
+      houseNumber:number,
+      email,
+      remark:"WOG COMPUTER · "+String(row.order_number),
+      payType:2,
+      isSandbox:String(env.CJ_ORDER_SANDBOX||"").toLowerCase()==="true"?1:0,
+      logisticName,
+      fromCountryCode:[...origins][0],
+      platform:"Api",
+      shopLogisticsType:2,
+      products
+    };
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),18000);
+    let response,result;
+    try{
+      response=await fetch("https://developers.cjdropshipping.com/api2.0/v1/shopping/order/createOrderV2",{
+        method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json","Referer":"https://wogcomputer.com.br"},
+        body:JSON.stringify(payload),signal:controller.signal
+      });
+      result=await response.json().catch(()=>null);
+    }finally{clearTimeout(timeout)}
+    const data=result?.data||{};
+    if(!response.ok||result?.code!==200||result?.result!==true||result?.success!==true||
+       data.logisticsMiss===true||!data.orderId||!data.payId||!data.shipmentOrderId){
+      const intercept=Array.isArray(data.interceptOrderReasons)?data.interceptOrderReasons:[];
+      const code=intercept.length?"CJ_INTERCEPT_"+String(intercept[0].code||"UNKNOWN"):"CJ_SUBMIT_"+String(result?.code||response.status||"INVALID");
+      await env.DB.prepare(\`UPDATE supplier_order_fulfillments SET status='manual_review',
+        provider_order_id=?,error_code=?,error_message=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'\`)
+        .bind(text(data.orderId,120)||null,code,text(intercept[0]?.message||result?.message||"A CJ não confirmou criação e pagamento.",240),fulfillmentId).run();
+      await env.DB.prepare("UPDATE order_delivery_groups SET status='exception',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND supplier_id=? AND provider_code='cj_dropshipping'")
+        .bind(row.order_id,row.supplier_id).run();
+      return {ok:false,status:"manual_review",code};
+    }
+    await env.DB.prepare(\`UPDATE supplier_order_fulfillments SET status='submitted',
+      provider_order_id=?,submitted_at=CURRENT_TIMESTAMP,accepted_at=CURRENT_TIMESTAMP,
+      error_code=NULL,error_message=NULL,updated_at=CURRENT_TIMESTAMP
+      WHERE id=? AND status='processing'\`).bind(text(data.orderId,120),fulfillmentId).run();
+    await env.DB.prepare("UPDATE order_delivery_groups SET status='processing',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND supplier_id=? AND provider_code='cj_dropshipping'")
+      .bind(row.order_id,row.supplier_id).run();
+    return {ok:true,status:"submitted",providerOrderId:text(data.orderId,120),cjPaymentId:text(data.payId,120),sandbox:payload.isSandbox===1};
+  }catch(error){
+    const raw=String(error?.message||"CJ_SUBMIT_FAILED");
+    const ambiguous=raw==="AbortError"||raw.includes("abort")||raw.includes("fetch failed")||raw.includes("NetworkError");
+    const code=ambiguous?"CJ_TIMEOUT_AMBIGUOUS":raw.slice(0,80);
+    await env.DB.prepare(\`UPDATE supplier_order_fulfillments SET status='manual_review',
+      error_code=?,error_message=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'\`)
+      .bind(code,ambiguous?"Resposta da CJ inconclusiva. Consulte o pedido WOG no portal CJ antes de reenviar.":raw.slice(0,240),fulfillmentId).run();
+    await env.DB.prepare("UPDATE order_delivery_groups SET status='exception',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND supplier_id=? AND provider_code='cj_dropshipping'")
+      .bind(row.order_id,row.supplier_id).run();
+    throw new Error(code);
+  }
+}
+async function submitPaidCjFulfillments(env, orderId){
+  if(String(env.CJ_AUTO_SUBMIT_ENABLED||"").toLowerCase()!=="true"||
+     String(env.CJ_AUTO_PAY_ENABLED||"").toLowerCase()!=="true")return;
+  const {results=[]}=await env.DB.prepare(\`SELECT f.id FROM supplier_order_fulfillments f
+    JOIN orders o ON o.id=f.order_id
+    WHERE f.order_id=? AND o.payment_status='paid' AND f.provider_order_id IS NULL
+      AND f.status='pending' ORDER BY f.created_at\`).bind(orderId).all();
+  for(const row of results){
+    try{await submitCjFulfillment(env,row.id)}
+    catch(error){console.error("[WOG CJ AUTO FULFILLMENT]",String(error?.message||error))}
+  }
+}
 async function updateOrderFromMpOrder(env, mpOrderId, eventId){
   // Checkout Pro via Orders API: a notificação contém o ID da order (não o ID
   // de um pagamento legado). Sempre consultamos a API oficial antes de alterar
@@ -491,6 +634,12 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
       JSON.stringify({id:mpOrder.id,status:mpOrder.status,status_detail:mpOrder.status_detail,
         transaction_id:transactionId})
     ).run();
+  // Dispara a integração CJ somente após confirmação consultada na API oficial do Mercado Pago.
+  // O processo é idempotente e não é iniciado para pedidos expirados, cancelados ou estornados.
+  if(status==="processed"&&detail==="accredited"){
+    const paid=await env.DB.prepare("SELECT payment_status FROM orders WHERE id=?").bind(orderId).first();
+    if(paid?.payment_status==="paid")await submitPaidCjFulfillments(env,orderId);
+  }
 }
 
 function getMelhorEnvioSandboxUrl(env){
