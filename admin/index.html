@@ -131,6 +131,10 @@ async function openRecordDetail(type,id){
    html+='<section class="detail-section"><h3>Posição atual</h3>'+fields(d.inventory)+'</section><section class="detail-section"><h3>Movimentações</h3>'+table(d.movements,[['movement_type','Tipo'],['quantity','Quantidade'],['reason','Motivo'],['reference_id','Referência'],['created_at','Data']])+'</section>';
   }
   body.innerHTML=html;
+  if(type==='customer'){
+   const canUpdateCustomer=!!window.__wogIsSuperAdmin||(window.__wogAdminPermissions||[]).some(permission=>permission.module==='customers'&&permission.action==='update');
+   if(!canUpdateCustomer)body.querySelector('#customerAdminEditForm')?.closest('.detail-section')?.remove();
+  }
   const revealButton=body.querySelector('[data-reveal-fiscal]');
   revealButton?.addEventListener('click',async()=>{
    if(!confirm('O CPF/CNPJ completo é dado pessoal. A visualização será registrada na auditoria. Deseja continuar?'))return;
