@@ -253,3 +253,34 @@ Branch de trabalho: `wog-v5.3.0-checkout-hibrido`, destinada a PR para `wog-v5.3
 - O detalhe administrativo do pedido expõe os grupos de entrega, seus métodos, fretes, serviços e status.
 - O endpoint administrativo não permite marcar um pedido pago como cancelado por simples mudança de status. É necessário um fluxo formal de estorno/devolução e conferência do fulfillment; não se deve reintegrar estoque nem presumir cancelamento externo automaticamente.
 - A regra protege contra baixa indevida de estoque local, mas não substitui a confirmação do pedido na CJ. Envio externo, cancelamento junto ao fornecedor, reembolso e devolução física continuam dependentes de fluxos homologados e confirmação operacional.
+
+## 11. WOG Supplier Hub — credenciamento nacional (migration 0023)
+
+A migration `0023_supplier_hub_national_connectors.sql` amplia o cadastro de integrações sem armazenar credenciais no D1. O campo `connector_key` diferencia CJ Dropshipping, DSLite/B2Lite, Agis WebService, Mirão, Oderço e conectores customizados, mantendo o `provider_code` compatível com a estrutura existente. Hayamax, Oderço e All Nations podem ser credenciados via DSLite quando a autorização comercial e o acesso do fornecedor estiverem liberados.
+
+O painel de Fornecedores inclui:
+- cadastro da intenção de integração para cada fornecedor ativo;
+- acompanhamento de credenciamento comercial, acesso ao catálogo, modo de envio de pedidos e modalidade logística autorizada;
+- referência de contrato/protocolo e trilha de auditoria de onboarding;
+- links oficiais de credenciamento para Agis, DSLite/B2Lite, Hayamax, Oderço e Mirão;
+- indicação explícita de que o conector permanece pendente até autenticação e autorização reais.
+
+Bindings esperados são apenas nomes de Cloudflare Secrets: `DSLITE_API_TOKEN`, `AGIS_WEBSERVICE_TOKEN`, `MIRAO_API_TOKEN`, `ODERCO_API_TOKEN`, `ALLNATIONS_API_TOKEN`. Nenhum valor de credencial é gravado em código, D1 ou frontend.
+
+### Situação comercial e limites de integração
+
+- Agis publica WebService para consulta de estoque/preços e informa que pedidos de e-commerce não são enviados automaticamente por essa API; a operação de pedidos deve seguir o portal/televendas ou uma modalidade contratual específica de intermediação. Dropshipping é divulgado pela Agis, mas deve ser confirmado e contratado para a conta WOG.
+- DSLite/B2Lite publica API e feeds de catálogo e lista fornecedores nacionais em modalidades diferentes. A modalidade efetiva deve ser verificada individualmente com cada fornecedor.
+- Hayamax: cross-docking publicado; validar contrato, custos, SLA, política de postagem e modalidade disponível para a WOG.
+- Oderço: cadastro atacadista B2B; não presumir dropshipping direto.
+- Mirão: negociação comercial necessária para confirmar API/feed, envio fracionado e autorização de revenda.
+- A migration e o painel criam governança de credenciamento; não simulam catálogo, estoque, frete, autenticação ou criação automática de pedido de fornecedores ainda não homologados.
+
+### Próximas etapas obrigatórias
+
+1. Aplicar migration 0023 somente no D1 Preview, após conferir migrations pendentes e backup.
+2. Credenciar a WOG com Agis e DSLite e obter termos/contratos e documentação técnica.
+3. Obter tokens e armazená-los nos Secrets do Cloudflare Preview.
+4. Implementar/testar adaptadores reais de catálogo, preço, estoque, frete e pedido conforme documentação e autorização do fornecedor.
+5. Manter venda bloqueada quando estoque/preço estiverem vencidos ou sem confirmação; nunca converter um conector pendente em conectado manualmente.
+6. Só liberar produção após homologar pedido, cancelamento, devolução, rastreio, faturamento e conciliação para cada fornecedor.
