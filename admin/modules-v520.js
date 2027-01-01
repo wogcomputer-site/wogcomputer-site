@@ -141,8 +141,8 @@
       const customerButton=event.target.closest("[data-v520-open-customer]");
       if(customerButton){
         const customerId=customerButton.dataset.v520OpenCustomer;
-        if(typeof window.openRecordDetail==="function")window.openRecordDetail("customer",customerId);
-        else msg("v520CustomerMsg","A ficha detalhada não está disponível nesta sessão. Atualize o painel e tente novamente.",true);
+        if(typeof window.WOGOpenRecordDetail==="function")window.WOGOpenRecordDetail("customer",customerId);
+        else msg("v520CustomerMsg","A ficha detalhada não foi inicializada. Recarregue o painel e tente novamente.",true);
       }
       if(event.target.closest("#v520InventoryReload"))loadInventory();
       if(event.target.closest("#v520ShipmentReload"))loadShipments();
