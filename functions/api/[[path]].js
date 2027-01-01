@@ -562,7 +562,7 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
     payment_method_id: text(tx?.payment_method?.id || tx?.payment_method_id || mpOrder.payment_method?.id || "",60),
     payment_type_id: text(tx?.payment_type_id || mpOrder.payment_type_id || "",40),
     issuer_id: text(tx?.issuer_id || tx?.card?.issuer?.id || "",40),
-    card_last_four: /^\\d{4}$/.test(String(tx?.card?.last_four_digits || "")) ? String(tx.card.last_four_digits) : "",
+    card_last_four: /^\d{4}$/.test(String(tx?.card?.last_four_digits || "")) ? String(tx.card.last_four_digits) : "",
     installments: Number.isInteger(Number(tx?.installments)) && Number(tx.installments)>0 ? Math.min(36,Number(tx.installments)) : null
   };
 
