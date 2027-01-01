@@ -11,6 +11,12 @@ admin=Path('admin/modules-v520.js').read_text(encoding='utf-8')
 assert 'supplierProductDropshipMatch' in api
 assert 'last_stock_sync_at' in api and '30*60*1000' in api
 assert 'supplier_order_fulfillments' in api and 'supplier_order_fulfillment_items' in api
+assert 'order_delivery_groups' in api and 'order_delivery_group_items' in api
+assert 'groups:{wog:own.map(row=>row.id),cj:drops.map(row=>row.id)}' in api
+assert 'shippingMethod=deliveryGroups.length>1?"mixed"' in api
+assert 'deliveryGroups.find(delivery=>delivery.kind==="supplier"' in api
+assert 'wogDelivery' in api and 'fulfillment_type=\'wog\'' in api
+
 assert 'reservationChecks' in api and 'dropshipReady' in api
 assert 'CJ live inventory lookup failed' in api
 assert 'product/productDetail/query' in api and 'CJ-Access-Token' in api
@@ -51,7 +57,7 @@ from pathlib import Path
 root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
-files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/migrations-v5/0015_crm_independent_permissions.sql',root/'database/migrations-v5/0016_customer_commerce_experience.sql',root/'database/migrations-v5/0017_customer_profile_governance.sql',root/'database/migrations-v5/0018_supplier_dropshipping_foundation.sql',root/'database/migrations-v5/0019_services_commercial_operations.sql',root/'database/migrations-v5/0020_services_catalog_proposal_document.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql',root/'database/migrations-v5/0021_cj_product_categories.sql']
+files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/migrations-v5/0015_crm_independent_permissions.sql',root/'database/migrations-v5/0016_customer_commerce_experience.sql',root/'database/migrations-v5/0017_customer_profile_governance.sql',root/'database/migrations-v5/0018_supplier_dropshipping_foundation.sql',root/'database/migrations-v5/0019_services_commercial_operations.sql',root/'database/migrations-v5/0020_services_catalog_proposal_document.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql',root/'database/migrations-v5/0021_cj_product_categories.sql',root/'database/migrations-v5/0022_hybrid_order_delivery_groups.sql']
 for file in files:
     # A migration 0008 atualiza os Superadministradores já existentes no D1.
     # Simula esse estado real antes de aplicar a nova migration no banco isolado.
@@ -146,6 +152,11 @@ assert {'service_code','billing_unit','min_price_cents','recommended_price_cents
 assert 'signature_image_url' in {r[1] for r in db.execute('pragma table_info(service_proposals)')}
 assert db.execute("select count(*) from sqlite_master where type='table' and name='service_proposal_items'").fetchone()[0] == 1
 print('Service catalog pricing bands, proposal line items and signature image migration 0020: OK')
+assert db.execute("select count(*) from sqlite_master where type='table' and name in ('order_delivery_groups','order_delivery_group_items')").fetchone()[0] == 2
+assert {'group_key','fulfillment_type','supplier_id','provider_code','delivery_method','shipping_cents','service_id','address_json','quote_snapshot_json','status'} <= {r[1] for r in db.execute('pragma table_info(order_delivery_groups)')}
+assert {'delivery_group_id','order_item_id','quantity'} <= {r[1] for r in db.execute('pragma table_info(order_delivery_group_items)')}
+assert not db.execute('pragma foreign_key_check').fetchall()
+print('Hybrid checkout delivery groups migration 0022: OK')
 print('Hybrid marketplace + dropshipping foundation migration 0018: OK')
 
 
@@ -197,8 +208,9 @@ echo 'Cloudinary isolation, Melhor Envio OAuth, label lifecycle and admin UI: re
 # Melhor Envio: garantir que o fluxo de etiqueta use o serviço cotado no pedido,
 # não repita a geração enquanto a solicitação anterior estiver em processamento,
 # e que a navegação administrativa abra a lista visível de produtos.
-grep -q 'Number(order.shipping_service_id)!==serviceId' 'functions/api/[[path]].js'
-grep -q "status='generating'.*status='purchased'" 'functions/api/[[path]].js'
+grep -q 'Number(savedServiceId)!==serviceId' 'functions/api/[[path]].js'
+grep -q "status='generating'" 'functions/api/[[path]].js'
+grep -q "status='purchased'" 'functions/api/[[path]].js'
 grep -q "showModule('products');const list=document.getElementById('productRows')" 'admin/index.html'
 grep -q '<th scope="col" class="action-column">Ação</th><th>Produto</th>' 'admin/index.html'
 grep -q '<td class="action-column"><button type="button" class="product-edit-icon"' 'admin/index.html'
@@ -488,7 +500,7 @@ from pathlib import Path
 root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
-files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/migrations-v5/0015_crm_independent_permissions.sql',root/'database/migrations-v5/0016_customer_commerce_experience.sql',root/'database/migrations-v5/0017_customer_profile_governance.sql',root/'database/migrations-v5/0018_supplier_dropshipping_foundation.sql',root/'database/migrations-v5/0019_services_commercial_operations.sql',root/'database/migrations-v5/0020_services_catalog_proposal_document.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql',root/'database/migrations-v5/0021_cj_product_categories.sql']
+files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/migrations-v5/0015_crm_independent_permissions.sql',root/'database/migrations-v5/0016_customer_commerce_experience.sql',root/'database/migrations-v5/0017_customer_profile_governance.sql',root/'database/migrations-v5/0018_supplier_dropshipping_foundation.sql',root/'database/migrations-v5/0019_services_commercial_operations.sql',root/'database/migrations-v5/0020_services_catalog_proposal_document.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql',root/'database/migrations-v5/0021_cj_product_categories.sql',root/'database/migrations-v5/0022_hybrid_order_delivery_groups.sql']
 for file in files:
     # A migration 0008 atualiza os Superadministradores já existentes no D1.
     # Simula esse estado real antes de aplicar a nova migration no banco isolado.
@@ -634,8 +646,9 @@ echo 'Cloudinary isolation, Melhor Envio OAuth, label lifecycle and admin UI: re
 # Melhor Envio: garantir que o fluxo de etiqueta use o serviço cotado no pedido,
 # não repita a geração enquanto a solicitação anterior estiver em processamento,
 # e que a navegação administrativa abra a lista visível de produtos.
-grep -q 'Number(order.shipping_service_id)!==serviceId' 'functions/api/[[path]].js'
-grep -q "status='generating'.*status='purchased'" 'functions/api/[[path]].js'
+grep -q 'Number(savedServiceId)!==serviceId' 'functions/api/[[path]].js'
+grep -q "status='generating'" 'functions/api/[[path]].js'
+grep -q "status='purchased'" 'functions/api/[[path]].js'
 grep -q "showModule('products');const list=document.getElementById('productRows')" 'admin/index.html'
 grep -q '<th scope="col" class="action-column">Ação</th><th>Produto</th>' 'admin/index.html'
 grep -q '<td class="action-column"><button type="button" class="product-edit-icon"' 'admin/index.html'
@@ -912,7 +925,7 @@ echo 'CJ: controlled remote inventory sync, snapshots and admin action: OK'
 # CJ customer checkout freight routing: CJ products must use CJ quotes, not Melhor Envio or store pickup.
 grep -q 'store/shipping/profile' 'functions/api/[[path]].js'
 grep -q 'store/shipping/cj-quote' 'functions/api/[[path]].js'
-grep -q 'method==="cj_dropshipping"' 'functions/api/[[path]].js'
+grep -q 'input.method!=="cj_dropshipping"' 'functions/api/[[path]].js'
 grep -q '/api/store/shipping/cj-quote' 'loja/checkout/index.html'
 grep -q 'Entrega pelo fornecedor CJ' 'loja/checkout/index.html'
 echo 'CJ: customer checkout routes dropshipping products to CJ freight options: OK'

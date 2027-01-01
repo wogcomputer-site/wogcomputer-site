@@ -75,7 +75,7 @@ Cada fornecedor terá adaptador isolado com operações padronizadas: autenticar
 4. Continuar o adaptador CJ em Sandbox, incluindo sincronização controlada, mapeamento de variantes e validação de estoque/preço.
 5. Solicitar/acompanhar homologação oficial da Dropify.
 6. Implementar e homologar fila assíncrona, retentativas, webhooks e observabilidade de fulfillment.
-7. Homologar checkout híbrido, split de pedidos, cancelamentos, devoluções, rastreamento e conciliação financeira.
+7. Homologar checkout híbrido de pedido único com grupos de entrega independentes, split de fulfillment, cancelamentos, devoluções, rastreamento e conciliação financeira.
 8. Revisar segurança, LGPD, obrigações fiscais e contratos de fornecedores.
 9. Planejar promoção seletiva para produção, com backup, rollback e autorização específica.
 
@@ -216,3 +216,30 @@ Esta alteração não aplica migrations, não altera D1 Production e não altera
 - Quando confirmada, a leitura ao vivo atualiza `supplier_products` e registra um snapshot em `supplier_inventory_snapshots`. O pedido continua aguardando pagamento e o fulfillment segue o fluxo já existente.
 - A confirmação é feita por variante/produto e os detalhes do mesmo produto são armazenados em cache apenas durante a requisição de checkout, evitando consultas duplicadas no mesmo carrinho.
 - Esta correção não altera `main`, produção, D1 Production, credenciais, nem o número de WhatsApp integrado.
+
+
+## 14. Checkout híbrido com entregas independentes — migration 0022
+
+Branch de trabalho: `wog-v5.3.0-checkout-hibrido`, destinada a PR para `wog-v5.3.0-homologacao`.
+
+### Regra comercial e logística
+- O pedido comercial e a cobrança no Mercado Pago permanecem únicos.
+- Os itens são classificados por origem de atendimento: estoque próprio WOG ou fornecedor CJ. Não se somam nem se misturam quantidades de estoque WOG e estoque remoto do fornecedor para a mesma linha.
+- Quando a disponibilidade física WOG cobre a quantidade integral, a linha pertence ao grupo WOG; caso contrário, se o vínculo dropshipping estiver liberado, a linha é validada na CJ em tempo real e pertence ao grupo CJ. A classificação é repetida no servidor no checkout.
+- O grupo WOG permite retirada ou cotação Melhor Envio somente para os itens WOG.
+- O grupo CJ utiliza cotação oficial CJ somente para os itens vinculados à CJ. O backend recalcula o frete antes de criar o pedido, valida origem, fornecedor e variante e não aceita preço de frete enviado pelo navegador.
+- Para um carrinho misto, os fretes são somados no total do pedido, mas cada grupo mantém método, endereço, serviço, snapshot da cotação e itens independentes.
+
+### Persistência e fulfillment
+- Migration `0022_hybrid_order_delivery_groups.sql` cria `order_delivery_groups` e `order_delivery_group_items`.
+- O pedido e o pagamento continuam sendo uma única entidade. Os grupos de entrega são associados aos itens do pedido e preservam o método de cada origem.
+- O fulfillment CJ continua agrupado por fornecedor em `supplier_order_fulfillments`; o custo de frete CJ é gravado no grupo correspondente.
+- O grupo WOG por Melhor Envio fica disponível para emissão de etiqueta no fluxo administrativo existente. A declaração de conteúdo e o valor segurado usam apenas os itens do grupo WOG, não os produtos enviados pela CJ.
+- Nenhum pedido real é enviado à CJ, nenhum pagamento a fornecedor é iniciado e nenhuma etiqueta é comprada automaticamente. A integração de pedido/fulfillment externo permanece sujeita à homologação própria.
+
+### Segurança e limites explícitos
+- Estoque físico WOG continua sujeito à reserva atômica existente no pedido. Estoque CJ não é reservado localmente e é revalidado ao vivo antes da cobrança; a CJ ainda precisa confirmar a disponibilidade ao aceitar o pedido externo.
+- Itens CJ de fornecedores diferentes ou armazéns de origem diferentes não compartilham cotação: o checkout bloqueia o cenário até existir um adaptador de grupos múltiplos por fornecedor/origem. Não inventar frete nem escolher uma origem arbitrariamente.
+- O checkout mantém validação do cliente autenticado, documento fiscal protegido, preço calculado no servidor, meios de pagamento habilitados, cotação revalidada e chave de idempotência do Mercado Pago.
+- A migration 0022 deve ser aplicada somente no D1 Preview após conferir o estado das migrations pendentes e backup verificável. Não aplicar em Production nesta etapa.
+

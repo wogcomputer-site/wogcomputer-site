@@ -1657,12 +1657,13 @@ async function route(request, env) {
     if((rows.results||[]).length!==ids.length)return json({error:"Produto não encontrado."},404);
     const byId=new Map((rows.results||[]).map(row=>[row.id,row])),drops=[],own=[];
     for(const item of items){const row=byId.get(text(item.variantId,80)),qty=Math.max(1,Math.min(20,Math.floor(Number(item.quantity)||1)));if(!row)return json({mode:"unavailable",message:"Produto não encontrado."});const localAvailable=Math.max(0,Number(row.stock_quantity||0)-Number(row.reserved_quantity||0));if(localAvailable>=qty){own.push(row);continue;}if(Number(row.dropship_enabled)!==1)return json({mode:"unavailable",message:"Um produto está sem estoque próprio e não possui dropshipping liberado."});if(row.integration_status!=="connected")return json({mode:"unavailable",message:"A integração do fornecedor não está conectada."});drops.push(row);}
-    if(!drops.length)return json({mode:"wog",message:"Produtos do estoque WOG."});
-    if(own.length)return json({mode:"mixed",message:"O carrinho contém produtos do estoque WOG e da CJ. Finalize em pedidos separados para calcular cada entrega corretamente."});
     const origins=new Set();
-    for(const row of drops){let a={};try{a=JSON.parse(row.attributes_json||"{}")||{};}catch{}const origin=String(a.originCountryCode||"").toUpperCase();if(!/^[A-Z]{2}$/.test(origin))return json({mode:"unavailable",message:"O país de origem do produto CJ não está configurado."});origins.add(origin);}
-    if(origins.size!==1)return json({mode:"mixed",message:"Os produtos CJ têm armazéns de origem diferentes. Separe os pedidos para calcular cada entrega corretamente."});
-    return json({mode:"cj",originCountryCode:[...origins][0],message:"Entrega e frete calculados diretamente pela CJ."});
+    for(const row of drops){let a={};try{a=JSON.parse(row.attributes_json||"{}")||{};}catch{}const origin=String(a.originCountryCode||"").toUpperCase();if(!/^[A-Z]{2}$/.test(origin))return json({mode:"unavailable",message:"O país de origem de um produto CJ não está configurado."});origins.add(origin);}
+    if(origins.size>1)return json({mode:"unavailable",message:"Os produtos CJ do carrinho usam armazéns de origem diferentes. Para evitar cotação ou expedição incorreta, mantenha-os em grupos de origem compatíveis."});
+    return json({mode:own.length&&drops.length?"mixed":drops.length?"cj":"wog",
+      groups:{wog:own.map(row=>row.id),cj:drops.map(row=>row.id)},
+      originCountryCode:drops.length?[...origins][0]:null,
+      message:own.length&&drops.length?"Seu carrinho terá entregas independentes: WOG COMPUTER e fornecedor CJ, com um único pagamento.":drops.length?"Entrega e frete calculados diretamente pela CJ.":"Produtos do estoque WOG COMPUTER."});
   }
   if (path === "store/shipping/cj-quote" && method === "POST") {
     const body=await requireBody(request),cep=text(body?.postalCode,9).replace(/\D/g,""),items=Array.isArray(body?.items)?body.items.slice(0,30):[];
@@ -1940,43 +1941,68 @@ async function route(request, env) {
          return json({error:`${v.name} está sem estoque suficiente no fornecedor ou indisponível. A CJ foi consultada em tempo real; nenhuma cobrança foi iniciada.`},409);
        subtotal+=v.price_cents*qty;normalized.push({...v,quantity:qty,total:v.price_cents*qty,is_dropship:!physicalReady&&dropshipReady});
      }
-     let shipping=0,shippingMethod="pickup",address=null;
-    if(body.shipping?.method==="cj_dropshipping"){
-      if(normalized.some(item=>!item.is_dropship))return json({error:"O carrinho contém produtos de estoque WOG e CJ. As entregas precisam ser separadas; finalize os grupos em pedidos distintos."},409);
-      const cep=text(body.shipping.postalCode,9).replace(/\D/g,""),origins=new Set(),cjProducts=[];let exchangeRate=0;
-      if(cep.length!==8)return json({error:"CEP de destino inválido para a entrega CJ."},400);
-      for(const item of normalized){let a={};try{a=JSON.parse(item.attributes_json||"{}")||{};}catch{}const origin=String(a.originCountryCode||"").toUpperCase(),rate=Number(a.exchangeRate||0);if(!/^[A-Z]{2}$/.test(origin)||!item.external_variant_id||!Number.isFinite(rate)||rate<=0)return json({error:"Origem ou câmbio do produto CJ não configurado. Nenhuma cobrança foi iniciada."},409);origins.add(origin);if(!exchangeRate)exchangeRate=rate;cjProducts.push({quantity:item.quantity,vid:item.external_variant_id});}
-      if(origins.size!==1)return json({error:"Os produtos CJ têm armazéns de origem diferentes. Separe os pedidos para calcular os fretes."},409);
-      const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();if(!apiKey)return json({error:"A integração CJ está sem credencial no ambiente Preview."},503);
-      try{const ar=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})}),auth=await ar.json().catch(()=>null),token=String(auth?.data?.accessToken||"");if(!ar.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_FAILED");
-        const fr=await fetch("https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify({startCountryCode:[...origins][0],endCountryCode:"BR",zip:cep,products:cjProducts})}),freight=await fr.json().catch(()=>null);if(!fr.ok||(freight?.result!==true&&freight?.success!==true))throw new Error("CJ_FREIGHT_FAILED");
-        const selected=(Array.isArray(freight?.data)?freight.data:[]).find(row=>String(row.logisticName||row.option?.enName||row.channel?.enName||"")===String(body.shipping.serviceId)),usd=Number(selected?.totalPostageFee??((Number(selected?.logisticPrice)||0)+(Number(selected?.taxesFee)||0)+(Number(selected?.clearanceOperationFee)||0)));
-        if(!selected||!Number.isFinite(usd)||usd<0)return json({error:"Método de envio CJ inválido ou cotação expirada. Calcule novamente."},409);
-        shipping=Math.round(usd*exchangeRate*100);shippingMethod="cj_dropshipping";address={...(body.shipping.address||{}),postalCode:cep};
-      }catch(error){console.error("[WOG CHECKOUT] CJ freight revalidation failed:",error?.message||error);return json({error:"A CJ não confirmou o frete no fechamento. Nenhuma cobrança foi iniciada; recalcule a entrega."},503);}
-    } else if(body.shipping?.method==="melhor_envio"){
-      const melhorEnvioUrl=getMelhorEnvioSandboxUrl(env);
-      let melhorEnvioToken=null;
-      try { melhorEnvioToken=await getMelhorEnvioAccessToken(env); } catch {
-        return json({error:"Autorização do Melhor Envio indisponível. Reconecte o aplicativo Sandbox."},503);
+     let shipping=0,shippingMethod="pickup",address=null,orderServiceId=null;
+    const deliveryGroups=[];
+    const ownItems=normalized.filter(item=>!item.is_dropship),cjItems=normalized.filter(item=>item.is_dropship);
+    const suppliedGroups=body.shipping?.groups&&typeof body.shipping.groups==="object"?body.shipping.groups:null;
+    const legacyMethod=String(body.shipping?.method||"");
+    const groupInput=suppliedGroups||{
+      ...(ownItems.length?{wog:{method:legacyMethod==="melhor_envio"?"melhor_envio":"pickup",serviceId:body.shipping?.serviceId,postalCode:body.shipping?.postalCode,address:body.shipping?.address}}:{}),
+      ...(cjItems.length?{cj:{method:"cj_dropshipping",serviceId:body.shipping?.serviceId,postalCode:body.shipping?.postalCode,address:body.shipping?.address}}:{})
+    };
+    const destinationFor=input=>({...((input&&typeof input==="object")?input.address||{}:{}),postalCode:text(input?.postalCode,9).replace(/\D/g,"")});
+    const validateDestination=dest=>dest.postalCode.length===8&&text(dest.street,180)&&text(dest.number,30)&&text(dest.district,100)&&text(dest.city,100)&&text(dest.state,2);
+    if(ownItems.length){
+      const input=groupInput.wog;
+      if(!input||!["pickup","melhor_envio"].includes(String(input.method||"")))return json({error:"Selecione a forma de entrega dos produtos WOG."},400);
+      if(input.method==="pickup"){
+        deliveryGroups.push({key:"wog",kind:"wog",supplierId:null,providerCode:"wog",method:"pickup",shippingCents:0,serviceId:null,address:{},quote:{method:"pickup"},items:ownItems});
+      }else{
+        const dest=destinationFor(input),cep=dest.postalCode;
+        if(!validateDestination(dest))return json({error:"Informe CEP e endereço completo para a entrega dos produtos WOG."},400);
+        const melhorEnvioUrl=getMelhorEnvioSandboxUrl(env);let token=null;
+        try{token=await getMelhorEnvioAccessToken(env)}catch{return json({error:"Autorização do Melhor Envio indisponível. Reconecte o aplicativo Sandbox."},503)}
+        const originCep=String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\D/g,"");
+        if(!token||originCep.length!==8||!melhorEnvioUrl)return json({error:"Frete WOG não configurado no Preview. Escolha retirada ou configure o Melhor Envio Sandbox."},503);
+        const idsWog=ownItems.map(x=>x.id);
+        const rowsWog=await env.DB.prepare(`SELECT id,weight_grams,package_height_cm,package_width_cm,package_length_cm,price_cents FROM product_variants WHERE id IN (${idsWog.map(()=>"?").join(",")})`).bind(...idsWog).all();
+        if((rowsWog.results||[]).length!==ownItems.length||rowsWog.results.some(v=>!v.weight_grams||!v.package_width_cm||!v.package_height_cm||!v.package_length_cm))return json({error:"Há produto WOG sem peso ou dimensões logísticas válidas."},409);
+        const quoteProducts=ownItems.map(item=>{const v=rowsWog.results.find(row=>row.id===item.id);return{id:item.id,width:Number(v.package_width_cm),height:Number(v.package_height_cm),length:Number(v.package_length_cm),weight:Number(v.weight_grams)/1000,insurance_value:Number(v.price_cents)/100,quantity:item.quantity}});
+        const response=await fetch(melhorEnvioUrl,{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json",Accept:"application/json","User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)"},body:JSON.stringify({from:{postal_code:originCep},to:{postal_code:cep},products:quoteProducts,options:{receipt:false,own_hand:false}})});
+        const quoteData=await response.json().catch(()=>[]);
+        const selected=(Array.isArray(quoteData)?quoteData:[]).find(row=>String(row.id)===String(input.serviceId)&&!row.error);
+        if(!response.ok||!selected||!Number.isFinite(Number(selected.custom_price??selected.price)))return json({error:"A cotação do Melhor Envio para os produtos WOG expirou ou não está disponível. Calcule novamente."},409);
+        const cents=Math.round(Number(selected.custom_price??selected.price)*100);
+        deliveryGroups.push({key:"wog",kind:"wog",supplierId:null,providerCode:"wog",method:"melhor_envio",shippingCents:cents,serviceId:String(selected.id),address:dest,quote:{id:selected.id,name:selected.name,company:selected.company?.name||"",priceCents:cents,deliveryTime:selected.custom_delivery_time??selected.delivery_time},items:ownItems});
       }
-      if(!melhorEnvioToken||!env.MELHORENVIO_FROM_POSTAL_CODE||!melhorEnvioUrl)
-        return json({error:"Frete de homologação não configurado. Configure a autorização Sandbox e o CEP de origem ou escolha retirada."},503);
-      const cep=text(body.shipping.postalCode,9).replace(/\D/g,"");
-      if(cep.length!==8)return json({error:"CEP de destino inválido para o frete."},400);
-      const originCep=String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\D/g,"");
-      if(originCep.length!==8)return json({error:"CEP de origem do Melhor Envio inválido. Confira a variável de homologação."},503);
-      const quoteIds=normalized.map(x=>x.id);
-      const quoteRows=await env.DB.prepare(`SELECT id,weight_grams,package_height_cm,package_width_cm,package_length_cm,price_cents FROM product_variants WHERE id IN (${quoteIds.map(()=>"?").join(",")})`).bind(...quoteIds).all();
-      if(quoteRows.results.some(v=>!v.weight_grams||!v.package_width_cm||!v.package_height_cm||!v.package_length_cm))return json({error:"Há produtos sem peso e dimensões cadastrados para envio."},409);
-      const quoteProducts=normalized.map(x=>{const v=quoteRows.results.find(y=>y.id===x.id);return {id:x.id,width:Number(v.package_width_cm),height:Number(v.package_height_cm),length:Number(v.package_length_cm),weight:Number(v.weight_grams)/1000,insurance_value:Number(v.price_cents)/100,quantity:x.quantity};});
-      const quoteResponse=await fetch(melhorEnvioUrl,{method:"POST",headers:{Authorization:`Bearer ${melhorEnvioToken}`,"Content-Type":"application/json",Accept:"application/json","User-Agent":"WOG COMPUTER (comercial@wogcomputer.com.br)"},body:JSON.stringify({from:{postal_code:originCep},to:{postal_code:cep},products:quoteProducts,options:{receipt:false,own_hand:false}})});
-      const quoteData=await quoteResponse.json().catch(()=>[]);
-      const selected=(Array.isArray(quoteData)?quoteData:[]).find(x=>String(x.id)===String(body.shipping.serviceId)&&!x.error);
-      if(!selected||!Number.isFinite(Number(selected.price)))return json({error:"Opção de frete inválida ou expirada. Faça nova cotação."},409);
-      shipping=Math.round(Number(selected.custom_price??selected.price)*100);shippingMethod="melhor_envio";address={...(body.shipping.address||{}),postalCode:cep};
-    } else if(body.shipping?.method==="pickup"){shippingMethod="retirada";} else return json({error:"Selecione frete ou retirada na loja."},400);
-    if(["melhor_envio","cj_dropshipping"].includes(shippingMethod)&&(!address||!text(address.street,180)||!text(address.number,30)||!text(address.district,100)||!text(address.city,100)||!text(address.state,2)))return json({error:"Endereço de entrega incompleto."},400);
+    }
+    if(cjItems.length){
+      const input=groupInput.cj;
+      if(!input||input.method!=="cj_dropshipping")return json({error:"A entrega dos produtos CJ deve ser cotada diretamente com o fornecedor."},400);
+      const dest=destinationFor(input),cep=dest.postalCode;
+      if(!validateDestination(dest))return json({error:"Informe CEP e endereço completo para a entrega dos produtos CJ."},400);
+      const origins=new Set(),suppliers=new Set(),cjProducts=[];let exchangeRate=0;
+      for(const item of cjItems){let attrs={};try{attrs=JSON.parse(item.attributes_json||"{}")||{}}catch{}const origin=String(attrs.originCountryCode||"").toUpperCase(),rate=Number(attrs.exchangeRate||0);if(!/^[A-Z]{2}$/.test(origin)||!item.external_variant_id||!Number.isFinite(rate)||rate<=0)return json({error:"Origem, variante ou câmbio de referência ausente em um produto CJ."},409);origins.add(origin);suppliers.add(item.supplier_id);if(!exchangeRate)exchangeRate=rate;cjProducts.push({quantity:item.quantity,vid:item.external_variant_id})}
+      if(origins.size!==1||suppliers.size!==1)return json({error:"Os produtos CJ precisam pertencer ao mesmo fornecedor e armazém de origem para compartilhar uma cotação. Separe a compra até que os grupos múltiplos de fornecedores sejam habilitados."},409);
+      const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();if(!apiKey)return json({error:"A integração CJ está sem credencial no ambiente Preview."},503);
+      try{
+        const ar=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})}),auth=await ar.json().catch(()=>null),token=String(auth?.data?.accessToken||"");
+        if(!ar.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_FAILED");
+        const fr=await fetch("https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify({startCountryCode:[...origins][0],endCountryCode:"BR",zip:cep,products:cjProducts})}),freight=await fr.json().catch(()=>null);
+        if(!fr.ok||(freight?.result!==true&&freight?.success!==true))throw new Error("CJ_FREIGHT_FAILED");
+        const selected=(Array.isArray(freight?.data)?freight.data:[]).find(row=>String(row.logisticName||row.option?.enName||row.channel?.enName||"")===String(input.serviceId));
+        const usd=Number(selected?.totalPostageFee??((Number(selected?.logisticPrice)||0)+(Number(selected?.taxesFee)||0)+(Number(selected?.clearanceOperationFee)||0)));
+        if(!selected||!Number.isFinite(usd)||usd<0)return json({error:"Método de envio CJ inválido ou cotação expirada. Consulte novamente."},409);
+        const cents=Math.round(usd*exchangeRate*100),supplierId=[...suppliers][0];
+        deliveryGroups.push({key:"supplier:"+supplierId,kind:"supplier",supplierId,providerCode:"cj_dropshipping",method:"cj_dropshipping",shippingCents:cents,serviceId:String(input.serviceId),address:dest,quote:{name:String(input.serviceId),priceUsd:usd,exchangeRate,priceCents:cents},items:cjItems});
+      }catch(error){console.error("[WOG CHECKOUT] CJ mixed freight revalidation failed:",error?.message||error);return json({error:"A CJ não confirmou o frete no fechamento. Nenhuma cobrança foi iniciada; consulte novamente."},503)}
+    }
+    if(!deliveryGroups.length)return json({error:"Não foi possível montar os grupos de entrega do pedido."},409);
+    shipping=deliveryGroups.reduce((sum,group)=>sum+group.shippingCents,0);
+    const firstAddress=deliveryGroups.find(group=>group.address&&Object.keys(group.address).length)?.address||null;
+    address=firstAddress;
+    shippingMethod=deliveryGroups.length>1?"mixed":deliveryGroups[0].method==="pickup"?"retirada":deliveryGroups[0].method;
+    orderServiceId=deliveryGroups.length===1&&deliveryGroups[0].method==="melhor_envio"?Number(deliveryGroups[0].serviceId):null;
     const orderId=randomId(),orderNumber=`WOG-${new Date().toISOString().slice(2,10).replace(/-/g,"")}-${crypto.randomUUID().slice(0,6).toUpperCase()}`;
     const total=subtotal+shipping;
     // CRM V5.2.0: reutiliza a ficha pelo e-mail normalizado para evitar duplicar o comprador.
@@ -1988,22 +2014,23 @@ async function route(request, env) {
     const statements=[
       customerStatement,
       env.DB.prepare(`INSERT INTO orders(id,customer_id,order_number,status,subtotal_cents,shipping_cents,total_cents,payment_status,shipping_method,shipping_address_json,shipping_service_id,recipient_document_enc,recipient_document_type)
-        VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?,?,?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}),shippingMethod==='melhor_envio'?Number(body.shipping.serviceId):null,recipientDocumentEnc,recipientDocumentType)
+        VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?,?,?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}),orderServiceId,recipientDocumentEnc,recipientDocumentType)
     ];
-    if(shippingMethod==='melhor_envio'&&address){
+    if(deliveryGroups.some(group=>group.method==='melhor_envio'||group.method==='cj_dropshipping')&&address){
       const postalCode=text(address.postalCode||address.postal_code,9).replace(/\D/g,"");
       statements.push(env.DB.prepare(`INSERT INTO customer_addresses(id,customer_id,recipient,postal_code,street,number,complement,district,city,state,is_default)
         SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=?) THEN 0 ELSE 1 END
         WHERE NOT EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=? AND postal_code=? AND street=? AND number=?)`)
         .bind(randomId(),customerId,name,postalCode,text(address.street,180),text(address.number,30),text(address.complement,120),text(address.district,100),text(address.city,100),text(address.state,2),customerId,customerId,postalCode,text(address.street,180),text(address.number,30)));
     }
-    const reservationChecks=[],fulfillmentGroups=new Map();
+    const reservationChecks=[],fulfillmentGroups=new Map(),orderItemByVariant=new Map();
     for(const v of normalized){
       if(!v.is_dropship){
         reservationChecks.push({item:v,index:statements.length});
         statements.push(env.DB.prepare("UPDATE product_variants SET reserved_quantity=reserved_quantity+? WHERE id=? AND (stock_quantity-reserved_quantity)>=?").bind(v.quantity,v.id,v.quantity));
       }
       const orderItemId=randomId();
+      orderItemByVariant.set(v.id,orderItemId);
       statements.push(env.DB.prepare("INSERT INTO order_items(id,order_id,variant_id,product_name_snapshot,sku_snapshot,quantity,unit_price_cents,total_cents) VALUES(?,?,?,?,?,?,?,?)")
         .bind(orderItemId,orderId,v.id,v.name,v.sku,v.quantity,v.price_cents,v.total));
       if(v.is_dropship&&v.supplier_id&&v.supplier_product_id){
@@ -2011,10 +2038,21 @@ async function route(request, env) {
         fulfillmentGroups.get(v.supplier_id).items.push({orderItemId,supplierProductId:v.supplier_product_id,quantity:v.quantity,unitCostCents:Number(v.cost_price_cents||0)});
       }
     }
+    for(const group of deliveryGroups){
+      const deliveryGroupId=randomId();
+      statements.push(env.DB.prepare("INSERT INTO order_delivery_groups(id,order_id,group_key,fulfillment_type,supplier_id,provider_code,delivery_method,shipping_cents,service_id,address_json,quote_snapshot_json,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending')")
+        .bind(deliveryGroupId,orderId,group.key,group.kind,group.supplierId,group.providerCode,group.method,group.shippingCents,group.serviceId,JSON.stringify(group.address||{}),JSON.stringify(group.quote||{})));
+      for(const item of group.items){
+        const orderItemId=orderItemByVariant.get(item.id);
+        if(!orderItemId)throw new Error("ORDER_DELIVERY_ITEM_NOT_FOUND");
+        statements.push(env.DB.prepare("INSERT INTO order_delivery_group_items(id,delivery_group_id,order_item_id,quantity) VALUES(?,?,?,?)")
+          .bind(randomId(),deliveryGroupId,orderItemId,item.quantity));
+      }
+    }
     for(const group of fulfillmentGroups.values()){
       const fulfillmentId=randomId(),fulfillmentNumber=`WOG-F-${orderNumber}-${fulfillmentId.slice(0,6).toUpperCase()}`;
       statements.push(env.DB.prepare("INSERT INTO supplier_order_fulfillments(id,order_id,supplier_id,integration_id,fulfillment_number,idempotency_key,status,currency,supplier_cost_cents,shipping_cost_cents) VALUES(?,?,?,?,?,?,'pending','BRL',?,?)")
-        .bind(fulfillmentId,orderId,group.supplierId,group.integrationId,fulfillmentNumber,`${orderId}:${group.supplierId}`,group.items.reduce((sum,item)=>sum+item.unitCostCents*item.quantity,0),shippingMethod==="cj_dropshipping"?shipping:0));
+        .bind(fulfillmentId,orderId,group.supplierId,group.integrationId,fulfillmentNumber,`${orderId}:${group.supplierId}`,group.items.reduce((sum,item)=>sum+item.unitCostCents*item.quantity,0),(deliveryGroups.find(delivery=>delivery.kind==="supplier"&&delivery.supplierId===group.supplierId)?.shippingCents||0)));
       for(const item of group.items)statements.push(env.DB.prepare("INSERT INTO supplier_order_fulfillment_items(id,fulfillment_id,order_item_id,supplier_product_id,quantity,unit_cost_cents,total_cost_cents) VALUES(?,?,?,?,?,?,?)")
         .bind(randomId(),fulfillmentId,item.orderItemId,item.supplierProductId,item.quantity,item.unitCostCents,item.unitCostCents*item.quantity));
     }
@@ -2618,9 +2656,13 @@ async function route(request, env) {
     const order=await env.DB.prepare(`SELECT o.id,o.order_number,o.payment_status,o.shipping_method,o.shipping_address_json,o.shipping_service_id,c.name,c.email,c.phone
       FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=?`).bind(orderId).first();
     if(!order)return json({error:"Pedido não encontrado."},404);
-    let address={};try{address=JSON.parse(order.shipping_address_json||"{}")}catch{return json({error:"Endereço salvo no pedido inválido."},409)}
-    const {results:items=[]}=await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.variant_id,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm
-      FROM order_items oi LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE oi.order_id=?`).bind(orderId).all();
+    const wogGroup=await env.DB.prepare("SELECT id,service_id,address_json FROM order_delivery_groups WHERE order_id=? AND fulfillment_type='wog' AND delivery_method='melhor_envio' LIMIT 1").bind(orderId).first();
+    let address={};try{address=JSON.parse(wogGroup?.address_json||order.shipping_address_json||"{}")}catch{return json({error:"Endereço salvo no pedido inválido."},409)}
+    const {results:items=[]}=wogGroup
+      ? await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.variant_id,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm
+          FROM order_delivery_group_items dgi JOIN order_items oi ON oi.id=dgi.order_item_id LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE dgi.delivery_group_id=?`).bind(wogGroup.id).all()
+      : await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.variant_id,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm
+          FROM order_items oi LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE oi.order_id=?`).bind(orderId).all();
     if(!items.length)return json({error:"O pedido não possui itens para calcular o pacote."},409);
     const allWeights=items.every(x=>Number.isFinite(Number(x.weight_grams))&&Number(x.weight_grams)>0);
     const weightGrams=allWeights?items.reduce((sum,x)=>sum+Number(x.weight_grams)*Number(x.quantity),0):null;
@@ -2641,7 +2683,7 @@ async function route(request, env) {
     }
     const cepCandidates=[address.postalCode,address.postal_code,address.zipCode,address.zip_code,address.cep,address.zip,address.zipcode,address.address?.postalCode,address.destination?.postalCode,address.shipping?.postalCode];
     const postalCode=cepCandidates.map(v=>String(v||"").replace(/\D/g,"")).find(v=>v.length===8)||"";
-    return json({order:{id:order.id,order_number:order.order_number,payment_status:order.payment_status,shipping_method:order.shipping_method,shipping_service_id:order.shipping_service_id},
+    return json({order:{id:order.id,order_number:order.order_number,payment_status:order.payment_status,shipping_method:order.shipping_method,shipping_service_id:wogGroup?.service_id??order.shipping_service_id},
       customer:{name:order.name,email:order.email,phone:order.phone},address:{...address,postalCode:postalCode||address.postalCode||""},
       package:{weightKg:weightGrams===null?null:Number((weightGrams/1000).toFixed(3)),...packageDimensions},
       items:items.map(x=>({name:x.product_name_snapshot,quantity:Number(x.quantity),weightGrams:x.weight_grams??null})),
@@ -2654,9 +2696,10 @@ async function route(request, env) {
     const orderColumnNames=new Set((orderColumns.results||[]).map(x=>x.name));
     if(!orderColumnNames.has("shipping_service_id"))
       return json({error:"A migration 0006_shipping_label_workflow.sql ainda não foi aplicada no D1 de homologação.",missing:["orders.shipping_service_id"],migration:"0006_shipping_label_workflow.sql"},503);
-    const {results=[]}=await env.DB.prepare(`SELECT DISTINCT o.id,o.order_number,o.shipping_service_id,o.shipping_address_json,o.shipping_cents,o.total_cents,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone
+    const {results=[]}=await env.DB.prepare(`SELECT DISTINCT o.id,o.order_number,COALESCE(o.shipping_service_id,CAST(dg.service_id AS INTEGER)) AS shipping_service_id,COALESCE(dg.address_json,o.shipping_address_json) AS shipping_address_json,COALESCE(dg.shipping_cents,o.shipping_cents) AS shipping_cents,o.total_cents,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone
       FROM orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN shipments s ON s.order_id=o.id
-      WHERE o.payment_status='paid' AND o.shipping_method='melhor_envio' AND (s.id IS NULL OR s.status='creation_error')
+      LEFT JOIN order_delivery_groups dg ON dg.order_id=o.id AND dg.fulfillment_type='wog' AND dg.delivery_method='melhor_envio'
+      WHERE o.payment_status='paid' AND (o.shipping_method='melhor_envio' OR dg.id IS NOT NULL) AND (s.id IS NULL OR s.status='creation_error')
       ORDER BY o.created_at ASC LIMIT 100`).all();
     return json({orders:results.map(x=>({...x,shipping_address:JSON.parse(x.shipping_address_json||'{}'),service_recovery_required:x.shipping_service_id==null}))});
   }
@@ -2776,7 +2819,9 @@ async function route(request, env) {
     if(![height,width,length,weight].every(v=>Number.isFinite(v)&&v>0)) return json({error:"Informe altura, largura, comprimento (cm) e peso (kg) válidos do pacote."},400);
     const order=await env.DB.prepare(`SELECT o.id,o.order_number,o.payment_status,o.shipping_method,o.shipping_address_json,o.shipping_service_id,o.subtotal_cents,o.recipient_document_enc,o.recipient_document_type,c.name,c.email,c.phone
       FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=?`).bind(orderId).first();
-    if(!order||order.payment_status!=='paid'||order.shipping_method!=='melhor_envio') return json({error:"Somente pedidos pagos com frete Melhor Envio podem gerar etiqueta."},409);
+    const wogDelivery=await env.DB.prepare("SELECT id,service_id,address_json,shipping_cents FROM order_delivery_groups WHERE order_id=? AND fulfillment_type='wog' AND delivery_method='melhor_envio' LIMIT 1").bind(orderId).first();
+    if(!order||order.payment_status!=='paid'||(order.shipping_method!=='melhor_envio'&&!wogDelivery)) return json({error:"Somente pedidos pagos com um grupo de entrega WOG pelo Melhor Envio podem gerar etiqueta."},409);
+    const savedServiceId=wogDelivery?.service_id??order.shipping_service_id;
     let storedRecipientDocument="";
     if(order.recipient_document_enc){
       try{storedRecipientDocument=await wogPiiDecrypt(env,order.recipient_document_enc)}
@@ -2784,8 +2829,8 @@ async function route(request, env) {
     }
     const effectiveDocument=storedRecipientDocument||document;
     if(!isValidCpfCnpj(effectiveDocument)) return json({error:"O pedido não possui CPF/CNPJ válido do destinatário. Atualize os dados fiscais do pedido antes de emitir a etiqueta."},409);
-    if(!Number.isInteger(Number(order.shipping_service_id))||Number(order.shipping_service_id)!==serviceId) return json({error:"O serviço informado não corresponde ao serviço de frete salvo na compra. Atualize o pedido e utilize o serviço originalmente cotado."},409);
-    const address=JSON.parse(order.shipping_address_json||'{}');
+    if(!Number.isInteger(Number(savedServiceId))||Number(savedServiceId)!==serviceId) return json({error:"O serviço informado não corresponde ao serviço de frete salvo no grupo de entrega WOG. Atualize o pedido e utilize o serviço originalmente cotado."},409);
+    const address=JSON.parse(wogDelivery?.address_json||order.shipping_address_json||'{}');
     if(!address.street||!address.number||!address.district||!address.city||!address.state||String(address.postalCode||address.postal_code||'').replace(/\D/g,'').length!==8)
       return json({error:"O endereço do destinatário está incompleto. Confira rua, número, bairro, cidade, UF e CEP."},409);
     const requiredFrom=['MELHORENVIO_FROM_NAME','MELHORENVIO_FROM_EMAIL','MELHORENVIO_FROM_PHONE','MELHORENVIO_FROM_CNPJ','MELHORENVIO_FROM_ADDRESS','MELHORENVIO_FROM_NUMBER','MELHORENVIO_FROM_DISTRICT','MELHORENVIO_FROM_CITY','MELHORENVIO_FROM_POSTAL_CODE','MELHORENVIO_FROM_STATE_ABBR'];
@@ -2797,8 +2842,11 @@ async function route(request, env) {
     const existing=await env.DB.prepare("SELECT id,provider_order_id,status FROM shipments WHERE order_id=? LIMIT 1").bind(orderId).first();
     if(existing?.provider_order_id) return json({error:"Este pedido já possui etiqueta vinculada.",shipmentId:existing.id,providerOrderId:existing.provider_order_id},409);
     if(existing && existing.status!=='creation_error') return json({error:"Já existe uma solicitação de etiqueta em andamento para este pedido. Atualize a lista antes de tentar novamente."},409);
-    const items=await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.unit_price_cents FROM order_items oi WHERE oi.order_id=?`).bind(orderId).all();
-    if(!items.results?.length) return json({error:"Pedido sem itens para declaração de conteúdo."},409);
+    const items=wogDelivery
+      ? await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.unit_price_cents FROM order_delivery_group_items dgi JOIN order_items oi ON oi.id=dgi.order_item_id WHERE dgi.delivery_group_id=?`).bind(wogDelivery.id).all()
+      : await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.unit_price_cents FROM order_items oi WHERE oi.order_id=?`).bind(orderId).all();
+    if(!items.results?.length) return json({error:"Grupo de entrega WOG sem itens para declaração de conteúdo."},409);
+    const shipmentSubtotal=items.results.reduce((sum,item)=>sum+Number(item.unit_price_cents)*Number(item.quantity),0);
     const shipmentId=existing?.id||randomId();
     try {
       if(existing){
@@ -2811,7 +2859,7 @@ async function route(request, env) {
     const from={name:text(env.MELHORENVIO_FROM_NAME,160),email:text(env.MELHORENVIO_FROM_EMAIL,190),phone:String(env.MELHORENVIO_FROM_PHONE).replace(/\D/g,''),company_document:String(env.MELHORENVIO_FROM_CNPJ).replace(/\D/g,''),state_register:documentType==='non_commercial'?'ISENTO':text(env.MELHORENVIO_FROM_STATE_REGISTER,40),address:text(env.MELHORENVIO_FROM_ADDRESS,180),number:text(env.MELHORENVIO_FROM_NUMBER,30),complement:text(env.MELHORENVIO_FROM_COMPLEMENT,120),district:text(env.MELHORENVIO_FROM_DISTRICT,100),city:text(env.MELHORENVIO_FROM_CITY,100),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE).replace(/\D/g,''),state_abbr:text(env.MELHORENVIO_FROM_STATE_ABBR,2).toUpperCase()};
     const to={name:text(address.recipient||order.name,160),email:text(order.email,190),phone:String(order.phone||'').replace(/\D/g,''),address:text(address.street,180),number:text(address.number,30),complement:text(address.complement,120),district:text(address.district,100),city:text(address.city,100),postal_code:String(address.postalCode||address.postal_code||'').replace(/\D/g,''),country_id:'BR',state_abbr:text(address.state,2).toUpperCase(),...(effectiveDocument.length===11?{document:effectiveDocument}:{company_document:effectiveDocument})};
     const products=items.results.map(x=>({name:text(x.product_name_snapshot,180),quantity:String(x.quantity),unitary_value:(Number(x.unit_price_cents)/100).toFixed(2)}));
-    const options={platform:'WOG COMPUTER',reminder:`Pedido ${order.order_number}`,insurance_value:Number(order.subtotal_cents)/100,receipt:false,own_hand:false,reverse:false,tags:[{tag:order.order_number,url:`${new URL(request.url).origin}/admin/`}]};
+    const options={platform:'WOG COMPUTER',reminder:`Pedido ${order.order_number}`,insurance_value:shipmentSubtotal/100,receipt:false,own_hand:false,reverse:false,tags:[{tag:order.order_number,url:`${new URL(request.url).origin}/admin/`}]};
     if(documentType==='commercial') options.invoice={key:invoiceKey};
     const payload={service:serviceId,from,to,products,volumes:[{height,width,length,weight}],options};
     try {
