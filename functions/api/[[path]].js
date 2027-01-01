@@ -374,6 +374,7 @@ async function expirePendingReservations(env) {
         .bind(row.id,row.id).run();
       await env.DB.prepare(`UPDATE payments SET status='expired',updated_at=CURRENT_TIMESTAMP
         WHERE order_id=? AND status='pending'`).bind(row.id).run();
+      await env.DB.prepare("UPDATE order_delivery_groups SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(row.id).run();
     }
   }
 }
@@ -412,7 +413,8 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
     if (order.status === "expired" || order.payment_status === "expired") {
       await env.DB.batch([
         env.DB.prepare("UPDATE orders SET status='payment_review',payment_status='approved',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId),
-        env.DB.prepare("UPDATE payments SET status='approved',provider_payment_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(transactionId,pay.id)
+        env.DB.prepare("UPDATE payments SET status='approved',provider_payment_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(transactionId,pay.id),
+        env.DB.prepare("UPDATE order_delivery_groups SET status='exception',updated_at=CURRENT_TIMESTAMP WHERE order_id=?").bind(orderId)
       ]);
     } else {
       const transition = await env.DB.prepare(`UPDATE orders
@@ -434,6 +436,7 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
         batch.push(env.DB.prepare(
           "UPDATE payments SET status='approved',provider_payment_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
         ).bind(transactionId,pay.id));
+        batch.push(env.DB.prepare("UPDATE order_delivery_groups SET status='ready',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId));
         await env.DB.batch(batch);
       } else {
         await env.DB.prepare(
@@ -445,7 +448,8 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
     // A devolução física deve ser inspecionada antes de reintegrar o estoque.
     await env.DB.batch([
       env.DB.prepare("UPDATE orders SET status='refunded',payment_status='refunded',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId),
-      env.DB.prepare("UPDATE payments SET status='refunded',provider_payment_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(transactionId,pay.id)
+      env.DB.prepare("UPDATE payments SET status='refunded',provider_payment_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(transactionId,pay.id),
+      env.DB.prepare("UPDATE order_delivery_groups SET status='exception',updated_at=CURRENT_TIMESTAMP WHERE order_id=?").bind(orderId)
     ]);
   } else if (status === "processed" && detail === "partially_refunded") {
     await env.DB.batch([
@@ -467,11 +471,13 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
       batch.push(env.DB.prepare(
         "UPDATE payments SET status=?,provider_payment_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
       ).bind(status === "canceled" ? "cancelled" : "rejected",transactionId,pay.id));
+      batch.push(env.DB.prepare("UPDATE order_delivery_groups SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId));
       await env.DB.batch(batch);
     } else {
       await env.DB.prepare(
         "UPDATE payments SET status=?,provider_payment_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
       ).bind(status,transactionId,pay.id).run();
+      await env.DB.prepare("UPDATE order_delivery_groups SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
     }
   } else {
     await env.DB.prepare(
