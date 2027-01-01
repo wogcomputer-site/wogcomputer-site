@@ -4072,10 +4072,81 @@ async function route(request, env) {
     if(!await requireBusinessPermission(env,user,"supplier_fulfillment","view")) return json({error:"Permissão insuficiente."},403);
     const {results=[]}=await env.DB.prepare(`SELECT f.id,f.order_id,f.supplier_id,f.integration_id,f.fulfillment_number,
       f.provider_order_id,f.status,f.currency,f.supplier_cost_cents,f.shipping_cost_cents,f.tracking_code,
-      f.tracking_url,f.error_code,f.created_at,f.updated_at,s.name AS supplier_name,o.order_number
+      f.tracking_url,f.error_code,f.created_at,f.updated_at,s.name AS supplier_name,o.order_number,
+      o.payment_status,o.shipping_address_json,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone
       FROM supplier_order_fulfillments f JOIN suppliers s ON s.id=f.supplier_id
-      JOIN orders o ON o.id=f.order_id ORDER BY f.created_at DESC LIMIT 200`).all();
+      JOIN orders o ON o.id=f.order_id LEFT JOIN customers c ON c.id=o.customer_id
+      ORDER BY f.created_at DESC LIMIT 200`).all();
+    for(const row of results){
+      try{row.shipping_address=JSON.parse(row.shipping_address_json||"{}")}catch{row.shipping_address={}}
+      const items=await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.sku_snapshot,oi.quantity,
+        fi.unit_cost_cents,fi.total_cost_cents,sp.external_variant_id,sp.external_sku
+        FROM supplier_order_fulfillment_items fi JOIN order_items oi ON oi.id=fi.order_item_id
+        JOIN supplier_products sp ON sp.id=fi.supplier_product_id WHERE fi.fulfillment_id=?`)
+        .bind(row.id).all();
+      row.items=items.results||[];
+      delete row.shipping_address_json;
+    }
     return json({fulfillments:results});
+  }
+  const supplierFulfillmentMatch=path.match(/^admin\/supplier-fulfillments\/([a-f0-9-]+)$/i);
+  if(supplierFulfillmentMatch && method==="PATCH"){
+    if(!await requireBusinessPermission(env,user,"supplier_fulfillment","manage")) return json({error:"Permissão insuficiente."},403);
+    const id=supplierFulfillmentMatch[1],body=await requireBody(request);
+    if(!body)return json({error:"Dados inválidos."},400);
+    const nextStatus=text(body.status,30);
+    const allowedStatuses=["queued","submitted","accepted","processing","shipped","delivered","failed","cancelled","manual_review"];
+    if(!allowedStatuses.includes(nextStatus))return json({error:"Status de fulfillment inválido."},400);
+    const current=await env.DB.prepare(`SELECT f.id,f.order_id,f.supplier_id,f.status,f.provider_order_id,
+      o.payment_status FROM supplier_order_fulfillments f JOIN orders o ON o.id=f.order_id WHERE f.id=?`).bind(id).first();
+    if(!current)return json({error:"Subpedido não encontrado."},404);
+    if(current.payment_status!=="paid")return json({error:"O pagamento do pedido WOG ainda não foi confirmado. O fornecedor não deve ser acionado."},409);
+    const transitions={
+      pending:["queued","cancelled","manual_review"],
+      queued:["submitted","failed","cancelled","manual_review"],
+      submitted:["accepted","processing","shipped","failed","manual_review"],
+      accepted:["processing","shipped","failed","manual_review"],
+      processing:["shipped","failed","manual_review"],
+      shipped:["delivered","manual_review"],
+      failed:["queued","manual_review"],
+      manual_review:["queued","failed","cancelled"],
+      delivered:[],cancelled:[]
+    };
+    if(!(transitions[current.status]||[]).includes(nextStatus))return json({error:`Transição não permitida: ${current.status} → ${nextStatus}.`},409);
+    const providerOrderId=text(body.providerOrderId,120);
+    const trackingCode=text(body.trackingCode,120),trackingUrl=text(body.trackingUrl,500);
+    if(nextStatus==="submitted"&&!providerOrderId&&!current.provider_order_id)
+      return json({error:"Informe o número do pedido gerado no portal CJ antes de marcar como enviado."},400);
+    if(current.provider_order_id&&providerOrderId&&current.provider_order_id!==providerOrderId)
+      return json({error:"O número do pedido do fornecedor já está registrado e não pode ser substituído por outro."},409);
+    if(nextStatus==="shipped"&&!trackingCode&&!trackingUrl)
+      return json({error:"Informe o código ou link de rastreamento antes de marcar como enviado."},400);
+    if(nextStatus==="delivered"&&current.status!=="shipped")
+      return json({error:"A entrega só pode ser concluída após o registro do envio."},409);
+    const groupStatus=({queued:"ready",submitted:"processing",accepted:"processing",processing:"processing",shipped:"shipped",delivered:"delivered",failed:"exception",cancelled:"cancelled",manual_review:"exception"})[nextStatus];
+    const update=await env.DB.prepare(`UPDATE supplier_order_fulfillments SET status=?,
+      provider_order_id=COALESCE(NULLIF(? ,''),provider_order_id),
+      tracking_code=COALESCE(NULLIF(? ,''),tracking_code),
+      tracking_url=COALESCE(NULLIF(? ,''),tracking_url),
+      error_code=CASE WHEN ? IN ('failed','manual_review') THEN COALESCE(NULLIF(? ,''),error_code) ELSE NULL END,
+      updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?`)
+      .bind(nextStatus,providerOrderId,trackingCode,trackingUrl,nextStatus,text(body.errorCode,80),id,current.status).run();
+    if(!update.meta?.changes)return json({error:"O subpedido foi atualizado por outra operação. Atualize a tela e tente novamente."},409);
+    await env.DB.prepare("UPDATE order_delivery_groups SET status=?,updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND supplier_id=? AND provider_code='cj_dropshipping'")
+      .bind(groupStatus,current.order_id,current.supplier_id).run();
+    await env.DB.prepare(`UPDATE orders SET
+      shipping_status=CASE
+        WHEN NOT EXISTS(SELECT 1 FROM order_delivery_groups WHERE order_id=? AND status<>'delivered') THEN 'delivered'
+        WHEN NOT EXISTS(SELECT 1 FROM order_delivery_groups WHERE order_id=? AND status NOT IN ('shipped','delivered')) THEN 'shipped'
+        ELSE shipping_status END,
+      status=CASE
+        WHEN NOT EXISTS(SELECT 1 FROM order_delivery_groups WHERE order_id=? AND status<>'delivered') THEN 'delivered'
+        WHEN NOT EXISTS(SELECT 1 FROM order_delivery_groups WHERE order_id=? AND status NOT IN ('shipped','delivered')) THEN 'shipped'
+        ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+      .bind(current.order_id,current.order_id,current.order_id,current.order_id,current.order_id).run();
+    await audit(env,user.id,"supplier.fulfillment.update","supplier_order_fulfillment",id,
+      {from:current.status,to:nextStatus,providerOrderId:providerOrderId||current.provider_order_id||null,hasTracking:Boolean(trackingCode||trackingUrl)},request);
+    return json({ok:true,status:nextStatus});
   }
 
 
