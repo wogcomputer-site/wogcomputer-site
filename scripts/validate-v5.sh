@@ -11,6 +11,12 @@ admin=Path('admin/modules-v520.js').read_text(encoding='utf-8')
 assert 'supplierProductDropshipMatch' in api
 assert 'last_stock_sync_at' in api and '30*60*1000' in api
 assert 'supplier_order_fulfillments' in api and 'supplier_order_fulfillment_items' in api
+assert 'order_delivery_groups' in api and 'order_delivery_group_items' in api
+assert 'groups:{wog:own.map(row=>row.id),cj:drops.map(row=>row.id)}' in api
+assert 'shippingMethod=deliveryGroups.length>1?"mixed"' in api
+assert 'deliveryGroups.find(delivery=>delivery.kind==="supplier"' in api
+assert 'wogDelivery' in api and 'fulfillment_type=\'wog\'' in api
+
 assert 'reservationChecks' in api and 'dropshipReady' in api
 assert 'CJ live inventory lookup failed' in api
 assert 'product/productDetail/query' in api and 'CJ-Access-Token' in api
