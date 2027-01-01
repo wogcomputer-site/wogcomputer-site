@@ -302,3 +302,19 @@ Bindings esperados são apenas nomes de Cloudflare Secrets: `DSLITE_API_TOKEN`, 
 4. Implementar/testar adaptadores reais de catálogo, preço, estoque, frete e pedido conforme documentação e autorização do fornecedor.
 5. Manter venda bloqueada quando estoque/preço estiverem vencidos ou sem confirmação; nunca converter um conector pendente em conectado manualmente.
 6. Só liberar produção após homologar pedido, cancelamento, devolução, rastreio, faturamento e conciliação para cada fornecedor.
+
+
+## 12. Checkout integrado à Área do Cliente — atualização 01/01/2027
+
+A integração do checkout com o cadastro existente foi concluída na branch de homologação por meio da PR #37, sem criar um segundo cadastro de clientes ou tabelas duplicadas.
+
+- O checkout exige autenticação e apresenta acesso à Área do Cliente para visitantes. O retorno à finalização ocorre após login.
+- O cadastro autenticado preenche automaticamente nome, e-mail e telefone; esses campos ficam somente para leitura no checkout e devem ser alterados no perfil.
+- O checkout consulta o perfil comercial existente e apresenta somente a versão mascarada do CPF/CNPJ. O documento completo continua criptografado e é recuperado no servidor para a criação do pedido.
+- Os endereços cadastrados na Área do Cliente são carregados no checkout. O endereço principal elegível para entrega é selecionado inicialmente e o comprador pode escolher outro endereço salvo.
+- Quando faltarem CPF/CNPJ ou endereço de entrega, a finalização fica bloqueada e o cliente é direcionado à edição do perfil; depois de salvar, retorna ao checkout.
+- A API de checkout continua validando sessão, documento, endereço, preço, estoque e modalidade logística no servidor. A interface não substitui as validações server-side.
+- Não foi criada migration para esta integração: foram reutilizadas as estruturas existentes de customer_accounts, customer_profiles e customer_addresses.
+- Validação estática e banco isolado passaram na PR #37. A integração está incorporada à branch wog-v5.3.0-homologacao; ainda requer teste funcional no Preview com conta de cliente de teste e pedido sem cobrança real.
+
+**Teste funcional obrigatório no Preview:** criar/usar uma conta de teste com e-mail confirmado, preencher CPF/CNPJ e endereço na Área do Cliente, entrar, adicionar o produto CJ ao carrinho, confirmar o preenchimento automático, selecionar o endereço salvo, cotar o frete CJ e verificar a tela de pagamento. Não concluir pagamento real. Para os testes do Mercado Pago, manter credenciais de teste e a CJ em sandbox, sem ativar a produção financeira.
