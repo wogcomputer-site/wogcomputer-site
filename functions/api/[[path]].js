@@ -379,9 +379,9 @@ async function expirePendingReservations(env) {
   }
 }
 async function submitCjFulfillment(env, fulfillmentId, {manualRetry=false} = {}){
-  // O envio e o pagamento na CJ só são permitidos quando ambos os controles
-  // explícitos estão habilitados no ambiente. Em Preview, isSandbox=1 evita
-  // compra/expedição reais; em Production a ativação exige decisão operacional.
+  // Nesta versão, a criação de pedidos CJ é exclusiva de Sandbox: exige
+  // integração environment=sandbox e CJ_ORDER_SANDBOX=true. O modo live em
+  // Production permanece bloqueado até homologação e aprovação específica.
   if(String(env.CJ_AUTO_SUBMIT_ENABLED||"").toLowerCase()!=="true" ||
      String(env.CJ_AUTO_PAY_ENABLED||"").toLowerCase()!=="true")
     return {skipped:true,reason:"CJ_AUTO_SUBMIT_DISABLED"};
