@@ -51,6 +51,10 @@ assert 'Registrar pedido CJ' in admin
 assert 'CJ_SANDBOX_NOT_CONFIRMED' in api
 assert 'integration_environment!=="sandbox"' in api
 assert 'CJ_ORDER_SANDBOX' in api
+assert 'const productCostCents=Math.round(priceUsd*exchangeRate*100)' in api
+assert 'salePriceCents=Math.ceil(productCostCents/(1-marginPercent/100))' in api
+assert 'const productCost=price*exchangeRate' in admin
+assert 'cobrado separadamente no checkout' in admin
 assert 'Confirmar entrega' in admin
 assert api.count('sp.dropship_enabled=1') >= 3
 assert api.count('julianday(\'now\')-julianday(sp.last_stock_sync_at)') >= 2
