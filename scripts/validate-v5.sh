@@ -55,7 +55,11 @@ assert 'window.WOGOpenRecordDetail = openRecordDetail' in admin_html
 assert 'window.WOGOpenRecordDetail("customer",customerId)' in admin
 assert 'customerAdminMatch && method==="GET"' in api
 assert 'CJ_ORDER_SANDBOX' in api
+assert 'probe?.result!==true' in api
 assert 'const productCostCents=Math.round(priceUsd*exchangeRate*100)' in api
+supplier_hub_migration=Path('database/migrations-v5/0023_supplier_hub_national_connectors.sql').read_text(encoding='utf-8')
+assert 'actor_user_id TEXT REFERENCES admin_users(id)' in supplier_hub_migration
+assert 'actor_user_id TEXT REFERENCES users(id)' not in supplier_hub_migration
 assert 'salePriceCents=Math.ceil(productCostCents/(1-marginPercent/100))' in api
 assert 'const productCost=price*exchangeRate' in admin
 assert 'cobrado separadamente no checkout' in admin
