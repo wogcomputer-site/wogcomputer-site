@@ -243,3 +243,13 @@ Branch de trabalho: `wog-v5.3.0-checkout-hibrido`, destinada a PR para `wog-v5.3
 - O checkout mantém validação do cliente autenticado, documento fiscal protegido, preço calculado no servidor, meios de pagamento habilitados, cotação revalidada e chave de idempotência do Mercado Pago.
 - A migration 0022 deve ser aplicada somente no D1 Preview após conferir o estado das migrations pendentes e backup verificável. Não aplicar em Production nesta etapa.
 
+
+
+### Auditoria complementar do ciclo de estoque e pagamento
+
+- A baixa física após confirmação do Mercado Pago considera somente itens que não estejam associados a `supplier_order_fulfillment_items`. Itens CJ não geram movimentação de venda nem decremento/reserva no estoque físico WOG.
+- A expiração e a falha de pagamento liberam somente reservas físicas WOG; a quantidade de itens dropshipping não pode reduzir reservas de outra compra do mesmo SKU.
+- Os grupos logísticos passam para `ready` após pagamento aprovado, `cancelled` após falha/expiração anterior ao fulfillment e `exception` em pagamento aprovado tardiamente após expiração ou estorno, exigindo revisão operacional.
+- O detalhe administrativo do pedido expõe os grupos de entrega, seus métodos, fretes, serviços e status.
+- O endpoint administrativo não permite marcar um pedido pago como cancelado por simples mudança de status. É necessário um fluxo formal de estorno/devolução e conferência do fulfillment; não se deve reintegrar estoque nem presumir cancelamento externo automaticamente.
+- A regra protege contra baixa indevida de estoque local, mas não substitui a confirmação do pedido na CJ. Envio externo, cancelamento junto ao fornecedor, reembolso e devolução física continuam dependentes de fluxos homologados e confirmação operacional.

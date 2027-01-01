@@ -12,6 +12,12 @@ assert 'supplierProductDropshipMatch' in api
 assert 'last_stock_sync_at' in api and '30*60*1000' in api
 assert 'supplier_order_fulfillments' in api and 'supplier_order_fulfillment_items' in api
 assert 'order_delivery_groups' in api and 'order_delivery_group_items' in api
+assert 'NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items' in api
+assert 'delivery_groups:deliveryGroups.results||[]' in api
+assert "Pedidos pagos não podem ser cancelados diretamente" in api
+assert "SET status='ready',updated_at=CURRENT_TIMESTAMP WHERE order_id=?" in api
+assert "SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=?" in api
+
 assert 'groups:{wog:own.map(row=>row.id),cj:drops.map(row=>row.id)}' in api
 assert 'shippingMethod=deliveryGroups.length>1?"mixed"' in api
 assert 'deliveryGroups.find(delivery=>delivery.kind==="supplier"' in api
