@@ -390,7 +390,8 @@ async function submitCjFulfillment(env, fulfillmentId, {manualRetry=false} = {})
   const row=await env.DB.prepare(`SELECT f.id,f.order_id,f.supplier_id,f.integration_id,f.fulfillment_number,
       f.provider_order_id,f.status,f.error_code,o.order_number,o.payment_status,o.shipping_address_json,
       c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone,
-      dg.service_id AS logistic_name,i.provider_code,i.status AS integration_status
+      dg.service_id AS logistic_name,i.provider_code,i.status AS integration_status,
+      i.environment AS integration_environment
     FROM supplier_order_fulfillments f
     JOIN orders o ON o.id=f.order_id
     LEFT JOIN customers c ON c.id=o.customer_id
@@ -398,6 +399,10 @@ async function submitCjFulfillment(env, fulfillmentId, {manualRetry=false} = {})
     LEFT JOIN supplier_integrations i ON i.id=f.integration_id
     WHERE f.id=? LIMIT 1`).bind(fulfillmentId).first();
   if(!row)throw new Error("CJ_FULFILLMENT_NOT_FOUND");
+  // Fail closed: nenhuma chamada de criação de pedido CJ ocorre sem confirmação
+  // simultânea do ambiente sandbox no cadastro e na Secret do ambiente Cloudflare.
+  if(row.integration_environment!=="sandbox"||String(env.CJ_ORDER_SANDBOX||"").toLowerCase()!=="true")
+    return {skipped:true,reason:"CJ_SANDBOX_NOT_CONFIRMED",message:"Envio bloqueado: confirme integração sandbox e CJ_ORDER_SANDBOX=true."};
   if(row.payment_status!=="paid")throw new Error("CJ_WOG_PAYMENT_NOT_APPROVED");
   if(row.provider_order_id)return {alreadySubmitted:true,providerOrderId:row.provider_order_id};
   if(row.provider_code!=="cj_dropshipping"||row.integration_status!=="connected")throw new Error("CJ_INTEGRATION_NOT_CONNECTED");
