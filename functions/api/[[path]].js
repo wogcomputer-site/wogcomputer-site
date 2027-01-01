@@ -2683,7 +2683,7 @@ async function route(request, env) {
     }
     const cepCandidates=[address.postalCode,address.postal_code,address.zipCode,address.zip_code,address.cep,address.zip,address.zipcode,address.address?.postalCode,address.destination?.postalCode,address.shipping?.postalCode];
     const postalCode=cepCandidates.map(v=>String(v||"").replace(/\D/g,"")).find(v=>v.length===8)||"";
-    return json({order:{id:order.id,order_number:order.order_number,payment_status:order.payment_status,shipping_method:order.shipping_method,shipping_service_id:order.shipping_service_id},
+    return json({order:{id:order.id,order_number:order.order_number,payment_status:order.payment_status,shipping_method:order.shipping_method,shipping_service_id:wogGroup?.service_id??order.shipping_service_id},
       customer:{name:order.name,email:order.email,phone:order.phone},address:{...address,postalCode:postalCode||address.postalCode||""},
       package:{weightKg:weightGrams===null?null:Number((weightGrams/1000).toFixed(3)),...packageDimensions},
       items:items.map(x=>({name:x.product_name_snapshot,quantity:Number(x.quantity),weightGrams:x.weight_grams??null})),
