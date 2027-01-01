@@ -4111,7 +4111,6 @@ async function route(request, env) {
         // O preço do item considera somente o custo da mercadoria.
         // O frete CJ é cotado e cobrado separadamente no checkout por endereço.
         const productCostCents=Math.round(priceUsd*exchangeRate*100);
-        const estimatedFreightCents=Math.round(freightUsd*exchangeRate*100);
         const salePriceCents=Math.ceil(productCostCents/(1-marginPercent/100));
         const variantLocalId=randomId(),externalSku=text(v.sku||v.variantSku,60)||externalVariantId;
         const sku=("CJ-"+externalSku).replace(/[^a-zA-Z0-9._-]/g,"-").slice(0,90)+"-"+externalVariantId.slice(-6);
