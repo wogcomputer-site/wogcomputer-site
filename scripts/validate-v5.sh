@@ -50,6 +50,9 @@ assert 'data-fulfillment-action' in admin
 assert 'Registrar pedido CJ' in admin
 assert 'CJ_SANDBOX_NOT_CONFIRMED' in api
 assert 'integration_environment!=="sandbox"' in api
+supplier_hub_migration=Path('database/migrations-v5/0023_supplier_hub_national_connectors.sql').read_text(encoding='utf-8')
+assert 'actor_user_id TEXT REFERENCES admin_users(id)' in supplier_hub_migration
+assert 'actor_user_id TEXT REFERENCES users(id)' not in supplier_hub_migration
 admin_html=Path('admin/index.html').read_text(encoding='utf-8')
 assert 'window.WOGOpenRecordDetail = openRecordDetail' in admin_html
 assert 'window.WOGOpenRecordDetail("customer",customerId)' in admin
