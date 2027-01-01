@@ -4240,6 +4240,20 @@ async function route(request, env) {
     }
     return json({fulfillments:results});
   }
+  const supplierFulfillmentSubmitMatch=path.match(/^admin\/supplier-fulfillments\/([a-f0-9-]+)\/submit-cj$/i);
+  if(supplierFulfillmentSubmitMatch && method==="POST"){
+    if(!await requireBusinessPermission(env,user,"supplier_fulfillment","manage"))return json({error:"Permissão insuficiente."},403);
+    const id=supplierFulfillmentSubmitMatch[1];
+    try{
+      const result=await submitCjFulfillment(env,id,{manualRetry:true});
+      await audit(env,user.id,"supplier.fulfillment.cj.submit","supplier_order_fulfillment",id,
+        {status:result.status||null,providerOrderId:result.providerOrderId||null,sandbox:result.sandbox??null},request);
+      return json(result);
+    }catch(error){
+      const code=String(error?.message||"CJ_SUBMIT_FAILED").slice(0,100);
+      return json({error:code==="CJ_TIMEOUT_AMBIGUOUS"?"A resposta anterior da CJ foi inconclusiva. Consulte o número do pedido no portal CJ antes de reenviar.":code},409);
+    }
+  }
   const supplierFulfillmentMatch=path.match(/^admin\/supplier-fulfillments\/([a-f0-9-]+)$/i);
   if(supplierFulfillmentMatch && method==="PATCH"){
     if(!await requireBusinessPermission(env,user,"supplier_fulfillment","manage")) return json({error:"Permissão insuficiente."},403);
