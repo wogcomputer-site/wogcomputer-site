@@ -387,7 +387,7 @@ async function submitCjFulfillment(env, fulfillmentId, {manualRetry=false} = {})
     return {skipped:true,reason:"CJ_AUTO_SUBMIT_DISABLED"};
   const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();
   if(!apiKey)return {skipped:true,reason:"CJ_API_KEY_MISSING"};
-  const row=await env.DB.prepare(\`SELECT f.id,f.order_id,f.supplier_id,f.integration_id,f.fulfillment_number,
+  const row=await env.DB.prepare(`SELECT f.id,f.order_id,f.supplier_id,f.integration_id,f.fulfillment_number,
       f.provider_order_id,f.status,f.error_code,o.order_number,o.payment_status,o.shipping_address_json,
       c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone,
       dg.service_id AS logistic_name,i.provider_code,i.status AS integration_status
@@ -396,7 +396,7 @@ async function submitCjFulfillment(env, fulfillmentId, {manualRetry=false} = {})
     LEFT JOIN customers c ON c.id=o.customer_id
     LEFT JOIN order_delivery_groups dg ON dg.order_id=f.order_id AND dg.supplier_id=f.supplier_id AND dg.provider_code='cj_dropshipping'
     LEFT JOIN supplier_integrations i ON i.id=f.integration_id
-    WHERE f.id=? LIMIT 1\`).bind(fulfillmentId).first();
+    WHERE f.id=? LIMIT 1`).bind(fulfillmentId).first();
   if(!row)throw new Error("CJ_FULFILLMENT_NOT_FOUND");
   if(row.payment_status!=="paid")throw new Error("CJ_WOG_PAYMENT_NOT_APPROVED");
   if(row.provider_order_id)return {alreadySubmitted:true,providerOrderId:row.provider_order_id};
@@ -412,13 +412,13 @@ async function submitCjFulfillment(env, fulfillmentId, {manualRetry=false} = {})
   const logisticName=text(row.logistic_name,50);
   if(postalCode.length!==8||!street||!number||!city||!state||!recipient||!logisticName)
     throw new Error("CJ_RECIPIENT_OR_LOGISTICS_DATA_INCOMPLETE");
-  const {results:items=[]}=await env.DB.prepare(\`SELECT fi.quantity,oi.id AS order_item_id,oi.sku_snapshot,
+  const {results:items=[]}=await env.DB.prepare(`SELECT fi.quantity,oi.id AS order_item_id,oi.sku_snapshot,
       sp.external_variant_id,v.attributes_json
     FROM supplier_order_fulfillment_items fi
     JOIN order_items oi ON oi.id=fi.order_item_id
     JOIN supplier_products sp ON sp.id=fi.supplier_product_id
     JOIN product_variants v ON v.id=sp.variant_id
-    WHERE fi.fulfillment_id=? ORDER BY fi.id\`).bind(fulfillmentId).all();
+    WHERE fi.fulfillment_id=? ORDER BY fi.id`).bind(fulfillmentId).all();
   if(!items.length||items.length>20)throw new Error("CJ_FULFILLMENT_ITEMS_INVALID");
   const origins=new Set();
   const products=items.map(item=>{
@@ -431,9 +431,9 @@ async function submitCjFulfillment(env, fulfillmentId, {manualRetry=false} = {})
   if(origins.size!==1||products.some(p=>!Number.isInteger(p.quantity)||p.quantity<1))
     throw new Error("CJ_ITEMS_ORIGIN_OR_QUANTITY_INVALID");
   // Claim atômico: webhook repetido/concorrrente não cria duas chamadas de pedido.
-  const claim=await env.DB.prepare(\`UPDATE supplier_order_fulfillments SET status='processing',
+  const claim=await env.DB.prepare(`UPDATE supplier_order_fulfillments SET status='processing',
       error_code=NULL,error_message=NULL,updated_at=CURRENT_TIMESTAMP
-    WHERE id=? AND provider_order_id IS NULL AND status IN ('pending','queued','manual_review')\`)
+    WHERE id=? AND provider_order_id IS NULL AND status IN ('pending','queued','manual_review')`)
     .bind(fulfillmentId).run();
   if(!claim.meta?.changes) {
     const latest=await env.DB.prepare("SELECT status,provider_order_id FROM supplier_order_fulfillments WHERE id=?").bind(fulfillmentId).first();
@@ -483,17 +483,17 @@ async function submitCjFulfillment(env, fulfillmentId, {manualRetry=false} = {})
        data.logisticsMiss===true||!data.orderId||!data.payId||!data.shipmentOrderId){
       const intercept=Array.isArray(data.interceptOrderReasons)?data.interceptOrderReasons:[];
       const code=intercept.length?"CJ_INTERCEPT_"+String(intercept[0].code||"UNKNOWN"):"CJ_SUBMIT_"+String(result?.code||response.status||"INVALID");
-      await env.DB.prepare(\`UPDATE supplier_order_fulfillments SET status='manual_review',
-        provider_order_id=?,error_code=?,error_message=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'\`)
+      await env.DB.prepare(`UPDATE supplier_order_fulfillments SET status='manual_review',
+        provider_order_id=?,error_code=?,error_message=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'`)
         .bind(text(data.orderId,120)||null,code,text(intercept[0]?.message||result?.message||"A CJ não confirmou criação e pagamento.",240),fulfillmentId).run();
       await env.DB.prepare("UPDATE order_delivery_groups SET status='exception',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND supplier_id=? AND provider_code='cj_dropshipping'")
         .bind(row.order_id,row.supplier_id).run();
       return {ok:false,status:"manual_review",code};
     }
-    await env.DB.prepare(\`UPDATE supplier_order_fulfillments SET status='submitted',
+    await env.DB.prepare(`UPDATE supplier_order_fulfillments SET status='submitted',
       provider_order_id=?,submitted_at=CURRENT_TIMESTAMP,accepted_at=CURRENT_TIMESTAMP,
       error_code=NULL,error_message=NULL,updated_at=CURRENT_TIMESTAMP
-      WHERE id=? AND status='processing'\`).bind(text(data.orderId,120),fulfillmentId).run();
+      WHERE id=? AND status='processing'`).bind(text(data.orderId,120),fulfillmentId).run();
     await env.DB.prepare("UPDATE order_delivery_groups SET status='processing',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND supplier_id=? AND provider_code='cj_dropshipping'")
       .bind(row.order_id,row.supplier_id).run();
     return {ok:true,status:"submitted",providerOrderId:text(data.orderId,120),cjPaymentId:text(data.payId,120),sandbox:payload.isSandbox===1};
@@ -501,8 +501,8 @@ async function submitCjFulfillment(env, fulfillmentId, {manualRetry=false} = {})
     const raw=String(error?.message||"CJ_SUBMIT_FAILED");
     const ambiguous=raw==="AbortError"||raw.includes("abort")||raw.includes("fetch failed")||raw.includes("NetworkError");
     const code=ambiguous?"CJ_TIMEOUT_AMBIGUOUS":raw.slice(0,80);
-    await env.DB.prepare(\`UPDATE supplier_order_fulfillments SET status='manual_review',
-      error_code=?,error_message=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'\`)
+    await env.DB.prepare(`UPDATE supplier_order_fulfillments SET status='manual_review',
+      error_code=?,error_message=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'`)
       .bind(code,ambiguous?"Resposta da CJ inconclusiva. Consulte o pedido WOG no portal CJ antes de reenviar.":raw.slice(0,240),fulfillmentId).run();
     await env.DB.prepare("UPDATE order_delivery_groups SET status='exception',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND supplier_id=? AND provider_code='cj_dropshipping'")
       .bind(row.order_id,row.supplier_id).run();
@@ -512,10 +512,10 @@ async function submitCjFulfillment(env, fulfillmentId, {manualRetry=false} = {})
 async function submitPaidCjFulfillments(env, orderId){
   if(String(env.CJ_AUTO_SUBMIT_ENABLED||"").toLowerCase()!=="true"||
      String(env.CJ_AUTO_PAY_ENABLED||"").toLowerCase()!=="true")return;
-  const {results=[]}=await env.DB.prepare(\`SELECT f.id FROM supplier_order_fulfillments f
+  const {results=[]}=await env.DB.prepare(`SELECT f.id FROM supplier_order_fulfillments f
     JOIN orders o ON o.id=f.order_id
     WHERE f.order_id=? AND o.payment_status='paid' AND f.provider_order_id IS NULL
-      AND f.status='pending' ORDER BY f.created_at\`).bind(orderId).all();
+      AND f.status='pending' ORDER BY f.created_at`).bind(orderId).all();
   for(const row of results){
     try{await submitCjFulfillment(env,row.id)}
     catch(error){console.error("[WOG CJ AUTO FULFILLMENT]",String(error?.message||error))}
