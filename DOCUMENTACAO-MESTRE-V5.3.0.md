@@ -1,6 +1,6 @@
 # WOG COMPUTER V5.3.0 — Marketplace Híbrido e Dropshipping
 
-**Status:** marketplace híbrido em homologação; migration 0018 aplicada no Preview conforme confirmação do responsável; módulos comerciais 0019 integrados ao código e aguardando aplicação/validação no Preview. Não publicado em produção.  
+**Status:** marketplace híbrido em homologação; migration 0018 aplicada no Preview conforme confirmação do responsável; migrations 0019 a 0023 integradas ao código e sem confirmação de aplicação remota no Preview. Não publicado em produção.  
 **Branch:** `wog-v5.3.0-homologacao`  
 **Base:** HEAD da branch `wog-v5.2.5-production-integration` no momento da criação.  
 **Escopo aprovado:** marketplace híbrido; fornecedores nacionais e internacionais; arquitetura orientada a API; catálogo geral.
@@ -318,3 +318,40 @@ A integração do checkout com o cadastro existente foi concluída na branch de 
 - Validação estática e banco isolado passaram na PR #37. A integração está incorporada à branch wog-v5.3.0-homologacao; ainda requer teste funcional no Preview com conta de cliente de teste e pedido sem cobrança real.
 
 **Teste funcional obrigatório no Preview:** criar/usar uma conta de teste com e-mail confirmado, preencher CPF/CNPJ e endereço na Área do Cliente, entrar, adicionar o produto CJ ao carrinho, confirmar o preenchimento automático, selecionar o endereço salvo, cotar o frete CJ e verificar a tela de pagamento. Não concluir pagamento real. Para os testes do Mercado Pago, manter credenciais de teste e a CJ em sandbox, sem ativar a produção financeira.
+
+
+## 13. Auditoria de prontidão CJ e correções — 01/01/2027
+
+### Ficha do cliente
+- PR #41 e PR #42 corrigem a abertura da ficha completa a partir de Clientes e CRM, reutilizando o mesmo visualizador da Central de Operações. A ponte entre módulos é explícita; consultas auxiliares de endereços e pedidos não devem impedir a leitura dos dados centrais do cliente.
+- O endpoint permanece protegido por `customers:view`; edição segue condicionada a `customers:update`, e CPF/CNPJ completo continua exclusivo do Superadministrador com auditoria.
+
+### Segurança do pedido CJ
+- A criação de pedido externo CJ exige simultaneamente integração cadastrada como `sandbox` e Secret `CJ_ORDER_SANDBOX=true`. Sem os dois sinais, a rotina retorna `CJ_SANDBOX_NOT_CONFIRMED` e não chama o endpoint de criação de pedido.
+- O envio e pagamento automáticos continuam condicionados a `CJ_AUTO_SUBMIT_ENABLED=true` e `CJ_AUTO_PAY_ENABLED=true`. Manter ambos desligados até concluir a homologação de catálogo, frete, estoque, pagamento WOG em teste e dados de entrega.
+- A Secret `CJ_DROPSHIPPING_API_KEY` deve existir apenas no Cloudflare Preview. Nunca copiar o valor para Git, D1, documentação ou chat.
+
+### Formação do preço e frete
+- O preço sugerido do produto importado passa a considerar o custo da mercadoria em USD convertido para BRL e a margem bruta informada.
+- O frete CJ é registrado como referência logística, mas não entra novamente no custo/preço unitário: o checkout cota e cobra a entrega separadamente por endereço. Isso evita somar o frete no preço do produto e cobrar a mesma entrega outra vez na finalização.
+- A cotação de frete é estimativa; o servidor deve consultar novamente no checkout. Impostos, tarifas de pagamento, despesas operacionais e variação cambial continuam fora da margem simples e precisam ser considerados na política comercial.
+
+### Estado funcional do conector CJ no código
+- Implementados: autenticação por Secret, teste de conexão, consulta de catálogo V2, consulta de detalhes/variantes, cotação de frete para o Brasil, importação controlada de variantes, sincronização manual de estoque remoto, ativação explícita de dropshipping, validação de estoque/preço remoto no catálogo/checkout, grupos de entrega híbridos e registros de fulfillment.
+- Produtos importados começam indisponíveis, sem estoque local e com dropshipping desativado. O gestor precisa validar unidade comercial, variante, origem, peso/dimensões, preço, frete e margem antes de liberar a venda.
+- O pedido WOG deve estar pago antes de qualquer submissão de fulfillment. Resultado de API ambíguo vai para revisão manual; não reenviar automaticamente.
+- Ainda dependem de homologação funcional real: credenciais CJ válidas no Preview, teste de catálogo/estoque/frete com produto selecionado, pagamento Mercado Pago Sandbox, criação de pedido CJ Sandbox, confirmação de pedido/rastreio, cancelamento/devolução e conciliação. O código e CI não comprovam que esses testes externos já passaram.
+
+### Dependências de banco
+- A migration 0018 está confirmada no Preview pelo responsável. As migrations 0019, 0020, 0021, 0022 e 0023 foram adicionadas ao repositório depois; sua aplicação remota no Preview ainda não foi confirmada neste histórico.
+- A migration 0022 é requisito direto do checkout híbrido e cria `order_delivery_groups` e `order_delivery_group_items`. A migration 0023 adiciona campos do Supplier Hub usados pelo painel de integrações. Não executar o fluxo completo CJ antes de confirmar a aplicação dessas migrations pendentes no Preview.
+- Aplicar somente no D1 Preview após backup verificável e conferência do histórico. Não aplicar em Production nem alterar `main` nesta etapa.
+
+### Critérios de saída para produção
+1. Ficha de cliente abre tanto na Central de Operações quanto em Clientes e CRM.
+2. Migrations pendentes aplicadas e verificadas exclusivamente no D1 Preview.
+3. Credencial CJ validada e integração em ambiente sandbox.
+4. Produto CJ importado e revisado, com preço do item e frete separados, dados logísticos completos e estoque remoto confirmado.
+5. Pedido de teste pago somente no Mercado Pago Sandbox; grupo de entrega CJ e fulfillment criados corretamente.
+6. Pedido CJ criado com `isSandbox=1`, sem movimentação real de saldo/estoque; status e rastreio homologados.
+7. CI verde, testes funcionais concluídos, plano de rollback e autorização explícita antes de qualquer promoção para produção.
