@@ -25,6 +25,9 @@ assert 'wogDelivery' in api and 'fulfillment_type=\'wog\'' in api
 
 assert 'reservationChecks' in api and 'dropshipReady' in api
 assert 'CJ live inventory lookup failed' in api
+assert 'connectorKey' in api and 'DSLITE_API_TOKEN' in api and 'AGIS_WEBSERVICE_TOKEN' in api
+assert 'admin/supplier-integrations' in api and 'commercial_approved' in api
+assert 'v530SupplierHubOnboardingForm' in admin and 'DSLite / B2Lite' in admin
 assert 'product/productDetail/query' in api and 'CJ-Access-Token' in api
 assert 'remoteConfirmed&&remoteAvailable>=qty' in api
 assert 'A CJ foi consultada em tempo real' in api
@@ -63,7 +66,7 @@ from pathlib import Path
 root=Path('.')
 db=sqlite3.connect(':memory:')
 db.execute('PRAGMA foreign_keys=ON')
-files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/migrations-v5/0015_crm_independent_permissions.sql',root/'database/migrations-v5/0016_customer_commerce_experience.sql',root/'database/migrations-v5/0017_customer_profile_governance.sql',root/'database/migrations-v5/0018_supplier_dropshipping_foundation.sql',root/'database/migrations-v5/0019_services_commercial_operations.sql',root/'database/migrations-v5/0020_services_catalog_proposal_document.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql',root/'database/migrations-v5/0021_cj_product_categories.sql',root/'database/migrations-v5/0022_hybrid_order_delivery_groups.sql']
+files=[root/'database/migrations-v5/0001_v5_core.sql',root/'database/migrations-v5/0002_stock_availability.sql',root/'database/migrations-v5/0003_payment_method_boleto.sql',root/'database/migrations-v5/0004_payment_settings_debit_card.sql',root/'database/migrations-v5/0005_melhor_envio_oauth_shipments.sql',root/'database/migrations-v5/0006_shipping_label_workflow.sql',root/'database/migrations-v5/0008_business_management_v5_2.sql',root/'database/migrations-v5/0009_recipient_fiscal_data.sql',root/'database/migrations-v5/0010_flexible_freight_rules.sql',root/'database/migrations-v5/0011_customer_accounts_relationship.sql',root/'database/migrations-v5/0012_customer_contact_verification.sql',root/'database/migrations-v5/0013_whatsapp_webhook_events.sql',root/'database/migrations-v5/0014_crm_omnichannel_core.sql',root/'database/migrations-v5/0015_crm_independent_permissions.sql',root/'database/migrations-v5/0016_customer_commerce_experience.sql',root/'database/migrations-v5/0017_customer_profile_governance.sql',root/'database/migrations-v5/0018_supplier_dropshipping_foundation.sql',root/'database/migrations-v5/0019_services_commercial_operations.sql',root/'database/migrations-v5/0020_services_catalog_proposal_document.sql',root/'database/seeds/0002_import_119_products.sql',root/'database/seeds/WOG_V5.0.0_EXPANSAO_CATEGORIAS_E_NAVEGACAO.sql',root/'database/migrations-v5/0021_cj_product_categories.sql',root/'database/migrations-v5/0022_hybrid_order_delivery_groups.sql',root/'database/migrations-v5/0023_supplier_hub_national_connectors.sql']
 for file in files:
     # A migration 0008 atualiza os Superadministradores já existentes no D1.
     # Simula esse estado real antes de aplicar a nova migration no banco isolado.
@@ -82,6 +85,9 @@ assert db.execute('select count(*) from categories where parent_id is null').fet
 assert db.execute('select count(*) from categories where parent_id is not null').fetchone()[0] == 147
 assert db.execute("select count(*) from categories where id in ('PER-kit-teclado-mouse','COM-kit-interno')").fetchone()[0] == 2
 assert not db.execute('pragma foreign_key_check').fetchall()
+assert {'connector_key','commercial_status','catalog_access','order_submission_mode','fulfillment_mode','contract_reference','last_catalog_sync_at'} <= {r[1] for r in db.execute('pragma table_info(supplier_integrations)')}
+assert db.execute("select count(*) from sqlite_master where type='table' and name='supplier_hub_onboarding_events'").fetchone()[0] == 1
+assert db.execute("select count(*) from sqlite_master where type='index' and name='idx_supplier_integrations_connector'").fetchone()[0] == 1
 payment_sql=db.execute("select sql from sqlite_master where type='table' and name='payments'").fetchone()[0]
 assert 'debit_card' in payment_sql
 assert db.execute("select value_json from store_settings where key='payment_methods'").fetchone()[0] == '{\"pix\":true,\"credit_card\":true,\"debit_card\":true,\"boleto\":true}'
