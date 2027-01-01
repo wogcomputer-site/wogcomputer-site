@@ -961,3 +961,17 @@ grep -q 'supplier-fulfillments.*submit-cj' 'functions/api/[[path]].js'
 grep -q 'data-cj-fulfillment-submit' 'admin/modules-v520.js'
 grep -q 'Aguardando envio automático à CJ' 'admin/modules-v520.js'
 echo 'CJ: order creation + balance payment after WOG approval, sandbox switch, idempotent claim and ambiguous-response lock: OK'
+
+# CJ automatic order submission: only after confirmed WOG payment, guarded by explicit
+# environment switches, sandbox support, stable CJ order number and ambiguous-timeout lock.
+grep -q 'async function submitCjFulfillment' 'functions/api/[[path]].js'
+grep -q 'async function submitPaidCjFulfillments' 'functions/api/[[path]].js'
+grep -q 'createOrderV2' 'functions/api/[[path]].js'
+grep -q 'CJ_AUTO_SUBMIT_ENABLED' 'functions/api/[[path]].js'
+grep -q 'CJ_AUTO_PAY_ENABLED' 'functions/api/[[path]].js'
+grep -q 'CJ_ORDER_SANDBOX' 'functions/api/[[path]].js'
+grep -q 'CJ_TIMEOUT_AMBIGUOUS' 'functions/api/[[path]].js'
+grep -q 'submit-cj' 'functions/api/[[path]].js'
+grep -q 'data-cj-fulfillment-submit' 'admin/modules-v520.js'
+grep -q 'Aguardando envio automático à CJ' 'admin/modules-v520.js'
+echo 'CJ: order creation + balance payment after WOG approval, sandbox switch, idempotent claim and ambiguous-response lock: OK'
