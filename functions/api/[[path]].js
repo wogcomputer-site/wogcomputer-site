@@ -2656,9 +2656,13 @@ async function route(request, env) {
     const order=await env.DB.prepare(`SELECT o.id,o.order_number,o.payment_status,o.shipping_method,o.shipping_address_json,o.shipping_service_id,c.name,c.email,c.phone
       FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=?`).bind(orderId).first();
     if(!order)return json({error:"Pedido não encontrado."},404);
-    let address={};try{address=JSON.parse(order.shipping_address_json||"{}")}catch{return json({error:"Endereço salvo no pedido inválido."},409)}
-    const {results:items=[]}=await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.variant_id,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm
-      FROM order_items oi LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE oi.order_id=?`).bind(orderId).all();
+    const wogGroup=await env.DB.prepare("SELECT id,service_id,address_json FROM order_delivery_groups WHERE order_id=? AND fulfillment_type='wog' AND delivery_method='melhor_envio' LIMIT 1").bind(orderId).first();
+    let address={};try{address=JSON.parse(wogGroup?.address_json||order.shipping_address_json||"{}")}catch{return json({error:"Endereço salvo no pedido inválido."},409)}
+    const {results:items=[]}=wogGroup
+      ? await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.variant_id,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm
+          FROM order_delivery_group_items dgi JOIN order_items oi ON oi.id=dgi.order_item_id LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE dgi.delivery_group_id=?`).bind(wogGroup.id).all()
+      : await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.variant_id,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm
+          FROM order_items oi LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE oi.order_id=?`).bind(orderId).all();
     if(!items.length)return json({error:"O pedido não possui itens para calcular o pacote."},409);
     const allWeights=items.every(x=>Number.isFinite(Number(x.weight_grams))&&Number(x.weight_grams)>0);
     const weightGrams=allWeights?items.reduce((sum,x)=>sum+Number(x.weight_grams)*Number(x.quantity),0):null;
@@ -2692,9 +2696,10 @@ async function route(request, env) {
     const orderColumnNames=new Set((orderColumns.results||[]).map(x=>x.name));
     if(!orderColumnNames.has("shipping_service_id"))
       return json({error:"A migration 0006_shipping_label_workflow.sql ainda não foi aplicada no D1 de homologação.",missing:["orders.shipping_service_id"],migration:"0006_shipping_label_workflow.sql"},503);
-    const {results=[]}=await env.DB.prepare(`SELECT DISTINCT o.id,o.order_number,o.shipping_service_id,o.shipping_address_json,o.shipping_cents,o.total_cents,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone
+    const {results=[]}=await env.DB.prepare(`SELECT DISTINCT o.id,o.order_number,COALESCE(o.shipping_service_id,CAST(dg.service_id AS INTEGER)) AS shipping_service_id,COALESCE(dg.address_json,o.shipping_address_json) AS shipping_address_json,COALESCE(dg.shipping_cents,o.shipping_cents) AS shipping_cents,o.total_cents,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone
       FROM orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN shipments s ON s.order_id=o.id
-      WHERE o.payment_status='paid' AND o.shipping_method='melhor_envio' AND (s.id IS NULL OR s.status='creation_error')
+      LEFT JOIN order_delivery_groups dg ON dg.order_id=o.id AND dg.fulfillment_type='wog' AND dg.delivery_method='melhor_envio'
+      WHERE o.payment_status='paid' AND (o.shipping_method='melhor_envio' OR dg.id IS NOT NULL) AND (s.id IS NULL OR s.status='creation_error')
       ORDER BY o.created_at ASC LIMIT 100`).all();
     return json({orders:results.map(x=>({...x,shipping_address:JSON.parse(x.shipping_address_json||'{}'),service_recovery_required:x.shipping_service_id==null}))});
   }
@@ -2814,7 +2819,9 @@ async function route(request, env) {
     if(![height,width,length,weight].every(v=>Number.isFinite(v)&&v>0)) return json({error:"Informe altura, largura, comprimento (cm) e peso (kg) válidos do pacote."},400);
     const order=await env.DB.prepare(`SELECT o.id,o.order_number,o.payment_status,o.shipping_method,o.shipping_address_json,o.shipping_service_id,o.subtotal_cents,o.recipient_document_enc,o.recipient_document_type,c.name,c.email,c.phone
       FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=?`).bind(orderId).first();
-    if(!order||order.payment_status!=='paid'||order.shipping_method!=='melhor_envio') return json({error:"Somente pedidos pagos com frete Melhor Envio podem gerar etiqueta."},409);
+    const wogDelivery=await env.DB.prepare("SELECT id,service_id,address_json,shipping_cents FROM order_delivery_groups WHERE order_id=? AND fulfillment_type='wog' AND delivery_method='melhor_envio' LIMIT 1").bind(orderId).first();
+    if(!order||order.payment_status!=='paid'||(order.shipping_method!=='melhor_envio'&&!wogDelivery)) return json({error:"Somente pedidos pagos com um grupo de entrega WOG pelo Melhor Envio podem gerar etiqueta."},409);
+    const savedServiceId=wogDelivery?.service_id??order.shipping_service_id;
     let storedRecipientDocument="";
     if(order.recipient_document_enc){
       try{storedRecipientDocument=await wogPiiDecrypt(env,order.recipient_document_enc)}
@@ -2822,8 +2829,8 @@ async function route(request, env) {
     }
     const effectiveDocument=storedRecipientDocument||document;
     if(!isValidCpfCnpj(effectiveDocument)) return json({error:"O pedido não possui CPF/CNPJ válido do destinatário. Atualize os dados fiscais do pedido antes de emitir a etiqueta."},409);
-    if(!Number.isInteger(Number(order.shipping_service_id))||Number(order.shipping_service_id)!==serviceId) return json({error:"O serviço informado não corresponde ao serviço de frete salvo na compra. Atualize o pedido e utilize o serviço originalmente cotado."},409);
-    const address=JSON.parse(order.shipping_address_json||'{}');
+    if(!Number.isInteger(Number(savedServiceId))||Number(savedServiceId)!==serviceId) return json({error:"O serviço informado não corresponde ao serviço de frete salvo no grupo de entrega WOG. Atualize o pedido e utilize o serviço originalmente cotado."},409);
+    const address=JSON.parse(wogDelivery?.address_json||order.shipping_address_json||'{}');
     if(!address.street||!address.number||!address.district||!address.city||!address.state||String(address.postalCode||address.postal_code||'').replace(/\D/g,'').length!==8)
       return json({error:"O endereço do destinatário está incompleto. Confira rua, número, bairro, cidade, UF e CEP."},409);
     const requiredFrom=['MELHORENVIO_FROM_NAME','MELHORENVIO_FROM_EMAIL','MELHORENVIO_FROM_PHONE','MELHORENVIO_FROM_CNPJ','MELHORENVIO_FROM_ADDRESS','MELHORENVIO_FROM_NUMBER','MELHORENVIO_FROM_DISTRICT','MELHORENVIO_FROM_CITY','MELHORENVIO_FROM_POSTAL_CODE','MELHORENVIO_FROM_STATE_ABBR'];
@@ -2835,8 +2842,11 @@ async function route(request, env) {
     const existing=await env.DB.prepare("SELECT id,provider_order_id,status FROM shipments WHERE order_id=? LIMIT 1").bind(orderId).first();
     if(existing?.provider_order_id) return json({error:"Este pedido já possui etiqueta vinculada.",shipmentId:existing.id,providerOrderId:existing.provider_order_id},409);
     if(existing && existing.status!=='creation_error') return json({error:"Já existe uma solicitação de etiqueta em andamento para este pedido. Atualize a lista antes de tentar novamente."},409);
-    const items=await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.unit_price_cents FROM order_items oi WHERE oi.order_id=?`).bind(orderId).all();
-    if(!items.results?.length) return json({error:"Pedido sem itens para declaração de conteúdo."},409);
+    const items=wogDelivery
+      ? await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.unit_price_cents FROM order_delivery_group_items dgi JOIN order_items oi ON oi.id=dgi.order_item_id WHERE dgi.delivery_group_id=?`).bind(wogDelivery.id).all()
+      : await env.DB.prepare(`SELECT oi.product_name_snapshot,oi.quantity,oi.unit_price_cents FROM order_items oi WHERE oi.order_id=?`).bind(orderId).all();
+    if(!items.results?.length) return json({error:"Grupo de entrega WOG sem itens para declaração de conteúdo."},409);
+    const shipmentSubtotal=items.results.reduce((sum,item)=>sum+Number(item.unit_price_cents)*Number(item.quantity),0);
     const shipmentId=existing?.id||randomId();
     try {
       if(existing){
@@ -2849,7 +2859,7 @@ async function route(request, env) {
     const from={name:text(env.MELHORENVIO_FROM_NAME,160),email:text(env.MELHORENVIO_FROM_EMAIL,190),phone:String(env.MELHORENVIO_FROM_PHONE).replace(/\D/g,''),company_document:String(env.MELHORENVIO_FROM_CNPJ).replace(/\D/g,''),state_register:documentType==='non_commercial'?'ISENTO':text(env.MELHORENVIO_FROM_STATE_REGISTER,40),address:text(env.MELHORENVIO_FROM_ADDRESS,180),number:text(env.MELHORENVIO_FROM_NUMBER,30),complement:text(env.MELHORENVIO_FROM_COMPLEMENT,120),district:text(env.MELHORENVIO_FROM_DISTRICT,100),city:text(env.MELHORENVIO_FROM_CITY,100),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE).replace(/\D/g,''),state_abbr:text(env.MELHORENVIO_FROM_STATE_ABBR,2).toUpperCase()};
     const to={name:text(address.recipient||order.name,160),email:text(order.email,190),phone:String(order.phone||'').replace(/\D/g,''),address:text(address.street,180),number:text(address.number,30),complement:text(address.complement,120),district:text(address.district,100),city:text(address.city,100),postal_code:String(address.postalCode||address.postal_code||'').replace(/\D/g,''),country_id:'BR',state_abbr:text(address.state,2).toUpperCase(),...(effectiveDocument.length===11?{document:effectiveDocument}:{company_document:effectiveDocument})};
     const products=items.results.map(x=>({name:text(x.product_name_snapshot,180),quantity:String(x.quantity),unitary_value:(Number(x.unit_price_cents)/100).toFixed(2)}));
-    const options={platform:'WOG COMPUTER',reminder:`Pedido ${order.order_number}`,insurance_value:Number(order.subtotal_cents)/100,receipt:false,own_hand:false,reverse:false,tags:[{tag:order.order_number,url:`${new URL(request.url).origin}/admin/`}]};
+    const options={platform:'WOG COMPUTER',reminder:`Pedido ${order.order_number}`,insurance_value:shipmentSubtotal/100,receipt:false,own_hand:false,reverse:false,tags:[{tag:order.order_number,url:`${new URL(request.url).origin}/admin/`}]};
     if(documentType==='commercial') options.invoice={key:invoiceKey};
     const payload={service:serviceId,from,to,products,volumes:[{height,width,length,weight}],options};
     try {
