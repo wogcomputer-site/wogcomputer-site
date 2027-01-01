@@ -548,7 +548,13 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
   const seen = await env.DB.prepare(
     "SELECT id FROM payment_events WHERE provider_event_id=?"
   ).bind(providerEventId).first();
-  if (seen) return;
+  if (seen) {
+    // Redelivery após habilitar Secrets/flags no Preview também pode destravar
+    // um fulfillment que permaneceu pendente por configuração ausente.
+    if(status==="processed"&&detail==="accredited"&&order.payment_status==="paid")
+      await submitPaidCjFulfillments(env,orderId);
+    return;
+  }
   const tx = mpOrder.transactions?.payments?.[0] || null;
   const transactionId = tx?.id ? String(tx.id) : String(mpOrder.id || mpOrderId);
 
