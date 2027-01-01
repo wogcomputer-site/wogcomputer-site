@@ -3509,7 +3509,7 @@ async function route(request, env) {
   if(path==="admin/supplier-integrations" && method==="POST"){
     if(!await requireBusinessPermission(env,user,"supplier_integrations","manage")) return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request),supplierId=text(body?.supplierId,80);
-    const connectorKey=["cj_dropshipping","dropify","dslite","agis","mirao","oderco","all_nations","custom"].includes(body?.connectorKey)?body.connectorKey:
+    const connectorKey=["cj_dropshipping","dropify","dslite","agis","mirao","oderco","custom"].includes(body?.connectorKey)?body.connectorKey:
       (["cj_dropshipping","dropify"].includes(body?.providerCode)?body.providerCode:"custom");
     const provider=connectorKey==="cj_dropshipping"?"cj_dropshipping":connectorKey==="dropify"?"dropify":"custom";
     const environment=["sandbox","production"].includes(body?.environment)?body.environment:"sandbox";
