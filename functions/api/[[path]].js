@@ -2016,7 +2016,7 @@ async function route(request, env) {
       env.DB.prepare(`INSERT INTO orders(id,customer_id,order_number,status,subtotal_cents,shipping_cents,total_cents,payment_status,shipping_method,shipping_address_json,shipping_service_id,recipient_document_enc,recipient_document_type)
         VALUES(?,?,?,'pending_payment',?,?,?,'pending',?,?,?,?,?)`).bind(orderId,customerId,orderNumber,subtotal,shipping,total,shippingMethod,JSON.stringify(address||{}),orderServiceId,recipientDocumentEnc,recipientDocumentType)
     ];
-    if(shippingMethod==='melhor_envio'&&address){
+    if(deliveryGroups.some(group=>group.method==='melhor_envio'||group.method==='cj_dropshipping')&&address){
       const postalCode=text(address.postalCode||address.postal_code,9).replace(/\D/g,"");
       statements.push(env.DB.prepare(`INSERT INTO customer_addresses(id,customer_id,recipient,postal_code,street,number,complement,district,city,state,is_default)
         SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM customer_addresses WHERE customer_id=?) THEN 0 ELSE 1 END
