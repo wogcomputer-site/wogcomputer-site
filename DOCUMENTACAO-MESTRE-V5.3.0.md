@@ -342,6 +342,8 @@ A integração do checkout com o cadastro existente foi concluída na branch de 
 - Implementados: autenticação por Secret, teste de conexão, consulta de catálogo V2, consulta de detalhes/variantes, cotação de frete para o Brasil, importação controlada de variantes, sincronização manual de estoque remoto, ativação explícita de dropshipping, validação de estoque/preço remoto no catálogo/checkout, grupos de entrega híbridos e registros de fulfillment.
 - Produtos importados começam indisponíveis, sem estoque local e com dropshipping desativado. O gestor precisa validar unidade comercial, variante, origem, peso/dimensões, preço, frete e margem antes de liberar a venda.
 - O pedido WOG deve estar pago antes de qualquer submissão de fulfillment. Resultado de API ambíguo vai para revisão manual; não reenviar automaticamente.
+- Nesta versão, a criação de pedido CJ é exclusivamente Sandbox. O envio de pedidos live em Production permanece bloqueado no código até homologação completa e aprovação específica.
+- O acompanhamento de fulfillment possui atualização manual de status/rastreio no painel; ainda não há receptor de webhook CJ nem sincronização automática periódica do status do pedido. Esse é um item de automação a concluir antes de declarar o fluxo logístico totalmente automático.
 - Ainda dependem de homologação funcional real: credenciais CJ válidas no Preview, teste de catálogo/estoque/frete com produto selecionado, pagamento Mercado Pago Sandbox, criação de pedido CJ Sandbox, confirmação de pedido/rastreio, cancelamento/devolução e conciliação. O código e CI não comprovam que esses testes externos já passaram.
 
 ### Dependências de banco
