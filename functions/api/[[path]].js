@@ -366,9 +366,11 @@ async function expirePendingReservations(env) {
       .bind(row.id).run();
     if (changed.meta?.changes) {
       await env.DB.prepare(`UPDATE product_variants
-        SET reserved_quantity=MAX(0,reserved_quantity-(SELECT COALESCE(SUM(quantity),0)
-          FROM order_items WHERE order_id=? AND variant_id=product_variants.id))
-        WHERE id IN (SELECT variant_id FROM order_items WHERE order_id=?)`)
+        SET reserved_quantity=MAX(0,reserved_quantity-(SELECT COALESCE(SUM(oi.quantity),0)
+          FROM order_items oi WHERE oi.order_id=? AND oi.variant_id=product_variants.id
+            AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id)))
+        WHERE id IN (SELECT oi.variant_id FROM order_items oi WHERE oi.order_id=?
+          AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id))`)
         .bind(row.id,row.id).run();
       await env.DB.prepare(`UPDATE payments SET status='expired',updated_at=CURRENT_TIMESTAMP
         WHERE order_id=? AND status='pending'`).bind(row.id).run();
@@ -418,7 +420,7 @@ async function updateOrderFromMpOrder(env, mpOrderId, eventId){
         WHERE id=? AND payment_status NOT IN ('paid','refunded','charged_back','expired')`).bind(orderId).run();
       if (transition.meta?.changes) {
         const items = await env.DB.prepare(
-          "SELECT variant_id,quantity FROM order_items WHERE order_id=?"
+          "SELECT oi.variant_id,oi.quantity FROM order_items oi WHERE oi.order_id=? AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id)"
         ).bind(orderId).all();
         const batch = [];
         for (const item of items.results || []) {
@@ -2158,7 +2160,7 @@ async function route(request, env) {
       });
     } catch (error) {
       console.error("[WOG V5] Falha de comunicação com Mercado Pago Orders:",error?.stack||error);
-      await env.DB.prepare("UPDATE product_variants SET reserved_quantity=MAX(0,reserved_quantity-(SELECT quantity FROM order_items WHERE order_id=? AND variant_id=product_variants.id)) WHERE id IN (SELECT variant_id FROM order_items WHERE order_id=?)").bind(orderId,orderId).run();
+      await env.DB.prepare("UPDATE product_variants SET reserved_quantity=MAX(0,reserved_quantity-(SELECT COALESCE(SUM(oi.quantity),0) FROM order_items oi WHERE oi.order_id=? AND oi.variant_id=product_variants.id AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id))) WHERE id IN (SELECT oi.variant_id FROM order_items oi WHERE oi.order_id=? AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id))").bind(orderId,orderId).run();
       await env.DB.prepare("UPDATE orders SET status='payment_setup_error',payment_status='failed',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId).run();
       await env.DB.prepare("UPDATE supplier_order_fulfillments SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       return json({error:"Não foi possível conectar ao Mercado Pago. A reserva de estoque foi liberada; tente novamente."},502);
@@ -2173,7 +2175,7 @@ async function route(request, env) {
       console.error("[WOG V5] Mercado Pago Orders recusou a criação ou retornou URL inválida:",{
         httpStatus:mp.status,error:mpData?.error,message:mpData?.message,cause:mpData?.cause
       });
-      await env.DB.prepare("UPDATE product_variants SET reserved_quantity=MAX(0,reserved_quantity-(SELECT quantity FROM order_items WHERE order_id=? AND variant_id=product_variants.id)) WHERE id IN (SELECT variant_id FROM order_items WHERE order_id=?)").bind(orderId,orderId).run();
+      await env.DB.prepare("UPDATE product_variants SET reserved_quantity=MAX(0,reserved_quantity-(SELECT COALESCE(SUM(oi.quantity),0) FROM order_items oi WHERE oi.order_id=? AND oi.variant_id=product_variants.id AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id))) WHERE id IN (SELECT oi.variant_id FROM order_items oi WHERE oi.order_id=? AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id))").bind(orderId,orderId).run();
       await env.DB.prepare("UPDATE orders SET status='payment_setup_error',payment_status='failed',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId).run();
       await env.DB.prepare("UPDATE supplier_order_fulfillments SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       return json({error:"O Mercado Pago não conseguiu criar a order. Nenhuma cobrança foi concluída; confira a configuração e tente novamente."},502);
