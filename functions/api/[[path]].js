@@ -2087,6 +2087,7 @@ async function route(request, env) {
       if (releases.length) await env.DB.batch(releases);
       await env.DB.prepare("UPDATE orders SET status='stock_conflict',payment_status='failed',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId).run();
       await env.DB.prepare("UPDATE supplier_order_fulfillments SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
+      await env.DB.prepare("UPDATE order_delivery_groups SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       return json({error:"O estoque mudou durante a finalização. Atualize o carrinho e tente novamente."},409);
     }
     // Checkout Pro via Orders API (POST /v1/orders). O Mercado Pago exige
@@ -2169,6 +2170,7 @@ async function route(request, env) {
       await env.DB.prepare("UPDATE product_variants SET reserved_quantity=MAX(0,reserved_quantity-(SELECT COALESCE(SUM(oi.quantity),0) FROM order_items oi WHERE oi.order_id=? AND oi.variant_id=product_variants.id AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id))) WHERE id IN (SELECT oi.variant_id FROM order_items oi WHERE oi.order_id=? AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id))").bind(orderId,orderId).run();
       await env.DB.prepare("UPDATE orders SET status='payment_setup_error',payment_status='failed',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId).run();
       await env.DB.prepare("UPDATE supplier_order_fulfillments SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
+      await env.DB.prepare("UPDATE order_delivery_groups SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       return json({error:"Não foi possível conectar ao Mercado Pago. A reserva de estoque foi liberada; tente novamente."},502);
     }
     let checkoutUrlIsTrusted=false;
@@ -2184,6 +2186,7 @@ async function route(request, env) {
       await env.DB.prepare("UPDATE product_variants SET reserved_quantity=MAX(0,reserved_quantity-(SELECT COALESCE(SUM(oi.quantity),0) FROM order_items oi WHERE oi.order_id=? AND oi.variant_id=product_variants.id AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id))) WHERE id IN (SELECT oi.variant_id FROM order_items oi WHERE oi.order_id=? AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id))").bind(orderId,orderId).run();
       await env.DB.prepare("UPDATE orders SET status='payment_setup_error',payment_status='failed',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId).run();
       await env.DB.prepare("UPDATE supplier_order_fulfillments SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
+      await env.DB.prepare("UPDATE order_delivery_groups SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       return json({error:"O Mercado Pago não conseguiu criar a order. Nenhuma cobrança foi concluída; confira a configuração e tente novamente."},502);
     }
     await env.DB.prepare(
@@ -2348,17 +2351,18 @@ async function route(request, env) {
       delete order.recipient_document_enc;
       order.recipient_document_masked=fiscalDocumentMasked;
       order.recipient_document_type=order.recipient_document_type||null;
-      const [items,payments,shipments,addresses]=await Promise.all([
+      const [items,payments,shipments,addresses,deliveryGroups]=await Promise.all([
         env.DB.prepare("SELECT oi.*,v.sku,v.weight_grams,v.package_height_cm,v.package_width_cm,v.package_length_cm,(SELECT image_url FROM product_images pi WHERE pi.product_id=v.product_id ORDER BY sort_order LIMIT 1) AS image_url FROM order_items oi LEFT JOIN product_variants v ON v.id=oi.variant_id WHERE oi.order_id=? ORDER BY oi.rowid").bind(id).all(),
         env.DB.prepare("SELECT * FROM payments WHERE order_id=? ORDER BY created_at DESC").bind(id).all(),
         env.DB.prepare("SELECT * FROM shipments WHERE order_id=? ORDER BY rowid DESC").bind(id).all(),
-        order.customer_id?env.DB.prepare("SELECT * FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC").bind(order.customer_id).all():Promise.resolve({results:[]})
+        order.customer_id?env.DB.prepare("SELECT * FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC").bind(order.customer_id).all():Promise.resolve({results:[]}),
+        env.DB.prepare("SELECT id,group_key,fulfillment_type,supplier_id,provider_code,delivery_method,shipping_cents,service_id,address_json,quote_snapshot_json,status FROM order_delivery_groups WHERE order_id=? ORDER BY created_at,id").bind(id).all()
       ]);
       const paymentEvents=[],trackingEvents=[];
       for(const p of payments.results||[]){const ev=await env.DB.prepare("SELECT * FROM payment_events WHERE payment_id=? ORDER BY created_at DESC").bind(p.id).all();paymentEvents.push(...(ev.results||[]));}
       for(const s of shipments.results||[]){const ev=await env.DB.prepare("SELECT * FROM tracking_events WHERE shipment_id=? ORDER BY occurred_at DESC").bind(s.id).all();trackingEvents.push(...(ev.results||[]));}
       let shippingAddress={};try{shippingAddress=JSON.parse(order.shipping_address_json||"{}")}catch{}
-      return json({type,order:{...order,shipping_address:shippingAddress},items:items.results||[],payments:payments.results||[],payment_events:paymentEvents,shipments:shipments.results||[],tracking_events:trackingEvents,customer_addresses:addresses.results||[],shipping_origin:{name:String(env.MELHORENVIO_FROM_NAME||""),email:String(env.MELHORENVIO_FROM_EMAIL||""),phone:String(env.MELHORENVIO_FROM_PHONE||""),cnpj:String(env.MELHORENVIO_FROM_CNPJ||""),state_registration:String(env.MELHORENVIO_FROM_STATE_REGISTER||""),street:String(env.MELHORENVIO_FROM_ADDRESS||""),number:String(env.MELHORENVIO_FROM_NUMBER||""),complement:String(env.MELHORENVIO_FROM_COMPLEMENT||""),district:String(env.MELHORENVIO_FROM_DISTRICT||""),city:String(env.MELHORENVIO_FROM_CITY||""),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\D/g,""),state:String(env.MELHORENVIO_FROM_STATE_ABBR||"")}});
+      return json({type,order:{...order,shipping_address:shippingAddress},items:items.results||[],payments:payments.results||[],payment_events:paymentEvents,shipments:shipments.results||[],tracking_events:trackingEvents,delivery_groups:deliveryGroups.results||[],customer_addresses:addresses.results||[],shipping_origin:{name:String(env.MELHORENVIO_FROM_NAME||""),email:String(env.MELHORENVIO_FROM_EMAIL||""),phone:String(env.MELHORENVIO_FROM_PHONE||""),cnpj:String(env.MELHORENVIO_FROM_CNPJ||""),state_registration:String(env.MELHORENVIO_FROM_STATE_REGISTER||""),street:String(env.MELHORENVIO_FROM_ADDRESS||""),number:String(env.MELHORENVIO_FROM_NUMBER||""),complement:String(env.MELHORENVIO_FROM_COMPLEMENT||""),district:String(env.MELHORENVIO_FROM_DISTRICT||""),city:String(env.MELHORENVIO_FROM_CITY||""),postal_code:String(env.MELHORENVIO_FROM_POSTAL_CODE||"").replace(/\D/g,""),state:String(env.MELHORENVIO_FROM_STATE_ABBR||"")}});
     }
     if(type==="customer"){
       const customer=await env.DB.prepare("SELECT id,name,email,phone,status,created_at,updated_at FROM customers WHERE id=?").bind(id).first();
@@ -2395,6 +2399,7 @@ async function route(request, env) {
     if (!await requirePermission(env,user,"orders","update")) return json({error:"Permissão insuficiente."},403);
     const body=await requireBody(request), status=text(body?.status,40);
     if (!['processing','ready_for_pickup','shipped','cancelled'].includes(status)) return json({error:"Status de pedido inválido."},400);
+    if(status==='cancelled')return json({error:"Pedidos pagos não podem ser cancelados diretamente. Utilize um fluxo formal de estorno/devolução e confira o estado de cada entrega antes de alterar estoque ou fulfillment."},409);
     const result=await env.DB.prepare("UPDATE orders SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND payment_status='paid'").bind(status,orderMatch[1]).run();
     if (!result.meta?.changes) return json({error:"Pedido não encontrado ou ainda não pago."},409);
     await audit(env,user.id,"order.status.update","order",orderMatch[1],{status},request);
