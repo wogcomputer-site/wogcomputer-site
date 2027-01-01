@@ -37,9 +37,11 @@ checkout=Path('loja/checkout/index.html').read_text(encoding='utf-8')
 account_page=Path('minha-conta/index.html').read_text(encoding='utf-8')
 assert "fetch('/api/customer/account/profile'" in checkout
 assert 'savedAddress' in checkout and 'applySavedAddress' in checkout
-assert 'accountGate' in checkout and '/minha-conta/?return=%2Floja%2Fcheckout%2F' in checkout
+assert 'accountGate' in checkout and '/minha-conta/?complete=1&return=%2Floja%2Fcheckout%2F' in checkout
 assert "customer.documentMasked" in checkout
 assert "redirectAfterCustomerLogin()" in account_page
+assert "completeProfile=accountQuery.get('complete')==='1'" in account_page
+assert "redirectAfterCustomerLogin(true)" in account_page
 assert 'readonly' in checkout
 assert 'supplierFulfillmentMatch && method==="PATCH"' in api
 assert 'current.payment_status!=="paid"' in api
