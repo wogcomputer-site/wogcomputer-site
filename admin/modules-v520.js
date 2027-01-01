@@ -138,6 +138,12 @@
       const legacyButton=event.target.closest("[data-v520-legacy]");
       if(legacyButton){showLegacy(legacyButton.dataset.v520Legacy);return}
       if(event.target.closest("#v520CustomerReload"))loadCustomers();
+      const customerButton=event.target.closest("[data-v520-open-customer]");
+      if(customerButton){
+        const customerId=customerButton.dataset.v520OpenCustomer;
+        if(typeof window.openRecordDetail==="function")window.openRecordDetail("customer",customerId);
+        else msg("v520CustomerMsg","A ficha detalhada não está disponível nesta sessão. Atualize o painel e tente novamente.",true);
+      }
       if(event.target.closest("#v520InventoryReload"))loadInventory();
       if(event.target.closest("#v520ShipmentReload"))loadShipments();
       if(event.target.closest("#v520OpenShipmentOps")){showLegacy("orders");requestAnimationFrame(()=>document.querySelector('#opsNav [data-view="shipments"]')?.click());}
@@ -386,9 +392,9 @@
         const q=document.getElementById("v520CustomerSearch")?.value||"";
         const data=await api("admin/customers?q="+encodeURIComponent(q));
         const rows=data.customers||[];
-        root.innerHTML='<table><thead><tr><th>Cliente</th><th>E-mail</th><th>Telefone</th><th>Pedidos</th><th>Total pago</th><th>Status</th></tr></thead><tbody>'+
-          rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+esc(r.email)+'</td><td>'+esc(r.phone)+'</td><td>'+Number(r.orders_count||0)+'</td><td>'+money(r.paid_total_cents)+'</td><td>'+esc(r.status)+'</td></tr>').join("")+
-          (rows.length?"":'<tr><td colspan="6">Nenhum cliente encontrado.</td></tr>')+'</tbody></table>';
+        root.innerHTML='<table><thead><tr><th>Cliente</th><th>E-mail</th><th>Telefone</th><th>Pedidos</th><th>Total pago</th><th>Status</th><th>Ficha</th></tr></thead><tbody>'+
+          rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+esc(r.email)+'</td><td>'+esc(r.phone)+'</td><td>'+Number(r.orders_count||0)+'</td><td>'+money(r.paid_total_cents)+'</td><td>'+esc(r.status)+'</td><td><button type="button" class="secondary" data-v520-open-customer="'+esc(r.id)+'">Abrir ficha</button></td></tr>').join("")+
+          (rows.length?"":'<tr><td colspan="7">Nenhum cliente encontrado.</td></tr>')+'</tbody></table>';
       }catch(error){root.innerHTML='<div class="msg error">'+esc(error.message)+'</div>'}
     }
     async function loadShipments(){
