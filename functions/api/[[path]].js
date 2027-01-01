@@ -4073,9 +4073,11 @@ async function route(request, env) {
     const {results=[]}=await env.DB.prepare(`SELECT f.id,f.order_id,f.supplier_id,f.integration_id,f.fulfillment_number,
       f.provider_order_id,f.status,f.currency,f.supplier_cost_cents,f.shipping_cost_cents,f.tracking_code,
       f.tracking_url,f.error_code,f.created_at,f.updated_at,s.name AS supplier_name,o.order_number,
-      o.payment_status,o.shipping_address_json,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone
+      o.payment_status,o.shipping_address_json,c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone,
+      dg.service_id AS delivery_service_id,dg.shipping_cents AS delivery_shipping_cents
       FROM supplier_order_fulfillments f JOIN suppliers s ON s.id=f.supplier_id
       JOIN orders o ON o.id=f.order_id LEFT JOIN customers c ON c.id=o.customer_id
+      LEFT JOIN order_delivery_groups dg ON dg.order_id=f.order_id AND dg.supplier_id=f.supplier_id AND dg.provider_code='cj_dropshipping'
       ORDER BY f.created_at DESC LIMIT 200`).all();
     for(const row of results){
       try{row.shipping_address=JSON.parse(row.shipping_address_json||"{}")}catch{row.shipping_address={}}
@@ -4114,7 +4116,12 @@ async function route(request, env) {
     };
     if(!(transitions[current.status]||[]).includes(nextStatus))return json({error:`Transição não permitida: ${current.status} → ${nextStatus}.`},409);
     const providerOrderId=text(body.providerOrderId,120);
-    const trackingCode=text(body.trackingCode,120),trackingUrl=text(body.trackingUrl,500);
+    const trackingCode=text(body.trackingCode,120);
+    let trackingUrl="";
+    if(body.trackingUrl){
+      try{const parsed=new URL(String(body.trackingUrl));if(parsed.protocol!=="https:")throw new Error("invalid");trackingUrl=parsed.toString();}
+      catch{return json({error:"O link de rastreamento deve ser uma URL HTTPS válida."},400)}
+    }
     if(nextStatus==="submitted"&&!providerOrderId&&!current.provider_order_id)
       return json({error:"Informe o número do pedido gerado no portal CJ antes de marcar como enviado."},400);
     if(current.provider_order_id&&providerOrderId&&current.provider_order_id!==providerOrderId)
