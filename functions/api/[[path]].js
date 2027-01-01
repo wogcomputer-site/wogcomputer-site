@@ -1657,12 +1657,13 @@ async function route(request, env) {
     if((rows.results||[]).length!==ids.length)return json({error:"Produto não encontrado."},404);
     const byId=new Map((rows.results||[]).map(row=>[row.id,row])),drops=[],own=[];
     for(const item of items){const row=byId.get(text(item.variantId,80)),qty=Math.max(1,Math.min(20,Math.floor(Number(item.quantity)||1)));if(!row)return json({mode:"unavailable",message:"Produto não encontrado."});const localAvailable=Math.max(0,Number(row.stock_quantity||0)-Number(row.reserved_quantity||0));if(localAvailable>=qty){own.push(row);continue;}if(Number(row.dropship_enabled)!==1)return json({mode:"unavailable",message:"Um produto está sem estoque próprio e não possui dropshipping liberado."});if(row.integration_status!=="connected")return json({mode:"unavailable",message:"A integração do fornecedor não está conectada."});drops.push(row);}
-    if(!drops.length)return json({mode:"wog",message:"Produtos do estoque WOG."});
-    if(own.length)return json({mode:"mixed",message:"O carrinho contém produtos do estoque WOG e da CJ. Finalize em pedidos separados para calcular cada entrega corretamente."});
     const origins=new Set();
-    for(const row of drops){let a={};try{a=JSON.parse(row.attributes_json||"{}")||{};}catch{}const origin=String(a.originCountryCode||"").toUpperCase();if(!/^[A-Z]{2}$/.test(origin))return json({mode:"unavailable",message:"O país de origem do produto CJ não está configurado."});origins.add(origin);}
-    if(origins.size!==1)return json({mode:"mixed",message:"Os produtos CJ têm armazéns de origem diferentes. Separe os pedidos para calcular cada entrega corretamente."});
-    return json({mode:"cj",originCountryCode:[...origins][0],message:"Entrega e frete calculados diretamente pela CJ."});
+    for(const row of drops){let a={};try{a=JSON.parse(row.attributes_json||"{}")||{};}catch{}const origin=String(a.originCountryCode||"").toUpperCase();if(!/^[A-Z]{2}$/.test(origin))return json({mode:"unavailable",message:"O país de origem de um produto CJ não está configurado."});origins.add(origin);}
+    if(origins.size>1)return json({mode:"unavailable",message:"Os produtos CJ do carrinho usam armazéns de origem diferentes. Para evitar cotação ou expedição incorreta, mantenha-os em grupos de origem compatíveis."});
+    return json({mode:own.length&&drops.length?"mixed":drops.length?"cj":"wog",
+      groups:{wog:own.map(row=>row.id),cj:drops.map(row=>row.id)},
+      originCountryCode:drops.length?[...origins][0]:null,
+      message:own.length&&drops.length?"Seu carrinho terá entregas independentes: WOG COMPUTER e fornecedor CJ, com um único pagamento.":drops.length?"Entrega e frete calculados diretamente pela CJ.":"Produtos do estoque WOG COMPUTER."});
   }
   if (path === "store/shipping/cj-quote" && method === "POST") {
     const body=await requireBody(request),cep=text(body?.postalCode,9).replace(/\D/g,""),items=Array.isArray(body?.items)?body.items.slice(0,30):[];
