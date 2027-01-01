@@ -245,6 +245,15 @@ Branch de trabalho: `wog-v5.3.0-checkout-hibrido`, destinada a PR para `wog-v5.3
 
 
 
+### Homologação operacional de fulfillment CJ — atualização 01/01/2027
+
+- As migrations 0021, 0022 e 0023 foram aplicadas no D1 Preview em 01/01/2027. O Wrangler confirmou as três como concluídas e, na consulta seguinte, retornou "No migrations to apply". Não reaplicar.
+- Auditoria do código confirmou que o checkout cria subpedido CJ pendente após validar estoque e frete e que o pagamento Mercado Pago aprovado move o grupo logístico para pronto. A implementação anterior ainda não enviava automaticamente o pedido à CJ; não havia rota administrativa para registrar o despacho.
+- A entrega de software em homologação acrescenta fila operacional protegida para fulfillment: detalhes do destinatário/endereço/itens, método CJ e frete cotados; transições condicionadas ao pagamento WOG aprovado; registro do número do pedido criado manualmente no portal CJ; captura de rastreamento HTTPS; confirmação de entrega; auditoria de cada transição.
+- O fluxo desta primeira etapa é manual e assistido: o operador usa os dados do subpedido para realizar a compra/expedição no portal CJ, registra o número externo e o rastreamento no ERP. Nenhum saldo CJ é pago automaticamente pela WOG, e nenhuma ordem externa é criada automaticamente pela API.
+- A rota PATCH não permite avançar fulfillment antes de payment_status='paid'; exige número de pedido externo para marcar como submetido e código/link HTTPS para marcar como enviado; bloqueia transições inválidas e atualizações concorrentes.
+- A produção ainda não está autorizada. A homologação deve testar pedido pago, fila, registro de número CJ, rastreamento e entrega, incluindo pagamento falho/expirado e tentativa de alteração indevida.
+
 ### Auditoria complementar do ciclo de estoque e pagamento
 
 - A baixa física após confirmação do Mercado Pago considera somente itens que não estejam associados a `supplier_order_fulfillment_items`. Itens CJ não geram movimentação de venda nem decremento/reserva no estoque físico WOG.
