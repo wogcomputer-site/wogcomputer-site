@@ -3750,7 +3750,8 @@ async function route(request, env) {
       if(!authResponse.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_"+String(auth?.code||authResponse.status));
       const probeResponse=await fetch("https://developers.cjdropshipping.com/api2.0/v1/product/getCategory",{headers:{"CJ-Access-Token":token}});
       const probe=await probeResponse.json().catch(()=>null);
-      if(!probeResponse.ok||probe?.success!==true)throw new Error("CJ_API_"+String(probe?.code||probeResponse.status));
+      // product.getCategory documenta code=200 e result=true; não exige success.
+      if(!probeResponse.ok||Number(probe?.code)!==200||probe?.result!==true)throw new Error("CJ_API_"+String(probe?.code||probeResponse.status));
       const count=Array.isArray(probe.data)?probe.data.length:0;
       await env.DB.prepare("UPDATE supplier_integrations SET status='connected',external_account_id=?,last_success_at=CURRENT_TIMESTAMP,last_error_code=NULL,last_error_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(String(auth?.data?.openId||""),id).run();
       await env.DB.prepare("UPDATE supplier_sync_runs SET status='succeeded',items_seen=?,items_updated=0,finished_at=CURRENT_TIMESTAMP WHERE id=?").bind(count,runId).run();

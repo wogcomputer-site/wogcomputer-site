@@ -11,6 +11,7 @@ on:
       - wog-v5.2.5-clientes-seo
       - wog-v5.3.0-homologacao
       - wog-v5.3.0-servicos-comerciais
+      - wog-v5.3.0-cj-final-fixes
   pull_request:
     branches:
       - main
