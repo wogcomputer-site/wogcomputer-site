@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS supplier_hub_onboarding_events (
   integration_id TEXT NOT NULL REFERENCES supplier_integrations(id) ON DELETE CASCADE,
   event_type TEXT NOT NULL CHECK(event_type IN ('application_started','documents_sent','commercial_approved','contract_signed','catalog_enabled','api_credentials_received','test_passed','paused','rejected','note')),
   details_json TEXT NOT NULL DEFAULT '{}',
-  actor_user_id TEXT REFERENCES users(id),
+  actor_user_id TEXT REFERENCES admin_users(id),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_supplier_hub_onboarding_events
