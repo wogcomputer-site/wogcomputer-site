@@ -328,6 +328,7 @@ A integração do checkout com o cadastro existente foi concluída na branch de 
 
 ### Segurança do pedido CJ
 - A criação de pedido externo CJ exige simultaneamente integração cadastrada como `sandbox` e Secret `CJ_ORDER_SANDBOX=true`. Sem os dois sinais, a rotina retorna `CJ_SANDBOX_NOT_CONFIRMED` e não chama o endpoint de criação de pedido.
+- O teste de conexão usa autenticação por Secret e consulta de categorias somente leitura. A validação de `product/getCategory` respeita o contrato oficial `code=200` e `result=true`; não exige `success`, campo ausente no exemplo oficial desse endpoint.
 - O envio e pagamento automáticos continuam condicionados a `CJ_AUTO_SUBMIT_ENABLED=true` e `CJ_AUTO_PAY_ENABLED=true`. Manter ambos desligados até concluir a homologação de catálogo, frete, estoque, pagamento WOG em teste e dados de entrega.
 - A Secret `CJ_DROPSHIPPING_API_KEY` deve existir apenas no Cloudflare Preview. Nunca copiar o valor para Git, D1, documentação ou chat.
 
