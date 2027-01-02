@@ -2023,14 +2023,25 @@ async function route(request, env) {
       return json({ok:true,pending:true,retry:true,orderNumber:order.order_number},200);
     }
     if(!response.ok){
-      console.warn("[WOG PIX STATUS] Mercado Pago retornou HTTP",response.status);
-      return json({ok:true,pending:true,retry:true,orderNumber:order.order_number},200);
+      const retry=response.status===429||response.status>=500;
+      console.warn("[WOG PIX STATUS] Consulta da Order recusada pelo Mercado Pago:",{
+        httpStatus:response.status,providerError:String(data?.error||"").slice(0,80)
+      });
+      return json({ok:false,pending:retry,retry,orderNumber:order.order_number,
+        providerHttpStatus:response.status,
+        error:response.status===401||response.status===403
+          ?"O Mercado Pago recusou a credencial de consulta. O administrador precisa revisar MP_ACCESS_TOKEN no Preview."
+          :response.status===404
+            ?"A Order não foi localizada no Mercado Pago. Não inicie outra cobrança antes de conferir o pedido."
+            :retry
+              ?"O Mercado Pago está temporariamente indisponível. Vamos tentar consultar novamente."
+              :"Não foi possível consultar a Order no Mercado Pago. O pedido foi preservado; procure o atendimento WOG."},retry?503:502);
     }
     const payments=Array.isArray(data?.transactions?.payments)?data.transactions.payments:[];
     const transaction=payments.find(row=>String(row?.payment_method?.id||"").toLowerCase()==="pix"||
       String(row?.payment_method?.type||"").toLowerCase()==="bank_transfer")||payments[0]||null;
-    // A Orders API pode devolver os dados do Pix no payment_method da transação;
-    // algumas respostas iniciais também expõem os campos diretamente no objeto.
+    // A Orders API documenta os dados Pix em transactions.payments[].payment_method.
+    // Mantemos fallbacks defensivos sem registrar nem expor dados pessoais.
     const method=transaction?.payment_method||data?.payment_method||data?.transaction?.payment_method||{};
     const qrCode=String(method.qr_code||transaction?.qr_code||data?.qr_code||"");
     const qrCodeBase64=String(method.qr_code_base64||transaction?.qr_code_base64||data?.qr_code_base64||"");
@@ -2041,13 +2052,16 @@ async function route(request, env) {
           paymentStatusDetail:transaction?.status_detail||data.status_detail||"waiting_transfer",
           expiresAt:transaction?.date_of_expiration||transaction?.expiration_time||data.expiration_time||null}});
     }
-    if(["failed","canceled","cancelled","expired"].includes(String(transaction?.status||data.status||"").toLowerCase())){
+    const providerStatus=String(data.status||transaction?.status||"processing");
+    const providerDetail=String(data.status_detail||transaction?.status_detail||"");
+    if(["failed","canceled","cancelled","expired","rejected"].includes(String(transaction?.status||data.status||"").toLowerCase())){
       return json({ok:false,pending:false,failed:true,orderNumber:order.order_number,
-        providerStatus:String(transaction?.status||data.status),message:"O Mercado Pago não conseguiu concluir a geração deste Pix. Consulte o pedido antes de iniciar outra cobrança."},200);
+        providerStatus,providerDetail,message:"O Mercado Pago não conseguiu concluir a geração deste Pix. Consulte o pedido antes de iniciar outra cobrança."},200);
     }
     return json({ok:true,pending:true,retry:true,orderNumber:order.order_number,
-      providerStatus:String(data.status||transaction?.status||"processing"),
-      providerDetail:String(data.status_detail||transaction?.status_detail||"")},200);
+      providerStatus,providerDetail,transactionFound:!!transaction,
+      paymentMethodId:String(method.id||""),
+      pixDataAvailable:{qrCode:!!qrCode,qrCodeBase64:!!qrCodeBase64,ticketUrl:!!ticketUrl}},200);
   }
 
   // Checkout: preço e estoque sempre conferidos no D1; nenhum valor do navegador é confiado.
