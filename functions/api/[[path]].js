@@ -2359,37 +2359,35 @@ async function route(request, env) {
         number:phoneDigits.slice(-9)
       }} : {})
     };
-    const orderPayload=method==="pix" ? {
+    // Checkout Pro Orders API: o comprador escolhe o meio de pagamento
+    // no checkout hospedado. Não enviar transactions/payment_method aqui:
+    // esse formato pertence ao Checkout Transparente e causava HTTP 400
+    // para bank_transfer no schema do Checkout Pro.
+    const payerName=name.trim().split(/\\s+/);
+    const phoneDigits=phone.replace(/\\D/g,"");
+    const payer={
+      email,
+      first_name:payerName[0] || name,
+      ...(payerName.length>1 ? {last_name:payerName.slice(1).join(" ")} : {}),
+      ...(phoneDigits.length>=10 ? {phone:{
+        area_code:phoneDigits.slice(-11,-9),
+        number:phoneDigits.slice(-9)
+      }} : {})
+    };
+    const checkoutItems=mpItems.map(item=>({
+      title:item.title,
+      quantity:item.quantity,
+      unit_price:item.unit_price
+    }));
+    const orderPayload={
       type:"online",
-      processing_mode:"automatic",
-      // Pix precisa retornar os dados de transferência na criação da Order.
-      // automatic_async estava mantendo a transação em in_process sem QR Code.
+      processing_mode:"manual",
       capture_mode:"automatic",
       total_amount:(total/100).toFixed(2),
       external_reference:orderId,
       description:`Pedido ${orderNumber} - WOG COMPUTER`,
       payer,
-      transactions:{
-        payments:[{
-          amount:(total/100).toFixed(2),
-          payment_method:{id:"pix",type:"bank_transfer"},
-          expiration_time:"P1D"
-        }]
-      },
-      config:{
-        location:{
-          state_id:"BR-"+String(address?.state||"ES").trim().toUpperCase()
-        }
-      }
-    } : {
-      type:"online",
-      processing_mode:"manual",
-      capture_mode:"automatic_async",
-      total_amount:(total/100).toFixed(2),
-      external_reference:orderId,
-      description:`Pedido ${orderNumber} - WOG COMPUTER`,
-      payer,
-      items:mpItems,
+      items:checkoutItems,
       config:{
         online:{
           success_url:`${origin}/loja/obrigado/?pedido=${encodeURIComponent(orderNumber)}`,
@@ -2432,31 +2430,13 @@ async function route(request, env) {
       await env.DB.prepare("UPDATE order_delivery_groups SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       return json({error:"Não foi possível conectar ao Mercado Pago. A reserva de estoque foi liberada; tente novamente."},502);
     }
-    const pixPayments=Array.isArray(mpData?.transactions?.payments)?mpData.transactions.payments:[];
-    const pixTransaction=method==="pix"?(pixPayments.find(row=>String(row?.payment_method?.id||"").toLowerCase()==="pix"||
-      String(row?.payment_method?.type||"").toLowerCase()==="bank_transfer")||pixPayments[0]||null):null;
-    const pixMethod=pixTransaction?.payment_method||mpData?.payment_method||mpData?.transaction?.payment_method||{};
-    const pixQrCode=String(pixMethod.qr_code||pixTransaction?.qr_code||mpData?.qr_code||"");
-    const pixQrCodeBase64=String(pixMethod.qr_code_base64||pixTransaction?.qr_code_base64||mpData?.qr_code_base64||"");
-    const pixTicketUrl=String(pixMethod.ticket_url||pixTransaction?.ticket_url||mpData?.ticket_url||"");
     let checkoutUrlIsTrusted=false;
     try {
       const checkoutUrl=new URL(String(mpData.checkout_url||""));
       checkoutUrlIsTrusted=checkoutUrl.protocol==="https:" &&
         (checkoutUrl.hostname==="mercadopago.com.br" || checkoutUrl.hostname.endsWith(".mercadopago.com.br"));
     } catch {}
-    const paymentReady=method==="pix"?(!!pixQrCode||!!pixTicketUrl):checkoutUrlIsTrusted;
-    if(mp.ok&&mpData.id&&method==="pix"&&!paymentReady){
-      // Orders API pode processar Pix assincronamente: preservar pedido e reservas
-      // e consultar a mesma order até o QR Code ficar disponível.
-      await env.DB.prepare("UPDATE payments SET raw_reference=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-        .bind(String(mpData.id),paymentId).run();
-      console.info("[WOG PIX] Order criada; aguardando geração assíncrona do Pix:",{
-        providerOrderId:mpData.id,orderStatus:String(mpData.status||"processing")
-      });
-      return json({ok:true,pixPending:true,orderNumber,providerOrderId:mpData.id,
-        message:"Pagamento Pix em processamento. Aguarde a geração do QR Code."},202);
-    }
+    const paymentReady=checkoutUrlIsTrusted;
     if(!mp.ok||!mpData.id||!paymentReady){
       console.error("[WOG V5] Mercado Pago Orders recusou a criação ou retornou dados de pagamento incompletos:",{
         httpStatus:mp.status,error:mpData?.error,message:mpData?.message,cause:mpData?.cause,
@@ -2471,19 +2451,6 @@ async function route(request, env) {
     await env.DB.prepare(
       "UPDATE payments SET raw_reference=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
     ).bind(String(mpData.id),paymentId).run();
-    if(method==="pix"){
-      return json({
-        ok:true,orderNumber,providerOrderId:mpData.id,
-        pix:{
-          qrCode:pixQrCode,
-          qrCodeBase64:pixQrCodeBase64,
-          ticketUrl:pixTicketUrl,
-          paymentStatus:pixTransaction?.status||"action_required",
-          paymentStatusDetail:pixTransaction?.status_detail||"waiting_transfer",
-          expiresAt:pixTransaction?.expiration_time||mpData.expiration_time||null
-        }
-      });
-    }
     return json({ok:true,orderNumber,checkoutUrl:mpData.checkout_url,providerOrderId:mpData.id});
   }
 
@@ -2538,34 +2505,28 @@ async function route(request, env) {
   const user = await currentAdmin(request, env);
   if (!user) return json({ error: "Acesso não autorizado." }, 401);
 
-  // Teste oficial de Pix Orders API: restrito ao alias Preview e opt-in explícito.
+  // Diagnóstico do Checkout Pro em Sandbox: cria uma order manual isolada,
+  // sem transação/cobrança na criação. O comprador conclui no checkout hospedado
+  // usando uma conta de teste do Mercado Pago.
   if(path==="admin/payments/mercadopago/pix-sandbox-test" && method==="POST"){
     if(new URL(request.url).hostname!=="wog-v5-3-0-homologacao.wogcomputer-site.pages.dev")
-      return json({error:"Teste Pix permitido somente no Preview de homologação."},403);
+      return json({error:"Diagnóstico permitido somente no Preview de homologação."},403);
     if(String(env.MP_PIX_SANDBOX_TEST_ENABLED||"").trim().toLowerCase()!=="true")
       return json({error:"Ative MP_PIX_SANDBOX_TEST_ENABLED=true nas variáveis do Preview e publique uma nova implantação."},403);
     if(!await isSuperAdministrator(env,user.id))
-      return json({error:"Somente o superadministrador pode executar o teste Pix."},403);
+      return json({error:"Somente o superadministrador pode executar o diagnóstico."},403);
     const mpTestToken=String(env.MP_ACCESS_TOKEN||"").trim();
-    if(!mpTestToken)
-      return json({error:"MP_ACCESS_TOKEN não configurado no ambiente Preview."},503);
-    // O Mercado Pago documenta APP_USR também para Access Tokens de TESTE.
-    // A separação é garantida pelo segredo obtido no seletor Teste, pelo opt-in
-    // explícito e pelo bloqueio deste endpoint ao hostname de homologação.
-    const externalReference="WOG-PIX-SANDBOX-"+crypto.randomUUID();
+    if(!mpTestToken)return json({error:"MP_ACCESS_TOKEN não configurado no ambiente Preview."},503);
+    const externalReference="WOG-CHECKOUT-SANDBOX-"+crypto.randomUUID();
     const payload={
       type:"online",
-      external_reference:externalReference,
-      total_amount:"50.00",
-      // Forçar captura automática síncrona: sem isso a Orders API está
-      // devolvendo capture_mode=automatic_async e deixando o Pix em in_process,
-      // sem gerar qr_code no cenário oficial de teste.
+      processing_mode:"manual",
       capture_mode:"automatic",
-      payer:{email:"test_payer@example.com",first_name:"APRO"},
-      transactions:{payments:[{
-        amount:"50.00",
-        payment_method:{id:"pix",type:"bank_transfer"}
-      }]}
+      total_amount:"50.00",
+      external_reference:externalReference,
+      description:"Teste técnico de checkout — WOG COMPUTER",
+      payer:{email:"test_payer@example.com"},
+      items:[{title:"Produto de teste WOG COMPUTER",quantity:1,unit_price:"50.00"}]
     };
     let response,data;
     try{
@@ -2581,80 +2542,39 @@ async function route(request, env) {
       });
       data=await response.json().catch(()=>({}));
     }catch(error){
-      console.error("[WOG MP PIX SANDBOX] Falha de comunicação:",error?.message||error);
-      return json({error:"Falha de comunicação com Mercado Pago no teste Pix."},502);
+      console.error("[WOG MP CHECKOUT SANDBOX] Falha de comunicação:",error?.message||error);
+      return json({error:"Falha de comunicação com Mercado Pago no diagnóstico Sandbox."},502);
     }
-    if(!response.ok||!data?.id){
-      console.error("[WOG MP PIX SANDBOX] Order recusada:",{
-        httpStatus:response.status,error:data?.error,message:data?.message,cause:data?.cause
-      });
+    let checkoutUrl="";
+    try{
+      const candidate=new URL(String(data?.checkout_url||""));
+      if(candidate.protocol==="https:"&&
+        (candidate.hostname==="mercadopago.com.br"||candidate.hostname.endsWith(".mercadopago.com.br")))
+        checkoutUrl=candidate.toString();
+    }catch{}
+    if(!response.ok||!data?.id||!checkoutUrl){
       const causes=Array.isArray(data?.cause)?data.cause.map(item=>({
         code:String(item?.code||"").slice(0,80),
         description:String(item?.description||"").slice(0,240)
-      })): [];
+      })):[];
+      console.error("[WOG MP CHECKOUT SANDBOX] Order recusada:",{
+        httpStatus:response.status,error:data?.error,message:data?.message,cause:causes
+      });
       const diagnostic=[
-        "Mercado Pago recusou o teste Pix.",
+        "Mercado Pago recusou a criação do checkout Sandbox.",
         "HTTP "+response.status,
         data?.error?String(data.error).slice(0,100):"",
         data?.message?String(data.message).slice(0,240):"",
         ...causes.map(item=>[item.code,item.description].filter(Boolean).join(": "))
       ].filter(Boolean).join(" | ");
-      console.error("[WOG MP PIX SANDBOX] Diagnóstico da recusa:",{httpStatus:response.status,error:data?.error,message:data?.message,cause:causes});
-      return json({error:diagnostic,httpStatus:response.status,providerError:data?.error||null,providerMessage:data?.message||null,providerCauses:causes},502);
+      return json({error:diagnostic,httpStatus:response.status,providerError:data?.error||null,
+        providerMessage:data?.message||null,providerCauses:causes},502);
     }
-    // A documentação oficial determina que o teste Pix use os dados predefinidos
-    // (payer.first_name=APRO e total_amount=50.00). Não considerar a mera criação
-    // da Order como teste concluído: consultar a mesma Order até o QR aparecer.
-    const readPixFields=(order)=>{
-      const payments=Array.isArray(order?.transactions?.payments)?order.transactions.payments:[];
-      const payment=payments.find(row=>String(row?.payment_method?.id||"").toLowerCase()==="pix")||payments[0]||{};
-      const method=payment?.payment_method||{};
-      return {
-        payment,
-        paymentMethod:method,
-        qrCode:String(method.qr_code||payment.qr_code||""),
-        qrCodeBase64:String(method.qr_code_base64||payment.qr_code_base64||""),
-        ticketUrl:String(method.ticket_url||payment.ticket_url||"")
-      };
-    };
-    let fields=readPixFields(data);
-    for(let attempt=0;attempt<5&&!fields.qrCode&&!fields.ticketUrl;attempt++){
-      await new Promise(resolve=>setTimeout(resolve,1500));
-      try{
-        const check=await fetch("https://api.mercadopago.com/v1/orders/"+encodeURIComponent(data.id),{
-          headers:{Authorization:"Bearer "+mpTestToken,Accept:"application/json"}
-        });
-        const latest=await check.json().catch(()=>({}));
-        if(check.ok&&latest?.id===data.id){
-          data=latest;
-          fields=readPixFields(data);
-        }else if(!check.ok){
-          console.warn("[WOG MP PIX SANDBOX] Consulta da Order de teste ainda indisponível:",{httpStatus:check.status});
-        }
-      }catch(error){
-        console.warn("[WOG MP PIX SANDBOX] Falha temporária ao consultar Order:",String(error?.message||error).slice(0,100));
-      }
-    }
-    const result={
-      testOnly:true,
-      orderId:data.id,
-      externalReference:externalReference,
-      orderStatus:data.status||null,
-      orderStatusDetail:data.status_detail||null,
-      paymentStatus:fields.payment.status||null,
-      paymentStatusDetail:fields.payment.status_detail||null,
-      paymentMethod:fields.paymentMethod.id||null,
-      paymentType:fields.paymentMethod.type||null,
-      ticketUrl:fields.ticketUrl||null,
-      qrCode:fields.qrCode||null,
-      qrCodeBase64:fields.qrCodeBase64||null
-    };
-    if(!fields.qrCode&&!fields.ticketUrl){
-      return json({ok:false,pending:true,...result,
-        message:"A Order de teste foi criada, mas o Mercado Pago ainda não disponibilizou o QR Code. O teste Pix não está aprovado; consulte o status no painel do Mercado Pago antes de repetir."},202);
-    }
-    return json({ok:true,...result,
-      message:"Teste Pix concluído: o Mercado Pago retornou os dados de pagamento. Nenhuma cobrança real foi realizada."},200);
+    return json({
+      ok:true,testOnly:true,orderId:data.id,externalReference,
+      orderStatus:data.status||null,checkoutUrl,
+      message:"Order Sandbox criada sem cobrança na criação. Abra o checkout e use uma conta de teste para validar Pix e demais meios habilitados."
+    },200);
   }
 
   if(path==="admin/melhor-envio/status" && method==="GET"){
