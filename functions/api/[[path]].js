@@ -2363,17 +2363,6 @@ async function route(request, env) {
     // no checkout hospedado. Não enviar transactions/payment_method aqui:
     // esse formato pertence ao Checkout Transparente e causava HTTP 400
     // para bank_transfer no schema do Checkout Pro.
-    const payerName=name.trim().split(/\\s+/);
-    const phoneDigits=phone.replace(/\\D/g,"");
-    const payer={
-      email,
-      first_name:payerName[0] || name,
-      ...(payerName.length>1 ? {last_name:payerName.slice(1).join(" ")} : {}),
-      ...(phoneDigits.length>=10 ? {phone:{
-        area_code:phoneDigits.slice(-11,-9),
-        number:phoneDigits.slice(-9)
-      }} : {})
-    };
     const checkoutItems=mpItems.map(item=>({
       title:item.title,
       quantity:item.quantity,
