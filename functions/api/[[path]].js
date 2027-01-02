@@ -2026,19 +2026,28 @@ async function route(request, env) {
       console.warn("[WOG PIX STATUS] Mercado Pago retornou HTTP",response.status);
       return json({ok:true,pending:true,retry:true,orderNumber:order.order_number},200);
     }
-    const transaction=(data?.transactions?.payments||[]).find(row=>row?.payment_method?.id==="pix")||(data?.transactions?.payments||[])[0]||null;
-    const method=transaction?.payment_method||{};
-    const qrCode=String(method.qr_code||"");
-    const qrCodeBase64=String(method.qr_code_base64||"");
-    const ticketUrl=String(method.ticket_url||"");
-    if(qrCode||ticketUrl){
+    const payments=Array.isArray(data?.transactions?.payments)?data.transactions.payments:[];
+    const transaction=payments.find(row=>String(row?.payment_method?.id||"").toLowerCase()==="pix"||
+      String(row?.payment_method?.type||"").toLowerCase()==="bank_transfer")||payments[0]||null;
+    // A Orders API pode devolver os dados do Pix no payment_method da transação;
+    // algumas respostas iniciais também expõem os campos diretamente no objeto.
+    const method=transaction?.payment_method||data?.payment_method||data?.transaction?.payment_method||{};
+    const qrCode=String(method.qr_code||transaction?.qr_code||data?.qr_code||"");
+    const qrCodeBase64=String(method.qr_code_base64||transaction?.qr_code_base64||data?.qr_code_base64||"");
+    const ticketUrl=String(method.ticket_url||transaction?.ticket_url||data?.ticket_url||"");
+    if(qrCode||qrCodeBase64||ticketUrl){
       return json({ok:true,pending:false,paid:false,orderNumber:order.order_number,providerOrderId:data.id,
-        pix:{qrCode,qrCodeBase64,ticketUrl,paymentStatus:transaction?.status||"action_required",
-          paymentStatusDetail:transaction?.status_detail||"waiting_transfer",
-          expiresAt:transaction?.expiration_time||data.expiration_time||null}});
+        pix:{qrCode,qrCodeBase64,ticketUrl,paymentStatus:transaction?.status||data.status||"action_required",
+          paymentStatusDetail:transaction?.status_detail||data.status_detail||"waiting_transfer",
+          expiresAt:transaction?.date_of_expiration||transaction?.expiration_time||data.expiration_time||null}});
+    }
+    if(["failed","canceled","cancelled","expired"].includes(String(transaction?.status||data.status||"").toLowerCase())){
+      return json({ok:false,pending:false,failed:true,orderNumber:order.order_number,
+        providerStatus:String(transaction?.status||data.status),message:"O Mercado Pago não conseguiu concluir a geração deste Pix. Consulte o pedido antes de iniciar outra cobrança."},200);
     }
     return json({ok:true,pending:true,retry:true,orderNumber:order.order_number,
-      providerStatus:String(data.status||"processing")},200);
+      providerStatus:String(data.status||transaction?.status||"processing"),
+      providerDetail:String(data.status_detail||transaction?.status_detail||"")},200);
   }
 
   // Checkout: preço e estoque sempre conferidos no D1; nenhum valor do navegador é confiado.
@@ -2406,11 +2415,13 @@ async function route(request, env) {
       await env.DB.prepare("UPDATE order_delivery_groups SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       return json({error:"Não foi possível conectar ao Mercado Pago. A reserva de estoque foi liberada; tente novamente."},502);
     }
-    const pixTransaction=method==="pix"?(mpData?.transactions?.payments||[]).find(row=>row?.payment_method?.id==="pix")||mpData?.transactions?.payments?.[0]||null:null;
-    const pixMethod=pixTransaction?.payment_method||{};
-    const pixQrCode=String(pixMethod.qr_code||"");
-    const pixQrCodeBase64=String(pixMethod.qr_code_base64||"");
-    const pixTicketUrl=String(pixMethod.ticket_url||"");
+    const pixPayments=Array.isArray(mpData?.transactions?.payments)?mpData.transactions.payments:[];
+    const pixTransaction=method==="pix"?(pixPayments.find(row=>String(row?.payment_method?.id||"").toLowerCase()==="pix"||
+      String(row?.payment_method?.type||"").toLowerCase()==="bank_transfer")||pixPayments[0]||null):null;
+    const pixMethod=pixTransaction?.payment_method||mpData?.payment_method||mpData?.transaction?.payment_method||{};
+    const pixQrCode=String(pixMethod.qr_code||pixTransaction?.qr_code||mpData?.qr_code||"");
+    const pixQrCodeBase64=String(pixMethod.qr_code_base64||pixTransaction?.qr_code_base64||mpData?.qr_code_base64||"");
+    const pixTicketUrl=String(pixMethod.ticket_url||pixTransaction?.ticket_url||mpData?.ticket_url||"");
     let checkoutUrlIsTrusted=false;
     try {
       const checkoutUrl=new URL(String(mpData.checkout_url||""));
