@@ -2418,6 +2418,67 @@ async function route(request, env) {
   const user = await currentAdmin(request, env);
   if (!user) return json({ error: "Acesso não autorizado." }, 401);
 
+  // Teste oficial de Pix Orders API: exclusivo da branch Preview e opt-in explícito.
+  if(path==="admin/payments/mercadopago/pix-sandbox-test" && method==="POST"){
+    if(String(env.CF_PAGES_BRANCH||"")!=="wog-v5.3.0-homologacao" ||
+       String(env.MP_PIX_SANDBOX_TEST_ENABLED||"").toLowerCase()!=="true")
+      return json({error:"Teste Pix disponível somente no Preview autorizado."},404);
+    if(!await isSuperAdministrator(env,user.id))
+      return json({error:"Somente o superadministrador pode executar o teste Pix."},403);
+    if(!env.MP_ACCESS_TOKEN)
+      return json({error:"MP_ACCESS_TOKEN não configurado no Preview."},503);
+    const externalReference="WOG-PIX-SANDBOX-"+crypto.randomUUID();
+    const payload={
+      type:"online",
+      external_reference:externalReference,
+      total_amount:"50.00",
+      payer:{email:"test_payer@example.com",first_name:"APRO"},
+      transactions:{payments:[{
+        amount:"50.00",
+        payment_method:{id:"pix",type:"bank_transfer"}
+      }]}
+    };
+    let response,data;
+    try{
+      response=await fetch("https://api.mercadopago.com/v1/orders",{
+        method:"POST",
+        headers:{
+          Authorization:"Bearer "+String(env.MP_ACCESS_TOKEN),
+          "Content-Type":"application/json",
+          Accept:"application/json",
+          "X-Idempotency-Key":crypto.randomUUID()
+        },
+        body:JSON.stringify(payload)
+      });
+      data=await response.json().catch(()=>({}));
+    }catch(error){
+      console.error("[WOG MP PIX SANDBOX] Falha de comunicação:",error?.message||error);
+      return json({error:"Falha de comunicação com Mercado Pago no teste Pix."},502);
+    }
+    if(!response.ok||!data?.id){
+      console.error("[WOG MP PIX SANDBOX] Order recusada:",{
+        httpStatus:response.status,error:data?.error,message:data?.message,cause:data?.cause
+      });
+      return json({error:"Mercado Pago recusou o teste Pix.",httpStatus:response.status,providerError:data?.error||null,providerMessage:data?.message||null},502);
+    }
+    const payment=data?.transactions?.payments?.[0]||{};
+    return json({
+      ok:true,
+      testOnly:true,
+      orderId:data.id,
+      externalReference:externalReference,
+      orderStatus:data.status||null,
+      orderStatusDetail:data.status_detail||null,
+      paymentStatus:payment.status||null,
+      paymentStatusDetail:payment.status_detail||null,
+      paymentMethod:payment.payment_method?.id||null,
+      paymentType:payment.payment_method?.type||null,
+      ticketUrl:payment.payment_method?.ticket_url||null,
+      qrCode:payment.payment_method?.qr_code||null,
+      message:"Order Pix de teste criada. O Mercado Pago atualiza o status automaticamente; consulte a order para confirmar."
+    },200);
+  }
+
   if(path==="admin/melhor-envio/status" && method==="GET"){
     if(!await requirePermission(env,user,"shipments","view")) return json({error:"Permissão insuficiente."},403);
     const row=await meTokenRow(env).catch(()=>null);
