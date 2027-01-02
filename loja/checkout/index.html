@@ -149,7 +149,7 @@
  }
  async function pollPixStatus(orderNumber){
   const statusUrl='/api/store/checkout/pix-status?orderNumber='+encodeURIComponent(orderNumber);
-  for(let attempt=0;attempt<45;attempt++){
+  for(let attempt=0;attempt<90;attempt++){
    if(attempt>0)await new Promise(resolve=>setTimeout(resolve,2000));
    try{
     const response=await fetch(statusUrl,{credentials:'same-origin',cache:'no-store'});
@@ -159,10 +159,18 @@
     if(data.paid){$('pixStatusText').textContent='Pagamento confirmado! Seu pedido foi aprovado.';return}
     if(data.pix){const pending={orderNumber,providerOrderId:data.providerOrderId,pix:data.pix,savedAt:Date.now()};try{sessionStorage.setItem('wog_pending_pix',JSON.stringify(pending))}catch{}showPixPayment(pending);return}
     if(data.failed){$('pixStatusText').textContent=data.message||'Não foi possível gerar este Pix. Consulte o pedido antes de tentar novamente.';return}
-    if(!response.ok){$('pixStatusText').textContent='Estamos tentando consultar o Mercado Pago. Aguarde alguns instantes.'}
+    if(!response.ok){
+      $('pixStatusText').textContent=data.error||'Estamos tentando consultar o Mercado Pago. Aguarde alguns instantes.';
+      if(data.retry===false)return;
+    }else if(data.pending){
+      const state=String(data.providerStatus||'processing');
+      $('pixStatusText').textContent=state==='processing'
+        ?'O Mercado Pago aceitou o pedido e está processando a geração do Pix. Estamos consultando automaticamente; não refaça o pedido.'
+        :'Aguardando os dados do Pix no Mercado Pago. Status: '+state+'. Não refaça o pedido.';
+    }
    }catch(error){$('pixStatusText').textContent='Reconectando ao Mercado Pago para buscar seu QR Code...'}
   }
-  $('pixStatusText').textContent='O Mercado Pago ainda não disponibilizou o QR Code. Seu pedido foi preservado. Não refaça a cobrança; consulte novamente em instantes ou procure o atendimento WOG.';
+  $('pixStatusText').textContent='O Mercado Pago ainda não disponibilizou o QR Code após as consultas automáticas. Seu pedido foi preservado. Não refaça a cobrança; entre em contato com o atendimento WOG para conciliação.';
  }
  let restoredPix=null;try{restoredPix=JSON.parse(sessionStorage.getItem('wog_pending_pix')||'null')}catch{}
  if(restoredPix?.pix&&(restoredPix.pix.qrCode||restoredPix.pix.ticketUrl))showPixPayment(restoredPix);
