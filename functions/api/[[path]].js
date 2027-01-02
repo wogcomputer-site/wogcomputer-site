@@ -2583,22 +2583,59 @@ async function route(request, env) {
       });
       return json({error:"Mercado Pago recusou o teste Pix.",httpStatus:response.status,providerError:data?.error||null,providerMessage:data?.message||null},502);
     }
-    const payment=data?.transactions?.payments?.[0]||{};
-    return json({
-      ok:true,
+    // A documentação oficial determina que o teste Pix use os dados predefinidos
+    // (payer.first_name=APRO e total_amount=50.00). Não considerar a mera criação
+    // da Order como teste concluído: consultar a mesma Order até o QR aparecer.
+    const readPixFields=(order)=>{
+      const payments=Array.isArray(order?.transactions?.payments)?order.transactions.payments:[];
+      const payment=payments.find(row=>String(row?.payment_method?.id||"").toLowerCase()==="pix")||payments[0]||{};
+      const method=payment?.payment_method||{};
+      return {
+        payment,
+        paymentMethod:method,
+        qrCode:String(method.qr_code||payment.qr_code||""),
+        qrCodeBase64:String(method.qr_code_base64||payment.qr_code_base64||""),
+        ticketUrl:String(method.ticket_url||payment.ticket_url||"")
+      };
+    };
+    let fields=readPixFields(data);
+    for(let attempt=0;attempt<5&&!fields.qrCode&&!fields.ticketUrl;attempt++){
+      await new Promise(resolve=>setTimeout(resolve,1500));
+      try{
+        const check=await fetch("https://api.mercadopago.com/v1/orders/"+encodeURIComponent(data.id),{
+          headers:{Authorization:"Bearer "+mpTestToken,Accept:"application/json"}
+        });
+        const latest=await check.json().catch(()=>({}));
+        if(check.ok&&latest?.id===data.id){
+          data=latest;
+          fields=readPixFields(data);
+        }else if(!check.ok){
+          console.warn("[WOG MP PIX SANDBOX] Consulta da Order de teste ainda indisponível:",{httpStatus:check.status});
+        }
+      }catch(error){
+        console.warn("[WOG MP PIX SANDBOX] Falha temporária ao consultar Order:",String(error?.message||error).slice(0,100));
+      }
+    }
+    const result={
       testOnly:true,
       orderId:data.id,
       externalReference:externalReference,
       orderStatus:data.status||null,
       orderStatusDetail:data.status_detail||null,
-      paymentStatus:payment.status||null,
-      paymentStatusDetail:payment.status_detail||null,
-      paymentMethod:payment.payment_method?.id||null,
-      paymentType:payment.payment_method?.type||null,
-      ticketUrl:payment.payment_method?.ticket_url||null,
-      qrCode:payment.payment_method?.qr_code||null,
-      message:"Order Pix de teste criada. O Mercado Pago atualiza o status automaticamente; consulte a order para confirmar."
-    },200);
+      paymentStatus:fields.payment.status||null,
+      paymentStatusDetail:fields.payment.status_detail||null,
+      paymentMethod:fields.paymentMethod.id||null,
+      paymentType:fields.paymentMethod.type||null,
+      ticketUrl:fields.ticketUrl||null,
+      qrCode:fields.qrCode||null,
+      qrCodeBase64:fields.qrCodeBase64||null
+    };
+    if(!fields.qrCode&&!fields.ticketUrl){
+      return json({ok:false,pending:true,...result,
+        message:"A Order de teste foi criada, mas o Mercado Pago ainda não disponibilizou o QR Code. O teste Pix não está aprovado; consulte o status no painel do Mercado Pago antes de repetir."},202);
+    }
+    return json({ok:true,...result,
+      message:"Teste Pix concluído: o Mercado Pago retornou os dados de pagamento. Nenhuma cobrança real foi realizada."},200);
   }
 
   if(path==="admin/melhor-envio/status" && method==="GET"){
