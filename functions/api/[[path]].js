@@ -2552,9 +2552,10 @@ async function route(request, env) {
     const externalReference="WOG-PIX-SANDBOX-"+crypto.randomUUID();
     const payload={
       type:"online",
+      processing_mode:"automatic",
       external_reference:externalReference,
       total_amount:"50.00",
-      payer:{email:"test_payer@example.com",first_name:"APRO"},
+      payer:{email:"test_payer@example.com"},
       transactions:{payments:[{
         amount:"50.00",
         payment_method:{id:"pix",type:"bank_transfer"}
