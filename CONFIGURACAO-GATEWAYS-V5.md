@@ -16,6 +16,7 @@ A lista abaixo foi conferida por busca estática em `functions/api/[[path]].js`.
 | `CLOUDINARY_FOLDER_PREFIX` | Texto | Para upload | Prefixo de isolamento; Preview deve usar `HOMOLOGACAO` |
 | `MP_ACCESS_TOKEN` | Secret | Para checkout | Access Token de TESTE da aplicação Mercado Pago |
 | `MP_WEBHOOK_SECRET` | Secret | Para webhook | Assinatura secreta gerada na configuração de Webhooks de TESTE |
+| `MP_PIX_SANDBOX_TEST_ENABLED` | Texto booleano | Somente Preview | Opt-in explícito para liberar o diagnóstico oficial de PIX Sandbox; manter ausente/desativado fora da homologação |
 | `MELHORENVIO_TOKEN` | Secret | Para cotação | Token OAuth da conta Melhor Envio em homologação |
 | `MELHORENVIO_FROM_POSTAL_CODE` | Texto | Para cotação | CEP real de origem, somente 8 dígitos |
 | `MELHORENVIO_API_URL` | Texto | Para cotação Preview | Endpoint HTTPS sandbox do Melhor Envio; o backend rejeita endpoint de produção nesta branch |
@@ -54,7 +55,8 @@ Cadastrar como Secrets:
 4. `CLOUDINARY_API_SECRET`
 5. `MP_ACCESS_TOKEN`
 6. `MP_WEBHOOK_SECRET` (somente depois de gerar no Mercado Pago)
-7. `MELHORENVIO_TOKEN`
+7. `MP_PIX_SANDBOX_TEST_ENABLED` = `true` (texto, somente durante o teste oficial de PIX no Preview; remover/desativar após homologar)
+8. `MELHORENVIO_TOKEN`
 
 Cadastrar como texto:
 8. `CLOUDINARY_FOLDER_PREFIX` = `HOMOLOGACAO`
@@ -76,6 +78,10 @@ A aplicação da WOG foi criada como **Checkout Pro** e com **API de Orders**. O
 - `GET /v1/orders/{id}` para confirmar o status real ao receber webhook
 
 O backend não usa mais `POST /checkout/preferences` nem `init_point`.
+
+### Teste oficial de PIX no Sandbox (somente Preview)
+
+A documentação do Mercado Pago exige uma requisição de teste específica: `payer.first_name="APRO"`, `payer.email="test_payer@example.com"`, `total_amount="50.00"` e `payment_method.id="pix"` com `type="bank_transfer"`. O QR Code desse teste não deve ser confundido com uma compra real do catálogo. O endpoint `POST /api/admin/payments/mercadopago/pix-sandbox-test` é restrito ao hostname Preview, ao Superadministrador e ao opt-in `MP_PIX_SANDBOX_TEST_ENABLED=true`. O resultado mostra a Order e os dados do QR Code sem alterar pedidos comerciais, produtos, preços ou estoque. Desative/remova o opt-in após a validação.
 
 ### Webhook de homologação
 
