@@ -2420,13 +2420,15 @@ async function route(request, env) {
 
   // Teste oficial de Pix Orders API: exclusivo da branch Preview e opt-in explícito.
   if(path==="admin/payments/mercadopago/pix-sandbox-test" && method==="POST"){
-    if(String(env.CF_PAGES_BRANCH||"")!=="wog-v5.3.0-homologacao" ||
-       String(env.MP_PIX_SANDBOX_TEST_ENABLED||"").toLowerCase()!=="true")
-      return json({error:"Teste Pix disponível somente no Preview autorizado."},404);
+    if(String(env.MP_PIX_SANDBOX_TEST_ENABLED||"").trim().toLowerCase()!=="true")
+      return json({error:"Ative MP_PIX_SANDBOX_TEST_ENABLED=true nas variáveis do Preview e publique uma nova implantação."},403);
     if(!await isSuperAdministrator(env,user.id))
       return json({error:"Somente o superadministrador pode executar o teste Pix."},403);
-    if(!env.MP_ACCESS_TOKEN)
-      return json({error:"MP_ACCESS_TOKEN não configurado no Preview."},503);
+    const mpTestToken=String(env.MP_ACCESS_TOKEN||"").trim();
+    if(!mpTestToken)
+      return json({error:"MP_ACCESS_TOKEN não configurado no ambiente Preview."},503);
+    if(!mpTestToken.startsWith("TEST-"))
+      return json({error:"O teste Pix foi bloqueado por segurança: MP_ACCESS_TOKEN não aparenta ser uma credencial de teste TEST-."},403);
     const externalReference="WOG-PIX-SANDBOX-"+crypto.randomUUID();
     const payload={
       type:"online",
@@ -2443,7 +2445,7 @@ async function route(request, env) {
       response=await fetch("https://api.mercadopago.com/v1/orders",{
         method:"POST",
         headers:{
-          Authorization:"Bearer "+String(env.MP_ACCESS_TOKEN),
+          Authorization:"Bearer "+mpTestToken,
           "Content-Type":"application/json",
           Accept:"application/json",
           "X-Idempotency-Key":crypto.randomUUID()
