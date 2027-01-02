@@ -2294,7 +2294,26 @@ async function route(request, env) {
         number:phoneDigits.slice(-9)
       }} : {})
     };
-    const orderPayload={
+    const orderPayload=method==="pix" ? {
+      type:"online",
+      processing_mode:"automatic",
+      total_amount:(total/100).toFixed(2),
+      external_reference:orderId,
+      description:`Pedido ${orderNumber} - WOG COMPUTER`,
+      payer,
+      transactions:{
+        payments:[{
+          amount:(total/100).toFixed(2),
+          payment_method:{id:"pix",type:"bank_transfer"},
+          expiration_time:"P1D"
+        }]
+      },
+      config:{
+        location:{
+          state_id:"BR-"+String(address?.state||"ES").trim().toUpperCase()
+        }
+      }
+    } : {
       type:"online",
       processing_mode:"manual",
       capture_mode:"automatic_async",
@@ -2345,25 +2364,45 @@ async function route(request, env) {
       await env.DB.prepare("UPDATE order_delivery_groups SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       return json({error:"Não foi possível conectar ao Mercado Pago. A reserva de estoque foi liberada; tente novamente."},502);
     }
+    const pixTransaction=method==="pix"?(mpData?.transactions?.payments||[]).find(row=>row?.payment_method?.id==="pix")||mpData?.transactions?.payments?.[0]||null:null;
+    const pixMethod=pixTransaction?.payment_method||{};
+    const pixQrCode=String(pixMethod.qr_code||"");
+    const pixQrCodeBase64=String(pixMethod.qr_code_base64||"");
+    const pixTicketUrl=String(pixMethod.ticket_url||"");
     let checkoutUrlIsTrusted=false;
     try {
       const checkoutUrl=new URL(String(mpData.checkout_url||""));
       checkoutUrlIsTrusted=checkoutUrl.protocol==="https:" &&
         (checkoutUrl.hostname==="mercadopago.com.br" || checkoutUrl.hostname.endsWith(".mercadopago.com.br"));
     } catch {}
-    if(!mp.ok||!mpData.id||!checkoutUrlIsTrusted){
-      console.error("[WOG V5] Mercado Pago Orders recusou a criação ou retornou URL inválida:",{
-        httpStatus:mp.status,error:mpData?.error,message:mpData?.message,cause:mpData?.cause
+    const paymentReady=method==="pix"?(!!pixQrCode||!!pixTicketUrl):checkoutUrlIsTrusted;
+    if(!mp.ok||!mpData.id||!paymentReady){
+      console.error("[WOG V5] Mercado Pago Orders recusou a criação ou retornou dados de pagamento incompletos:",{
+        httpStatus:mp.status,error:mpData?.error,message:mpData?.message,cause:mpData?.cause,
+        requestedMethod:method,pixQrAvailable:!!pixQrCode,pixTicketAvailable:!!pixTicketUrl
       });
       await env.DB.prepare("UPDATE product_variants SET reserved_quantity=MAX(0,reserved_quantity-(SELECT COALESCE(SUM(oi.quantity),0) FROM order_items oi WHERE oi.order_id=? AND oi.variant_id=product_variants.id AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id))) WHERE id IN (SELECT oi.variant_id FROM order_items oi WHERE oi.order_id=? AND NOT EXISTS(SELECT 1 FROM supplier_order_fulfillment_items sfi WHERE sfi.order_item_id=oi.id))").bind(orderId,orderId).run();
       await env.DB.prepare("UPDATE orders SET status='payment_setup_error',payment_status='failed',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(orderId).run();
       await env.DB.prepare("UPDATE supplier_order_fulfillments SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
       await env.DB.prepare("UPDATE order_delivery_groups SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").bind(orderId).run();
-      return json({error:"O Mercado Pago não conseguiu criar a order. Nenhuma cobrança foi concluída; confira a configuração e tente novamente."},502);
+      return json({error:method==="pix"?"O Mercado Pago não retornou o QR Code Pix. Nenhuma cobrança foi concluída; tente novamente ou escolha outro meio.":"O Mercado Pago não conseguiu criar a order. Nenhuma cobrança foi concluída; confira a configuração e tente novamente."},502);
     }
     await env.DB.prepare(
       "UPDATE payments SET raw_reference=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
     ).bind(String(mpData.id),paymentId).run();
+    if(method==="pix"){
+      return json({
+        ok:true,orderNumber,providerOrderId:mpData.id,
+        pix:{
+          qrCode:pixQrCode,
+          qrCodeBase64:pixQrCodeBase64,
+          ticketUrl:pixTicketUrl,
+          paymentStatus:pixTransaction?.status||"action_required",
+          paymentStatusDetail:pixTransaction?.status_detail||"waiting_transfer",
+          expiresAt:pixTransaction?.expiration_time||mpData.expiration_time||null
+        }
+      });
+    }
     return json({ok:true,orderNumber,checkoutUrl:mpData.checkout_url,providerOrderId:mpData.id});
   }
 
