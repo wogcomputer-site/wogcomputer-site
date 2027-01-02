@@ -2162,10 +2162,14 @@ async function route(request, env) {
       if(origins.size!==1||suppliers.size!==1)return json({error:"Os produtos CJ precisam pertencer ao mesmo fornecedor e armazém de origem para compartilhar uma cotação. Separe a compra até que os grupos múltiplos de fornecedores sejam habilitados."},409);
       const apiKey=String(env.CJ_DROPSHIPPING_API_KEY||"").trim();if(!apiKey)return json({error:"A integração CJ está sem credencial no ambiente Preview."},503);
       try{
-        const ar=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})}),auth=await ar.json().catch(()=>null),token=String(auth?.data?.accessToken||"");
-        if(!ar.ok||auth?.success!==true||!token)throw new Error("CJ_AUTH_FAILED");
-        const fr=await fetch("https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate",{method:"POST",headers:{"CJ-Access-Token":token,"Content-Type":"application/json"},body:JSON.stringify({startCountryCode:[...origins][0],endCountryCode:"BR",zip:cep,products:cjProducts})}),freight=await fr.json().catch(()=>null);
-        if(!fr.ok||(freight?.result!==true&&freight?.success!==true))throw new Error("CJ_FREIGHT_FAILED");
+        if(!cjAccessToken){
+          const ar=await fetch("https://developers.cjdropshipping.com/api2.0/v1/authentication/getAccessToken",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey})}),auth=await ar.json().catch(()=>null);
+          cjAccessToken=String(auth?.data?.accessToken||"");
+          if(!ar.ok||auth?.success!==true||!cjAccessToken)throw new Error("CJ_AUTH_FAILED_"+String(auth?.code||ar.status));
+        }
+        const fr=await fetch("https://developers.cjdropshipping.com/api2.0/v1/logistic/freightCalculate",{method:"POST",headers:{"CJ-Access-Token":cjAccessToken,"Content-Type":"application/json"},body:JSON.stringify({startCountryCode:[...origins][0],endCountryCode:"BR",zip:cep,products:cjProducts})}),freight=await fr.json().catch(()=>null);
+        if(!fr.ok||(freight?.result!==true&&freight?.success!==true))throw new Error("CJ_FREIGHT_FAILED_"+String(freight?.code||fr.status));
+
         const selected=(Array.isArray(freight?.data)?freight.data:[]).find(row=>String(row.logisticName||row.option?.enName||row.channel?.enName||"")===String(input.serviceId));
         const usd=Number(selected?.totalPostageFee??((Number(selected?.logisticPrice)||0)+(Number(selected?.taxesFee)||0)+(Number(selected?.clearanceOperationFee)||0)));
         if(!selected||!Number.isFinite(usd)||usd<0)return json({error:"Método de envio CJ inválido ou cotação expirada. Consulte novamente."},409);
