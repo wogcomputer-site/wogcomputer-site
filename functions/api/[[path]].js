@@ -1999,6 +1999,48 @@ async function route(request, env) {
     return json({ quotes });
   }
 
+  // Consulta segura do Pix: autentica o comprador e consulta a Order no Mercado Pago.
+  if(path==="store/checkout/pix-status" && method==="GET"){
+    const customer=await currentCustomer(request,env);
+    if(!customer)return json({error:"Sessão do cliente expirada. Entre novamente na Área do Cliente."},401);
+    const orderNumber=text(url.searchParams.get("orderNumber"),40);
+    if(!orderNumber)return json({error:"Número do pedido não informado."},400);
+    const order=await env.DB.prepare("SELECT id,order_number,payment_status,status FROM orders WHERE order_number=? AND customer_id=? LIMIT 1")
+      .bind(orderNumber,customer.customer_id).first();
+    if(!order)return json({error:"Pedido não encontrado para esta conta."},404);
+    const payment=await env.DB.prepare("SELECT id,raw_reference,status FROM payments WHERE order_id=? AND provider='mercadopago' ORDER BY created_at DESC LIMIT 1")
+      .bind(order.id).first();
+    if(!payment?.raw_reference)return json({error:"Referência do pagamento ainda não disponível."},409);
+    if(order.payment_status==="paid")return json({ok:true,paid:true,orderNumber:order.order_number});
+    let response,data;
+    try{
+      response=await fetch("https://api.mercadopago.com/v1/orders/"+encodeURIComponent(payment.raw_reference),{
+        headers:{Authorization:"Bearer "+env.MP_ACCESS_TOKEN,Accept:"application/json"}
+      });
+      data=await response.json().catch(()=>({}));
+    }catch(error){
+      console.warn("[WOG PIX STATUS] Consulta temporariamente indisponível:",String(error?.message||error).slice(0,120));
+      return json({ok:true,pending:true,retry:true,orderNumber:order.order_number},200);
+    }
+    if(!response.ok){
+      console.warn("[WOG PIX STATUS] Mercado Pago retornou HTTP",response.status);
+      return json({ok:true,pending:true,retry:true,orderNumber:order.order_number},200);
+    }
+    const transaction=(data?.transactions?.payments||[]).find(row=>row?.payment_method?.id==="pix")||(data?.transactions?.payments||[])[0]||null;
+    const method=transaction?.payment_method||{};
+    const qrCode=String(method.qr_code||"");
+    const qrCodeBase64=String(method.qr_code_base64||"");
+    const ticketUrl=String(method.ticket_url||"");
+    if(qrCode||ticketUrl){
+      return json({ok:true,pending:false,paid:false,orderNumber:order.order_number,providerOrderId:data.id,
+        pix:{qrCode,qrCodeBase64,ticketUrl,paymentStatus:transaction?.status||"action_required",
+          paymentStatusDetail:transaction?.status_detail||"waiting_transfer",
+          expiresAt:transaction?.expiration_time||data.expiration_time||null}});
+    }
+    return json({ok:true,pending:true,retry:true,orderNumber:order.order_number,
+      providerStatus:String(data.status||"processing")},200);
+  }
+
   // Checkout: preço e estoque sempre conferidos no D1; nenhum valor do navegador é confiado.
   if (path === "store/checkout" && method === "POST") {
     await expirePendingReservations(env);
@@ -2376,6 +2418,17 @@ async function route(request, env) {
         (checkoutUrl.hostname==="mercadopago.com.br" || checkoutUrl.hostname.endsWith(".mercadopago.com.br"));
     } catch {}
     const paymentReady=method==="pix"?(!!pixQrCode||!!pixTicketUrl):checkoutUrlIsTrusted;
+    if(mp.ok&&mpData.id&&method==="pix"&&!paymentReady){
+      // Orders API pode processar Pix assincronamente: preservar pedido e reservas
+      // e consultar a mesma order até o QR Code ficar disponível.
+      await env.DB.prepare("UPDATE payments SET raw_reference=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+        .bind(String(mpData.id),paymentId).run();
+      console.info("[WOG PIX] Order criada; aguardando geração assíncrona do Pix:",{
+        providerOrderId:mpData.id,orderStatus:String(mpData.status||"processing")
+      });
+      return json({ok:true,pixPending:true,orderNumber,providerOrderId:mpData.id,
+        message:"Pagamento Pix em processamento. Aguarde a geração do QR Code."},202);
+    }
     if(!mp.ok||!mpData.id||!paymentReady){
       console.error("[WOG V5] Mercado Pago Orders recusou a criação ou retornou dados de pagamento incompletos:",{
         httpStatus:mp.status,error:mpData?.error,message:mpData?.message,cause:mpData?.cause,
