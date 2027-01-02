@@ -2418,8 +2418,10 @@ async function route(request, env) {
   const user = await currentAdmin(request, env);
   if (!user) return json({ error: "Acesso não autorizado." }, 401);
 
-  // Teste oficial de Pix Orders API: exclusivo da branch Preview e opt-in explícito.
+  // Teste oficial de Pix Orders API: restrito ao alias Preview e opt-in explícito.
   if(path==="admin/payments/mercadopago/pix-sandbox-test" && method==="POST"){
+    if(new URL(request.url).hostname!=="wog-v5-3-0-homologacao.wogcomputer-site.pages.dev")
+      return json({error:"Teste Pix permitido somente no Preview de homologação."},403);
     if(String(env.MP_PIX_SANDBOX_TEST_ENABLED||"").trim().toLowerCase()!=="true")
       return json({error:"Ative MP_PIX_SANDBOX_TEST_ENABLED=true nas variáveis do Preview e publique uma nova implantação."},403);
     if(!await isSuperAdministrator(env,user.id))
@@ -2427,8 +2429,9 @@ async function route(request, env) {
     const mpTestToken=String(env.MP_ACCESS_TOKEN||"").trim();
     if(!mpTestToken)
       return json({error:"MP_ACCESS_TOKEN não configurado no ambiente Preview."},503);
-    if(!mpTestToken.startsWith("TEST-"))
-      return json({error:"O teste Pix foi bloqueado por segurança: MP_ACCESS_TOKEN não aparenta ser uma credencial de teste TEST-."},403);
+    // O Mercado Pago documenta APP_USR também para Access Tokens de TESTE.
+    // A separação é garantida pelo segredo obtido no seletor Teste, pelo opt-in
+    // explícito e pelo bloqueio deste endpoint ao hostname de homologação.
     const externalReference="WOG-PIX-SANDBOX-"+crypto.randomUUID();
     const payload={
       type:"online",
