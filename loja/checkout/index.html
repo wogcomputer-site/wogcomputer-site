@@ -5,7 +5,7 @@
 <script>
 (()=>{
  const $=id=>document.getElementById(id),money=n=>(Number(n||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
- let cart=[],catalog=[],groups={wog:[],cj:[]},state={wog:{method:'pickup',quote:null,quotes:[]},cj:{method:'cj_dropshipping',quote:null,quotes:[]}},paymentMethods={pix:true,credit_card:true,debit_card:true,boleto:true};
+ let cart=[],catalog=[],groups={wog:[],cj:[]},state={wog:{method:'pickup',quote:null,quotes:[]},cj:{method:'cj_dropshipping',quote:null,quotes:[]}},paymentMethods={pix:true,credit_card:true,debit_card:true,boleto:true},logisticsReady=false;
  let accountReady=false,savedAddresses=[];
  const show=m=>{$('notice').hidden=false;$('notice').textContent=m};
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -63,7 +63,7 @@
   const rows=cart.map(i=>{const p=catalog.find(x=>x.variant_id===i.variantId);return p?{...p,quantity:i.quantity}:null}).filter(Boolean);
   if(!rows.length){$('items').innerHTML='<p>Seu carrinho está vazio. <a href="/loja/">Voltar à loja</a>.</p>';$('payBtn').disabled=true;$('subtotal').textContent='';$('grandTotal').textContent='';return}
   $('items').innerHTML='<p class="muted">O estoque é validado novamente no servidor antes da cobrança. Adicionar ao carrinho não reserva estoque.</p>'+rows.map(p=>{const available=Number(p.available_quantity??(Number(p.stock_quantity||0)-Number(p.reserved_quantity||0)));const drops=(groups.cj||[]).includes(p.variant_id);const enough=drops||available>=p.quantity;return '<div class="checkout-item"><span><strong>'+esc(p.name)+'</strong><br><span class="muted">'+(drops?'Fornecedor CJ': 'Estoque WOG')+' · '+p.quantity+' × '+money(p.sale_price_cents||p.price_cents)+'</span>'+(!enough?'<br><span style="color:#b42318;font-weight:700">Estoque insuficiente no momento</span>':'')+'</span><span>'+money((p.sale_price_cents||p.price_cents)*p.quantity)+' <button type="button" data-remove="'+esc(p.variant_id)+'" style="background:#eee;color:#333;padding:5px 8px">Remover</button></span></div>'}).join('');
-  const subtotal=rows.reduce((n,p)=>n+(p.sale_price_cents||p.price_cents)*p.quantity,0);$('subtotal').textContent='Subtotal: '+money(subtotal);$('grandTotal').textContent='Total: '+money(subtotal+shippingTotal());$('payBtn').disabled=!accountReady;
+  const subtotal=rows.reduce((n,p)=>n+(p.sale_price_cents||p.price_cents)*p.quantity,0);$('subtotal').textContent='Subtotal: '+money(subtotal);$('grandTotal').textContent='Total: '+money(subtotal+shippingTotal());$('payBtn').disabled=!accountReady||!logisticsReady;
  }
  function renderGroups(){
   const host=$('deliveryGroups');let out='';
@@ -93,12 +93,18 @@
   if(!authenticated)return;
   const h=document.querySelector('.checkout h1');if(h){const first=($('checkoutForm').elements.name.value||'cliente').trim().split(/\s+/)[0];h.textContent='Vamos finalizar sua compra, '+first+'!'}
   const pm=await fetch('/api/store/payment-methods');if(pm.ok){const pd=await pm.json();paymentMethods={...paymentMethods,...(pd.methods||{})}}const select=$('paymentMethod');[...select.options].forEach(o=>o.hidden=paymentMethods[o.value]!==true);const first=[...select.options].find(o=>!o.hidden);if(first)select.value=first.value;else{$('payBtn').disabled=true;show('Nenhuma forma de pagamento está habilitada.')}
-  const r=await fetch('/api/store/products?limit=250',{cache:'no-store'});if(!r.ok)throw Error('Catálogo indisponível');catalog=(await r.json()).products||[];cart=cart.filter(i=>catalog.some(p=>p.variant_id===i.variantId));await saveCart();
-  const pr=await fetch('/api/store/shipping/profile',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({items:cart})}),profile=pr.ok?await pr.json():{mode:'unavailable',message:'Não foi possível identificar a logística.'};
+  const r=await fetch('/api/store/products?limit=250',{cache:'no-store'});if(!r.ok)throw Error('Catálogo indisponível (HTTP '+r.status+').');catalog=(await r.json()).products||[];cart=cart.filter(i=>catalog.some(p=>p.variant_id===i.variantId));await saveCart();
+  // Exibe os itens antes da consulta logística para que uma falha de frete
+  // nunca deixe o resumo preso em "Carregando carrinho".
+  render();
+  const pr=await fetch('/api/store/shipping/profile',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({items:cart})});
+  let profile={};try{profile=await pr.json()}catch{}
+  if(!pr.ok)throw Error(profile.error||profile.message||'Falha ao identificar a logística (HTTP '+pr.status+').');
   if(profile.mode==='unavailable')throw Error(profile.message||'Logística indisponível.');
   groups={wog:Array.isArray(profile.groups?.wog)?profile.groups.wog:[],cj:Array.isArray(profile.groups?.cj)?profile.groups.cj:[]};
   if(!groups.wog.length&&!groups.cj.length)throw Error('Não foi possível separar os itens por origem logística.');
   state={wog:{method:'pickup',quote:null,quotes:[]},cj:{method:'cj_dropshipping',quote:null,quotes:[]}};
+  logisticsReady=true;renderGroups();render();
   renderGroups();render();
  }
  $('payBtn').onclick=async()=>{
