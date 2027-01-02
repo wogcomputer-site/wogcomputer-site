@@ -69,43 +69,46 @@ Depois de criar o primeiro Superadministrador, confirmar login em `/admin/` e re
 
 ## 3. Mercado Pago — Checkout Pro via Orders API
 
-A aplicação da WOG foi criada como **Checkout Pro** e com **API de Orders**. O backend desta revisão usa:
+A loja WOG utiliza **Checkout Pro hospedado** pela Orders API. O backend cria uma order e redireciona o comprador para o `checkout_url`; o comprador escolhe/confirma o meio de pagamento no ambiente Mercado Pago.
+
+**Contrato correto do Checkout Pro:**
 - `POST https://api.mercadopago.com/v1/orders`
-- `processing_mode: "manual"` (modo exigido para Checkout Pro via Orders)
-- `capture_mode: "automatic_async"`
-- header `X-Idempotency-Key` com UUID estável e único por tentativa de checkout
-- `checkout_url` retornada pela API para redirecionar o comprador
-- `GET /v1/orders/{id}` para confirmar o status real ao receber webhook
+- `type: "online"`
+- `processing_mode: "manual"` (obrigatório para Checkout Pro)
+- `capture_mode: "automatic"` (resultado binário após a conclusão do checkout)
+- `payer.email` e `items[]` com `title`, `quantity`, `unit_price`
+- `config.online` com URLs de retorno e `config.payment_method.not_allowed_types` para restringir opções
+- Header `X-Idempotency-Key` único por tentativa
+- **Não enviar `transactions.payments` nem `payment_method.type` na criação do Checkout Pro.** Esses campos pertencem ao fluxo de Checkout Transparente/Orders automático e causavam HTTP 400 ao misturar os contratos.
 
-O backend não usa mais `POST /checkout/preferences` nem `init_point`.
+O backend valida que `checkout_url` seja HTTPS e domínio Mercado Pago antes de redirecionar. O pedido e a reserva são persistidos antes da criação da order; o ID retornado pelo Mercado Pago é gravado em `payments.raw_reference`. A confirmação final depende do webhook assinado e da consulta server-to-server da order.
 
-### Teste oficial de PIX no Sandbox (somente Preview)
+### Diagnóstico Sandbox no Preview
 
-A documentação do Mercado Pago exige uma requisição de teste específica: `payer.first_name="APRO"`, `payer.email="test_payer@example.com"`, `total_amount="50.00"` e `payment_method.id="pix"` com `type="bank_transfer"`. O QR Code desse teste não deve ser confundido com uma compra real do catálogo. O endpoint `POST /api/admin/payments/mercadopago/pix-sandbox-test` é restrito ao hostname Preview, ao Superadministrador e ao opt-in `MP_PIX_SANDBOX_TEST_ENABLED=true`. O resultado mostra a Order e os dados do QR Code sem alterar pedidos comerciais, produtos, preços ou estoque. Desative/remova o opt-in após a validação.
+O botão de diagnóstico cria uma order isolada de R$ 50,00 com `processing_mode="manual"`, sem criar transação na requisição inicial e sem alterar pedidos comerciais, produtos ou estoque. O resultado fornece o `checkout_url`. Abrir esse link e usar uma **conta compradora de teste** para verificar Pix e os demais meios habilitados. Não usar conta pessoal real nem concluir pagamentos com credenciais reais.
+
+O endpoint permanece restrito ao hostname Preview, ao Superadministrador e ao opt-in `MP_PIX_SANDBOX_TEST_ENABLED=true`. Apesar do nome histórico da variável/rota, o diagnóstico valida a criação do Checkout Pro hospedado, não a emissão direta de QR Code pelo Checkout Transparente.
 
 ### Webhook de homologação
 
-Depois que o Preview estiver publicado com este código:
 1. Copiar a URL exata do deployment Preview ativo.
-2. No Mercado Pago Developers, abrir a aplicação WOG COMPUTER.
-3. Manter **Teste** selecionado.
-4. Abrir Configuração de Webhooks.
-5. Informar `https://URL-EXATA-DO-PREVIEW/api/payments/mercadopago/webhook`.
-6. Selecionar o evento **Order (Mercado Pago)** (não configurar apenas o evento legado de pagamento).
-7. Salvar e copiar a assinatura secreta gerada para `MP_WEBHOOK_SECRET` no ambiente Preview.
-8. Simular uma notificação de Order e conferir HTTP 200 nos detalhes do Mercado Pago e nos logs Cloudflare.
+2. No Mercado Pago Developers, abrir a aplicação WOG COMPUTER e manter **Teste** selecionado.
+3. Em Configuração de Webhooks, informar `https://URL-EXATA-DO-PREVIEW/api/payments/mercadopago/webhook`.
+4. Selecionar o evento **Order (Mercado Pago)**.
+5. Salvar e configurar a assinatura secreta em `MP_WEBHOOK_SECRET` no ambiente Preview.
+6. Simular uma notificação de Order e confirmar HTTP 200 e atualização do pedido.
 
-A assinatura HMAC é validada pelo backend antes de consultar `GET /v1/orders/{id}`. O evento remoto nunca é aceito como prova suficiente de pagamento sem consulta server-to-server.
+A assinatura HMAC é validada antes da consulta `GET /v1/orders/{id}`. A notificação não é aceita isoladamente como prova de pagamento.
 
 ### Status tratados
 
 - `processed` + `accredited`: confirma pagamento e baixa estoque reservado uma única vez.
 - `created`, `processing`, `action_required`: mantém pedido pendente e reserva ativa.
 - `failed` ou `canceled`: marca falha/cancelamento e libera reserva uma única vez.
-- `refunded`: marca reembolso; não reintegra estoque automaticamente, pois a devolução física precisa ser inspecionada.
-- `processed` + `partially_refunded`: mantém pedido pago e registra o estado de reembolso parcial no pagamento.
+- `refunded`: marca reembolso; não reintegra estoque automaticamente.
+- `processed` + `partially_refunded`: mantém pedido pago e registra reembolso parcial.
 
-**Importante:** o checkout aceita Pix, crédito, débito e boleto como seleção de modalidade, mas a disponibilidade real de cada modalidade depende da conta, do produto habilitado e das regras do Mercado Pago. Cada modalidade precisa ser testada em sandbox. A API Orders/Checkout Pro retorna um checkout hospedado; a página da loja não coleta nem armazena dados de cartão.
+**Importante:** Pix, crédito, débito e boleto aparecem conforme disponibilidade da conta vendedora, país, configuração do checkout e elegibilidade do comprador. A opção selecionada no checkout WOG restringe os demais tipos quando aplicável; a confirmação do pagamento ocorre pelo webhook e consulta da order.
 
 ## 4. Cloudinary
 
