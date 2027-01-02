@@ -2552,8 +2552,6 @@ async function route(request, env) {
     const externalReference="WOG-PIX-SANDBOX-"+crypto.randomUUID();
     const payload={
       type:"online",
-      processing_mode:"automatic",
-      capture_mode:"automatic",
       external_reference:externalReference,
       total_amount:"50.00",
       payer:{email:"test_payer@example.com",first_name:"APRO"},
@@ -2583,7 +2581,19 @@ async function route(request, env) {
       console.error("[WOG MP PIX SANDBOX] Order recusada:",{
         httpStatus:response.status,error:data?.error,message:data?.message,cause:data?.cause
       });
-      return json({error:"Mercado Pago recusou o teste Pix.",httpStatus:response.status,providerError:data?.error||null,providerMessage:data?.message||null},502);
+      const causes=Array.isArray(data?.cause)?data.cause.map(item=>({
+        code:String(item?.code||"").slice(0,80),
+        description:String(item?.description||"").slice(0,240)
+      })): [];
+      const diagnostic=[
+        "Mercado Pago recusou o teste Pix.",
+        "HTTP "+response.status,
+        data?.error?String(data.error).slice(0,100):"",
+        data?.message?String(data.message).slice(0,240):"",
+        ...causes.map(item=>[item.code,item.description].filter(Boolean).join(": "))
+      ].filter(Boolean).join(" | ");
+      console.error("[WOG MP PIX SANDBOX] Diagnóstico da recusa:",{httpStatus:response.status,error:data?.error,message:data?.message,cause:causes});
+      return json({error:diagnostic,httpStatus:response.status,providerError:data?.error||null,providerMessage:data?.message||null,providerCauses:causes},502);
     }
     // A documentação oficial determina que o teste Pix use os dados predefinidos
     // (payer.first_name=APRO e total_amount=50.00). Não considerar a mera criação
