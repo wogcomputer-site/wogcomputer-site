@@ -2554,6 +2554,7 @@ async function route(request, env) {
       type:"online",
       external_reference:externalReference,
       total_amount:"50.00",
+      capture_mode:"automatic",
       payer:{email:"test_payer@example.com",first_name:"APRO"},
       transactions:{payments:[{
         amount:"50.00",
