@@ -2555,7 +2555,7 @@ async function route(request, env) {
       processing_mode:"automatic",
       external_reference:externalReference,
       total_amount:"50.00",
-      payer:{email:"test_payer@example.com"},
+      payer:{email:"test_payer@example.com",first_name:"APRO"},
       transactions:{payments:[{
         amount:"50.00",
         payment_method:{id:"pix",type:"bank_transfer"}
