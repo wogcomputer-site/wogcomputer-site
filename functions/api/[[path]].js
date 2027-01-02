@@ -2014,7 +2014,7 @@ async function route(request, env) {
     if(Number(addressCount?.total||0)<1)return json({error:"Cadastre ao menos um endereço na Área do Cliente antes de concluir a compra."},409);
     const customer={name:authenticatedCustomer.name,email:authenticatedCustomer.email,phone:authenticatedCustomer.phone,document:suppliedCustomer.document};
     const name=text(customer.name,160),email=text(customer.email,190).toLowerCase(),phone=text(customer.phone,30);
-    if(!name||! /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!phone)return json({error:"Confira nome, e-mail e telefone do cadastro."},400);
+    if(!name||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!phone)return json({error:"Confira nome, e-mail e telefone do cadastro."},400);
     let recipientDocument=String(customer.document||"").replace(/\D/g,"");
     if(!recipientDocument){try{recipientDocument=await wogPiiDecrypt(env,customerProfile.document_enc)}catch(error){console.error("[WOG] Falha ao ler documento fiscal cadastrado:",error?.message||error);return json({error:"Não foi possível ler com segurança o CPF/CNPJ cadastrado. Atualize seu cadastro ou contate a administração."},503)}}
     if(!isValidCpfCnpj(recipientDocument))return json({error:"O CPF/CNPJ do cadastro está inválido. Atualize os dados antes de concluir a compra."},409);
