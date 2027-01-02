@@ -2362,6 +2362,9 @@ async function route(request, env) {
     const orderPayload=method==="pix" ? {
       type:"online",
       processing_mode:"automatic",
+      // Pix precisa retornar os dados de transferência na criação da Order.
+      // automatic_async estava mantendo a transação em in_process sem QR Code.
+      capture_mode:"automatic",
       total_amount:(total/100).toFixed(2),
       external_reference:orderId,
       description:`Pedido ${orderNumber} - WOG COMPUTER`,
@@ -2554,6 +2557,10 @@ async function route(request, env) {
       type:"online",
       external_reference:externalReference,
       total_amount:"50.00",
+      // Forçar captura automática síncrona: sem isso a Orders API está
+      // devolvendo capture_mode=automatic_async e deixando o Pix em in_process,
+      // sem gerar qr_code no cenário oficial de teste.
+      capture_mode:"automatic",
       payer:{email:"test_payer@example.com",first_name:"APRO"},
       transactions:{payments:[{
         amount:"50.00",
